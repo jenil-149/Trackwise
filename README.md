@@ -2,7 +2,7 @@
 
 An adaptive coding intelligence and interview-readiness platform that learns from problem-solving history, detects recurring mistake patterns, separates problem status from concept mastery, and recommends evidence-backed practice.
 
-> **Current repository state:** Initial engineering standards and repository setup. Product source code (`frontend/`, `backend/`, `extension/`, `supabase/`) has not been scaffolded yet; see [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md) for the consolidated product specification and [docs/engineering/ARCHITECTURE_DECISIONS.md](./docs/engineering/ARCHITECTURE_DECISIONS.md) for active architectural decisions.
+> **Current repository state:** Sprint 1 foundation (`supabase/`, `backend/`, `frontend/`) is implemented and merged; see [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md) for the consolidated product specification, [docs/implementation.md](./docs/implementation.md) for the 7-sprint implementation plan, and [docs/engineering/ARCHITECTURE_DECISIONS.md](./docs/engineering/ARCHITECTURE_DECISIONS.md) for active architectural decisions.
 
 ## Architecture Overview
 
@@ -21,6 +21,7 @@ An adaptive coding intelligence and interview-readiness platform that learns fro
 ## Documentation
 
 - Product requirements: [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md)
+- Implementation roadmap: [docs/implementation.md](./docs/implementation.md)
 - Root agent contract: [AGENTS.md](./AGENTS.md)
 - Engineering standards:
   - [Git Workflow](./docs/engineering/GIT_WORKFLOW.md)

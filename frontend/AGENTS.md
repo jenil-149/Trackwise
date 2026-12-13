@@ -14,7 +14,6 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 
 ## 2. Required Skills
 
-- **`frontend-ui-engineering` (`.agents/skills/frontend-ui-engineering/SKILL.md`):** Mandatory for **every** frontend task (component composition & colocation, container/presentation split, state ladder, WAI-ARIA APG & WCAG 2.1 AA keyboard/focus rules, 320/768/1024/1440px responsiveness, `< 200`-line components, and full loading/empty/error/permission states).
 - **`modern-web-guidance`:** Execute `npx -y modern-web-guidance@latest search "<query>"` before building modals/dialogs (`<dialog>`), popovers, forms, validation, tables, dark mode, or view transitions. Disclose applied guides per the skill instructions.
 - **`design-taste-frontend`:** Mandatory for landing, marketing, onboarding, and auth pages. Follow its Brief Inference, 3-dial calibration, Pre-Flight Check, and bans (zero em-dashes `—`, no AI-purple gradients, no 3-column generic feature cards, no `h-screen` — use `min-h-[100dvh]`, no div-based fake product screenshots, no excessive eyebrows).
 - **`redesign-existing-projects`:** Use when auditing or refining existing UI screens (typography hierarchy, surface depth, dual-mode light/dark parity, loading skeletons, empty/error states, WCAG AA contrast).
@@ -30,20 +29,30 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 - **Borrow structure, preserve Trackwise's system:** Ground layout and interaction decisions in verified Mobbin precedents (always cite inspected screens and `mobbin_url`; never fabricate precedent from memory). Keep Trackwise's own Tailwind v4 + customized `shadcn/ui` tokens, `Geist` / `Geist Mono`, `@phosphor-icons/react`, dual-mode theme, and Trackwise copy.
 - **Respect MCP boundaries:** If `mobbin_mobbin` is disconnected or refuses a call in a session, report the block directly instead of guessing references from memory or falling back to generic web clones.
 
-## 3. Anti-Slop & Trackwise UX Guardrails
+## 3. UI/UX Engineering, Accessibility & Trackwise Guardrails
 
+- **Component architecture:**
+  - Keep components focused and under ~200 lines; split larger components and colocate tests, custom hooks, and component-specific types when a component grows beyond one file.
+  - Prefer composition over over-configured mega-props, and separate data fetching (Server Components / container hooks) from presentation components.
+- **State management ladder (pick the simplest level that fits):**
+  - `useState` / `useReducer` (local UI) -> lifted state (2–3 siblings) -> URL `searchParams` (filters, pagination, shareable state) -> Server Components / server state -> Context (auth, theme, locale — read-heavy) -> Zustand (only complex app-wide client state). Never prop-drill deeper than 3 levels.
+- **Design system, spacing & typography:**
+  - Use semantic CSS tokens (`var(--bg)`, `var(--surface)`, `var(--text)`, `var(--border)`, `var(--accent)`), never raw hex values, AI-purple defaults, shadow-heavy cards, uniform stock card grids, or lorem-ipsum placeholder copy.
+  - Stick to a `0.25rem` spacing scale and consistent border-radius hierarchy.
+  - Keep one `h1` per page and strict `h1 -> h2 -> h3` heading order without skipping levels or using heading styles on non-headings.
 - **One theme system & dual-mode parity:** Support light and dark modes consistently using off-black (`zinc-950` / tinted charcoal) and off-white neutrals with one desaturated primary accent color. Never invert themes mid-page.
-- **Data-dense product views (Dashboard, Workout, Catalogue, Analytics):**
+- **WCAG 2.1 AA accessibility:**
+  - Follow [WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/patterns/) for menus, dialogs, tabs, listboxes, and comboboxes.
+  - Use native `<button>`, `<a href>`, and `<label htmlFor>` (plus `aria-label` on icon-only controls); manage focus cleanly on dialog open/close and trap focus inside open modals (`<dialog>`).
+  - Ensure >= 4.5:1 contrast for normal text (>= 3:1 for large text) and never rely on colour alone for status (always pair with icon + text/pattern).
+- **Data-dense views & interaction states (Dashboard, Workout, Catalogue, Analytics):**
   - Use spacing, `border-t`, and `divide-y` instead of wrapping every metric in bordered shadow cards.
-  - Display loading skeletons matching final layout shapes (not generic spinners), composed empty states, inline error feedback (never `window.alert`), and permission states.
-  - Keep components focused and under ~200 lines; prefer composition over over-configured props, separate data fetching from presentation, and avoid prop drilling deeper than 3 levels (prefer local state -> lifted state -> URL `searchParams` -> Server Components/React Query -> Context).
-  - Use semantic color tokens (`var(--text)`, `var(--surface)`, `var(--border)`), consistent `0.25rem` spacing scale, strict `h1 -> h2 -> h3` heading hierarchy, and WAI-ARIA APG patterns for menus, dialogs, tabs, listboxes, and comboboxes.
+  - Handle the full state cycle: shape-matched loading skeletons (`role="status"` + `aria-busy="true"`, never generic spinners), composed empty states with next actions, inline error feedback (never `window.alert`), success, and permission states.
   - Animate only `transform` and `opacity`; never attach `window.addEventListener("scroll", ...)`.
 - **Trackwise product semantics (PRD Section 18):**
   - Distinguish **Problem Status** (`New`, `Attempted`, `Solved`, `Mastered`) from **Concept Mastery** (`Unknown / Insufficient Evidence`, `Weak`, `Developing`, `Proficient`, `Strong`).
   - Distinguish overdue, due, suggested, and future tasks on the Workout page.
   - Always show **why** a recommendation exists (supporting evidence or exploratory flag) and clearly label AI-generated suggestions and uncertainty.
-  - Never communicate status with red/green colour alone (pair with text, icon, or pattern).
   - Never allow client-side hint-level bypasses; hint gating is enforced by the backend.
 
 ## 4. Verification Before Done
@@ -53,4 +62,4 @@ Run in `frontend/` after edits (once scaffolded):
 - Type check (`npx tsc --noEmit`)
 - Component/unit tests (`npm test`)
 - Production build (`npm run build`)
-- Visual/a11y check in both light and dark modes, keyboard navigation (`Tab` / focus ring / no console or axe-core warnings), and responsive breakpoints (`320px`, `768px`, `1024px`, `1440px`).
+- Visual/a11y check in both light and dark modes, keyboard navigation (`Tab` / focus ring / zero console or axe-core warnings), and responsive breakpoints (`320px`, `768px`, `1024px`, `1440px`).

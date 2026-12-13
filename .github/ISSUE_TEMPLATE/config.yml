@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: Engineering Standards & PRD
     url: https://github.com
-    about: Review Trackwise_PRD.md and docs/engineering/ before filing an issue.
+    about: Review docs/Trackwise_PRD.md and docs/engineering/ before filing an issue.

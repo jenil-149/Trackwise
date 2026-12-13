@@ -1,7 +1,7 @@
 # Contributing to Trackwise
 
 Thank you for contributing to Trackwise. Before writing code, read:
-- [Trackwise_PRD.md](../Trackwise_PRD.md)
+- [docs/Trackwise_PRD.md](../docs/Trackwise_PRD.md)
 - [AGENTS.md](../AGENTS.md) and the nested `AGENTS.md` for the area you are editing (`frontend/`, `backend/`, `extension/`, `supabase/`).
 - Engineering guides under [docs/engineering/](../docs/engineering/).
 

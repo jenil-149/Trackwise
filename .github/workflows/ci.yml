@@ -32,7 +32,7 @@ jobs:
         run: |
           test -f AGENTS.md
           test -f .env.example
-          test -f Trackwise_PRD.md
+          test -f docs/Trackwise_PRD.md
           if git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -v '\.env\.example$'; then
             echo "Error: committed .env file detected."
             exit 1

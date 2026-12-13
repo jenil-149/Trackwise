@@ -1,6 +1,6 @@
 # Architecture Decisions (ADRs)
 
-Record of foundational architectural and engineering decisions for Trackwise, consolidated from [Trackwise_PRD.md](../../Trackwise_PRD.md) (Section 10 & 24) and repository setup choices. Update via PR with a new ADR entry before changing any locked technology boundary.
+Record of foundational architectural and engineering decisions for Trackwise, consolidated from [Trackwise_PRD.md](../Trackwise_PRD.md) (Section 10 & 24) and repository setup choices. Update via PR with a new ADR entry before changing any locked technology boundary.
 
 ## ADR Index
 

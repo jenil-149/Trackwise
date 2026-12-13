@@ -4,7 +4,7 @@ Universal engineering rules for all coding agents and contributors working in th
 
 ## 1. Source of Truth & Repository Scope
 
-- **Product specification:** [Trackwise_PRD.md](./Trackwise_PRD.md). Do not invent product behaviour that contradicts it, and do not assume planned PRD features already exist in code.
+- **Product specification:** [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md). Do not invent product behaviour that contradicts it, and do not assume planned PRD features already exist in code.
 - **Engineering docs:** [docs/engineering/](./docs/engineering/) (`GIT_WORKFLOW.md`, `BRANCHING_STRATEGY.md`, `CI_CD.md`, `CODING_STANDARDS.md`, `TESTING_STANDARDS.md`, `SECURITY_STANDARDS.md`, `ARCHITECTURE_DECISIONS.md`).
 - **Tooling baseline:** `npm` (`package-lock.json`) for Node/TypeScript (`frontend/`, `extension/`); `uv` (`pyproject.toml`, `uv.lock`) and `ruff` for Python (`backend/`).
 

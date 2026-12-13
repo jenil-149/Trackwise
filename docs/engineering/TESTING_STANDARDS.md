@@ -15,7 +15,7 @@ Tests must verify observable product behaviour, security invariants, and failure
 
 ## Mandatory Trackwise Regression Scenarios
 
-Every relevant feature PR must maintain and expand coverage for these core invariants from [Trackwise_PRD.md](../../Trackwise_PRD.md) Section 16.5:
+Every relevant feature PR must maintain and expand coverage for these core invariants from [Trackwise_PRD.md](../Trackwise_PRD.md) Section 16.5:
 
 1. **Duplicate submission sync:** Importing the same external submission twice creates zero duplicate submissions or activity logs.
 2. **Failed sync recovery:** Pagination/network interruption preserves valid state and resumes cleanly from cursor/timestamp.

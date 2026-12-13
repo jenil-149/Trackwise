@@ -32,7 +32,7 @@ When each directory is scaffolded, it must expose standard scripts so CI works w
 
 ## Deployment & Rollback Policy (Planned Hosting)
 
-Per [Trackwise_PRD.md](../../Trackwise_PRD.md) Section 10.4, initial deployment targets separate managed services:
+Per [Trackwise_PRD.md](../Trackwise_PRD.md) Section 10.4, initial deployment targets separate managed services:
 - **Frontend:** Vercel (`frontend/`)
 - **Backend:** Render or equivalent Python host (`backend/`)
 - **Database/Auth/pgvector:** Supabase (`supabase/`)

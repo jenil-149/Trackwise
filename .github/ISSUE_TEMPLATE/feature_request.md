@@ -6,7 +6,7 @@ labels: enhancement
 ---
 
 ## Problem & PRD Reference
-<!-- Reference Trackwise_PRD.md section / FR-xxx -->
+<!-- Reference docs/Trackwise_PRD.md section / FR-xxx -->
 
 ## Proposed Scope (Smallest Useful Increment)
 

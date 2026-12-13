@@ -4,7 +4,7 @@ Domain-specific rules for the Trackwise Chrome Manifest V3 side-panel extension.
 
 ## 1. Scope & Timing
 
-Per [Trackwise_PRD.md](../Trackwise_PRD.md) (Phase 6 / Section 11 & 25), the extension is a client for the authenticated FastAPI/web APIs and should not block MVP work on the core learning engine (`frontend/` + `backend/` + `supabase/`).
+Per [docs/Trackwise_PRD.md](../docs/Trackwise_PRD.md) (Phase 6 / Section 11 & 25), the extension is a client for the authenticated FastAPI/web APIs and should not block MVP work on the core learning engine (`frontend/` + `backend/` + `supabase/`).
 
 ## 2. Locked Stack & Required Skills
 

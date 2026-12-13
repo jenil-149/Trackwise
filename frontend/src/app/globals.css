@@ -3,17 +3,19 @@
 :root {
   color-scheme: light dark;
 
-  --bg: light-dark(#fafafa, #09090b);
-  --surface: light-dark(#ffffff, #111114);
-  --surface-muted: light-dark(#f4f4f5, #18181b);
-  --border: light-dark(#e4e4e7, #27272a);
-  --text: light-dark(#09090b, #fafafa);
-  --text-muted: light-dark(#52525b, #a1a1aa);
-  --accent: light-dark(#0f766e, #2dd4bf);
-  --accent-fg: light-dark(#ffffff, #042f2e);
-  --danger: light-dark(#b91c1c, #f87171);
-  --warn: light-dark(#b45309, #fbbf24);
-  --ok: light-dark(#047857, #34d399);
+  --bg: light-dark(#f8fafc, #090b10);
+  --surface: light-dark(#ffffff, #10141d);
+  --surface-muted: light-dark(#f1f5f9, #171d29);
+  --border: light-dark(#e2e8f0, #1f2636);
+  --border-strong: light-dark(#cbd5e1, #2d374c);
+  --text: light-dark(#0c0f14, #f1f5f9);
+  --text-muted: light-dark(#475569, #94a3b8);
+  --accent: light-dark(#0369a1, #38bdf8);
+  --accent-fg: light-dark(#ffffff, #04131c);
+  --accent-soft: light-dark(rgba(3, 105, 161, 0.08), rgba(56, 189, 248, 0.1));
+  --danger: light-dark(#b91c1c, #fca5a5);
+  --warn: light-dark(#92400e, #fcd34d);
+  --ok: light-dark(#047857, #6ee7b7);
 
   accent-color: var(--accent);
 }
@@ -28,17 +30,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
-    --bg: #09090b;
-    --surface: #111114;
-    --surface-muted: #18181b;
-    --border: #27272a;
-    --text: #fafafa;
-    --text-muted: #a1a1aa;
-    --accent: #2dd4bf;
-    --accent-fg: #042f2e;
-    --danger: #f87171;
-    --warn: #fbbf24;
-    --ok: #34d399;
+    --bg: #090b10;
+    --surface: #10141d;
+    --surface-muted: #171d29;
+    --border: #1f2636;
+    --border-strong: #2d374c;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-fg: #04131c;
+    --accent-soft: rgba(56, 189, 248, 0.1);
+    --danger: #fca5a5;
+    --warn: #fcd34d;
+    --ok: #6ee7b7;
   }
 }
 
@@ -57,6 +61,13 @@ pre,
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.bg-hairline-grid {
+  background-image:
+    linear-gradient(to right, var(--border) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+  background-size: 48px 48px;
 }
 
 :focus-visible {

@@ -22,6 +22,7 @@ An adaptive coding intelligence and interview-readiness platform that learns fro
 
 - Product requirements: [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md)
 - Implementation roadmap: [docs/implementation.md](./docs/implementation.md)
+- Design system & tokens: [docs/design/DESIGN_SYSTEM.md](./docs/design/DESIGN_SYSTEM.md) ([tokens.json](./docs/design/tokens.json))
 - Root agent contract: [AGENTS.md](./AGENTS.md)
 - Engineering standards:
   - [Git Workflow](./docs/engineering/GIT_WORKFLOW.md)

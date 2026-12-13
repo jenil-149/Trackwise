@@ -1,6 +1,6 @@
 # Frontend Agent Instructions (`frontend/`)
 
-Domain-specific rules for the Trackwise Next.js + TypeScript web application. Inherit all universal rules from root [AGENTS.md](../AGENTS.md).
+Domain-specific rules for the Trackwise Next.js + TypeScript web application. Inherit all universal rules from root [AGENTS.md](../AGENTS.md) and visual/token rules from [DESIGN_SYSTEM.md](../docs/design/DESIGN_SYSTEM.md) ([tokens.json](../docs/design/tokens.json)).
 
 ## 1. Locked Frontend Stack
 

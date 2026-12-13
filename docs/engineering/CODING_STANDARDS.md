@@ -23,7 +23,7 @@ Trackwise follows **Pony Tail** engineering discipline: write the smallest, clea
 ### TypeScript / Next.js (`frontend/`)
 - Strict TypeScript (`strict: true`); validate external boundaries with `zod` or shared typed contracts.
 - Server Components by default; isolate interactive UI, `motion/react`, and browser APIs in `'use client'` leaf components.
-- Follow `modern-web-guidance`, `design-taste-frontend` (landing/auth), and `redesign-existing-projects` (app surfaces).
+- Follow `modern-web-guidance`, `design-taste-frontend` (landing/auth), `redesign-existing-projects` (app surfaces), and Mobbin (`best-practices`, `search`, `redesign-screen`) for evidence-backed UI decisions.
 - Enforce dual-mode (light/dark) tokens, one accent color, `Geist` + `Geist Mono`, `@phosphor-icons/react`, zero em-dashes (`—`) in UI copy, and WCAG AA contrast.
 
 ### Python / FastAPI (`backend/`)

@@ -17,7 +17,17 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 - **`modern-web-guidance`:** Execute `npx -y modern-web-guidance@latest search "<query>"` before building modals/dialogs (`<dialog>`), popovers, forms, validation, tables, dark mode, or view transitions. Disclose applied guides per the skill instructions.
 - **`design-taste-frontend`:** Mandatory for landing, marketing, onboarding, and auth pages. Follow its Brief Inference, 3-dial calibration, Pre-Flight Check, and bans (zero em-dashes `—`, no AI-purple gradients, no 3-column generic feature cards, no `h-screen` — use `min-h-[100dvh]`, no div-based fake product screenshots, no excessive eyebrows).
 - **`redesign-existing-projects`:** Use when auditing or refining existing UI screens (typography hierarchy, surface depth, dual-mode light/dark parity, loading skeletons, empty/error states, WCAG AA contrast).
+- **Mobbin UI decisions & `/redesign-screen` (`mobbin` plugin):**
+  - Read `best-practices` **first** before any other Mobbin skill or `mobbin_mobbin` MCP tool (`search_screens`, `search_flows`, `search_sections`, `list_collections`, `get_collection_contents`).
+  - Read `search` before calling Mobbin search tools to research real-product patterns for a specific screen, flow, or marketing section.
+  - Use `redesign-screen` (or `/redesign-screen`) when improving, restyling, or exploring structural directions for a specific screen, section, or component using Mobbin screens or saved collections (paired with `plain-writing` for reports).
 - **`ponytail` & `supabase`:** Keep state local when possible; use `@supabase/ssr` patterns properly and never expose server-only secrets via `NEXT_PUBLIC_*`.
+
+### Mobbin Decision Policy
+
+- **Target one screen, flow, or section at a time:** Query Mobbin for concrete UI decisions (e.g., workout queue layout, problem catalogue filters, reflection form, empty/error states), never for "an entire app" in one call.
+- **Borrow structure, preserve Trackwise's system:** Ground layout and interaction decisions in verified Mobbin precedents (always cite inspected screens and `mobbin_url`; never fabricate precedent from memory). Keep Trackwise's own Tailwind v4 + customized `shadcn/ui` tokens, `Geist` / `Geist Mono`, `@phosphor-icons/react`, dual-mode theme, and Trackwise copy.
+- **Respect MCP boundaries:** If `mobbin_mobbin` is disconnected or refuses a call in a session, report the block directly instead of guessing references from memory or falling back to generic web clones.
 
 ## 3. Anti-Slop & Trackwise UX Guardrails
 

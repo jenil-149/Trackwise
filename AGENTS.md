@@ -15,6 +15,7 @@ Always read and apply the relevant installed skill's `SKILL.md` when working in 
 - **All code & architecture tasks:** `ponytail` (default `full` — YAGNI, reuse existing code, stdlib/native first, smallest maintainable diff, no speculative abstractions).
 - **Frontend HTML/CSS/client JS:** `modern-web-guidance` (run `npx -y modern-web-guidance@latest search "<query>"` first for UI primitives, accessibility, forms, performance, and browser APIs).
 - **Frontend visual craft & anti-slop:** `design-taste-frontend` (landing/marketing/auth/onboarding pages) and `redesign-existing-projects` (auditing and upgrading existing UI without breaking functionality).
+- **Frontend UI decisions & screen redesign:** `mobbin` plugin (`best-practices` first, then `search`, `redesign-screen` / `/redesign-screen`, and `plain-writing`) via `mobbin_mobbin` MCP for evidence-backed screen, section, and flow decisions.
 - **Chrome extension:** `chrome-extensions` (Manifest V3 rules, side-panel trigger, CSP/sandbox, async/await).
 - **Database, Auth, RLS, pgvector:** `supabase` and `supabase-postgres-best-practices` (RLS, schema/migrations, indexes, security checklist).
 

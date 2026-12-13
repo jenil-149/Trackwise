@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: Preflight & Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_frontend: ${{ steps.detect.outputs.has_frontend }}
+      has_backend: ${{ steps.detect.outputs.has_backend }}
+      has_extension: ${{ steps.detect.outputs.has_extension }}
+      has_migrations: ${{ steps.detect.outputs.has_migrations }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Verify repo baseline and no committed .env files
+        run: |
+          test -f AGENTS.md
+          test -f .env.example
+          test -f docs/Trackwise_PRD.md
+          for dir in frontend backend extension supabase; do
+            test -f "$dir/AGENTS.md"
+          done
+          if git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -v '\.env\.example$'; then
+            echo "Error: committed .env file detected."
+            exit 1
+          fi
+
+      - name: Validate workflow YAML syntax
+        run: |
+          python3 -c "
+          import glob, yaml
+          for path in sorted(glob.glob('.github/workflows/*.yml')):
+              with open(path, 'r', encoding='utf-8') as f:
+                  yaml.safe_load(f)
+              print('Valid YAML:', path)
+          "
+
+      - name: Detect active components
+        id: detect
+        run: |
+          if [ -f frontend/package.json ]; then echo "has_frontend=true" >> "$GITHUB_OUTPUT"; else echo "has_frontend=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f backend/pyproject.toml ]; then echo "has_backend=true" >> "$GITHUB_OUTPUT"; else echo "has_backend=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f extension/package.json ]; then echo "has_extension=true" >> "$GITHUB_OUTPUT"; else echo "has_extension=false" >> "$GITHUB_OUTPUT"; fi
+          if compgen -G "supabase/migrations/*.sql" > /dev/null; then echo "has_migrations=true" >> "$GITHUB_OUTPUT"; else echo "has_migrations=false" >> "$GITHUB_OUTPUT"; fi
+
+  frontend:
+    name: Frontend
+    needs: preflight
+    if: needs.preflight.outputs.has_frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install, lint, type-check, test, build
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm test --if-present
+          npm run build
+
+  backend:
+    name: Backend
+    needs: preflight
+    if: needs.preflight.outputs.has_backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install, lint, format check, test
+        run: |
+          uv sync --locked --dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest
+
+  extension:
+    name: Extension
+    needs: preflight
+    if: needs.preflight.outputs.has_extension == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Install, lint, type-check, build
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm test --if-present
+          npm run build
+
+  database:
+    name: Database Migrations
+    needs: preflight
+    if: needs.preflight.outputs.has_migrations == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Validate migration ordering and non-empty SQL files
+        run: |
+          prev=""
+          for f in supabase/migrations/*.sql; do
+            echo "Checking $f"
+            test -s "$f"
+            base=$(basename "$f")
+            if [[ ! "$base" =~ ^[0-9]+_[a-z0-9_]+\.sql$ ]]; then
+              echo "Invalid migration filename format: $base"
+              exit 1
+            fi
+            if [[ -n "$prev" && "$base" < "$prev" ]]; then
+              echo "Out-of-order migration: $base < $prev"
+              exit 1
+            fi
+            prev="$base"
+          done

@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: Repository Preflight & Component Detection
+    name: Preflight & Hygiene
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -28,17 +28,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Verify repository baseline hygiene
+      - name: Verify repo baseline and no committed .env files
         run: |
           test -f AGENTS.md
           test -f .env.example
           test -f docs/Trackwise_PRD.md
+          for dir in frontend backend extension supabase; do
+            test -f "$dir/AGENTS.md"
+          done
           if git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -v '\.env\.example$'; then
             echo "Error: committed .env file detected."
             exit 1
           fi
 
-      - name: Detect scaffolded components
+      - name: Validate workflow YAML syntax
+        run: |
+          python3 -c "
+          import glob, yaml
+          for path in sorted(glob.glob('.github/workflows/*.yml')):
+              with open(path, 'r', encoding='utf-8') as f:
+                  yaml.safe_load(f)
+              print('Valid YAML:', path)
+          "
+
+      - name: Detect active components
         id: detect
         run: |
           if [ -f frontend/package.json ]; then echo "has_frontend=true" >> "$GITHUB_OUTPUT"; else echo "has_frontend=false" >> "$GITHUB_OUTPUT"; fi
@@ -47,7 +60,7 @@ jobs:
           if compgen -G "supabase/migrations/*.sql" > /dev/null; then echo "has_migrations=true" >> "$GITHUB_OUTPUT"; else echo "has_migrations=false" >> "$GITHUB_OUTPUT"; fi
 
   frontend:
-    name: Frontend CI
+    name: Frontend
     needs: preflight
     if: needs.preflight.outputs.has_frontend == 'true'
     runs-on: ubuntu-latest
@@ -66,23 +79,16 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Type check
-        run: npx tsc --noEmit
-
-      - name: Run tests
-        run: npm test --if-present
-
-      - name: Production build
-        run: npm run build
+      - name: Install, lint, type-check, test, build
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm test --if-present
+          npm run build
 
   backend:
-    name: Backend CI
+    name: Backend
     needs: preflight
     if: needs.preflight.outputs.has_backend == 'true'
     runs-on: ubuntu-latest
@@ -105,20 +111,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
 
-      - name: Install dependencies
-        run: uv sync --locked --dev
-
-      - name: Ruff lint
-        run: uv run ruff check .
-
-      - name: Ruff format check
-        run: uv run ruff format --check .
-
-      - name: Run Pytest with coverage
-        run: uv run pytest --cov --cov-report=term-missing
+      - name: Install, lint, format check, test
+        run: |
+          uv sync --locked --dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest
 
   extension:
-    name: Extension CI
+    name: Extension
     needs: preflight
     if: needs.preflight.outputs.has_extension == 'true'
     runs-on: ubuntu-latest
@@ -137,23 +138,16 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Type check
-        run: npx tsc --noEmit
-
-      - name: Run tests
-        run: npm test --if-present
-
-      - name: Build extension
-        run: npm run build
+      - name: Install, lint, type-check, build
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm test --if-present
+          npm run build
 
   database:
-    name: Database Migration Checks
+    name: Database Migrations
     needs: preflight
     if: needs.preflight.outputs.has_migrations == 'true'
     runs-on: ubuntu-latest

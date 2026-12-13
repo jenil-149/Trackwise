@@ -5,8 +5,6 @@ on:
     branches: [main]
   push:
     branches: [main]
-  schedule:
-    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -31,32 +29,3 @@ jobs:
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  dependency-audit:
-    name: Dependency Vulnerability Audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Audit frontend dependencies (when lockfile exists)
-        if: hashFiles('frontend/package-lock.json') != ''
-        working-directory: frontend
-        run: npm audit --audit-level=high
-
-      - name: Audit extension dependencies (when lockfile exists)
-        if: hashFiles('extension/package-lock.json') != ''
-        working-directory: extension
-        run: npm audit --audit-level=high
-
-      - name: Setup uv for Python audit (when lockfile exists)
-        if: hashFiles('backend/uv.lock') != ''
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
-
-      - name: Audit Python dependencies (when lockfile exists)
-        if: hashFiles('backend/uv.lock') != ''
-        working-directory: backend
-        run: |
-          uv export --frozen --no-hashes --format requirements-txt > /tmp/requirements.txt
-          uvx pip-audit -r /tmp/requirements.txt

@@ -4,7 +4,7 @@
 **Project:** Trackwise  
 **Status:** Consolidated target specification  
 **Primary audience:** AI coding agents, developers, reviewers, and project contributors  
-**Last consolidated:** 13 December 2026
+
 
 ---
 

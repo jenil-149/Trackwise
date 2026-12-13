@@ -30,4 +30,4 @@ Trackwise handles private source code, learning histories, and authenticated AI 
 
 - **Zero secrets in client bundles:** `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `GEMINI_API_KEY`, and signing keys stay strictly server-side (`backend/` or protected server runtime). Never put secrets in `NEXT_PUBLIC_*` or `extension/`.
 - **Rate & size limits:** Apply request payload size limits, provider timeouts, and per-user rate limits on analysis, sync, and mentor endpoints.
-- **Dependency & secret hygiene:** Scan commits/PRs with Gitleaks (`security.yml`), audit dependencies (`npm audit`, `uv`/`pip-audit`), and commit pinned lockfiles.
+- **Dependency & secret hygiene:** Scan commits/PRs with Gitleaks (`security.yml`), run dependency audits (`npm audit`, `pip-audit`) periodically or before releases, and commit pinned lockfiles.

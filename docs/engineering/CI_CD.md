@@ -8,18 +8,17 @@ Because the repository is initialized before app source code is scaffolded, work
 
 | Workflow | Trigger | Current & Guarded Jobs |
 |---|---|---|
-| `ci.yml` | PRs to `main`, pushes to `main`, manual dispatch | Repo hygiene; activates `frontend` (`frontend/package.json`), `backend` (`backend/pyproject.toml`), `extension` (`extension/package.json`), and `database` (`supabase/migrations/` SQL checks) |
-| `code-quality.yml` | PRs to `main`, pushes to `main` | Action/YAML hygiene; activates frontend ESLint/TS/coverage and backend `ruff` + `pytest --cov` |
-| `security.yml` | PRs to `main`, pushes to `main`, weekly schedule | Gitleaks secret scan across repo history/PRs; activates `npm audit` and `uv`/`pip-audit` dependency checks when lockfiles exist |
+| `ci.yml` | PRs to `main`, pushes to `main`, manual dispatch | **Preflight & Hygiene** (repo files, `.env` check, YAML validation); activates **Frontend** (`frontend/package.json`), **Backend** (`backend/pyproject.toml`), **Extension** (`extension/package.json`), and **Database Migrations** (`supabase/migrations/*.sql`) as each area is scaffolded |
+| `security.yml` | PRs to `main`, pushes to `main`, manual dispatch | **Secret Scan (Gitleaks)** across commits/PRs to prevent leaked keys or `.env` secrets |
 
 ## Component Validation Contracts
 
 When each directory is scaffolded, it must expose standard scripts so CI works without custom overrides:
 
 - **Frontend (`frontend/`):** `npm ci`, `npm run lint`, `npx tsc --noEmit`, `npm test`, `npm run build`
-- **Backend (`backend/`):** `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest --cov`
+- **Backend (`backend/`):** `uv sync --locked --dev`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest`
 - **Extension (`extension/`):** `npm ci`, `npm run lint`, `npx tsc --noEmit`, `npm test` (if configured), `npm run build`
-- **Database (`supabase/`):** Migration ordering/syntax verification, schema consistency, and RLS policy tests against local Postgres/Supabase in CI when migrations exist.
+- **Database (`supabase/`):** Migration ordering/syntax verification and RLS policy tests against local Postgres/Supabase in CI when migrations exist.
 
 ## Workflow Security & Reliability Rules
 

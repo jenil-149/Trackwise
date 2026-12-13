@@ -29,7 +29,7 @@ Use lowercase kebab-case for `<description>`.
 
 Configure GitHub branch protection / rulesets on `main` to enforce:
 - Pull Request required before merging (no direct pushes to `main`).
-- Required status checks passing (`ci.yml`, `code-quality.yml`, `security.yml` checks).
+- Required status checks passing (`ci.yml` and `security.yml` checks).
 - Conversation resolution before merge.
 - No force-pushes and no branch deletion on `main`.
 - Automatic deletion of head branches after PR merge.

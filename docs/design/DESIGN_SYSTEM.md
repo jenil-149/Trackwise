@@ -10,7 +10,7 @@ Trackwise is an adaptive coding intelligence workspace. Its visual language is b
 
 1. **Tonal Surface Layering (No Heavy Shadows):** Depth comes from subtle tonal steps between canvas (`--bg`), primary surface (`--surface`), and recessed/code surfaces (`--surface-muted`), framed by crisp `1px` hairline borders (`--border`).
 2. **Hairline Structural Rhythm:** Use `border-t`, `divide-y`, and `1px` architectural grid lines to organize metrics, submission tables, and bento feature grids instead of wrapping every individual stat in shadowed cards.
-3. **One Desaturated Precision Accent:** Pair cool obsidian/alabaster neutrals with a single technical cerulean/glacier-cyan accent (`#0369a1` in light mode, `#38bdf8` in dark mode). Never introduce AI-purple gradients, fluorescent glow blurs, or multi-accent clutter.
+3. **One Desaturated Precision Accent:** Pair cool obsidian/alabaster neutrals with a single greenish cyan (mineral teal) accent (`#0f766e` in light mode, `#2dd4bf` in dark mode). Never introduce AI-purple gradients, fluorescent glow blurs, or multi-accent clutter.
 4. **Evidence-First Semantics:** Every score, status, and AI suggestion separates observed facts from hypotheses and pairs colour with an explicit text label and `@phosphor-icons/react` glyph.
 5. **Dual-Mode Parity:** Support `color-scheme: light dark` natively on `:root` using `light-dark()` tokens with automatic OS matching and an explicit `System / Light / Dark` override in Settings. Never invert themes mid-page.
 
@@ -20,7 +20,7 @@ Trackwise is an adaptive coding intelligence workspace. Its visual language is b
 
 All primary foreground/background pairs exceed WCAG 2.1 AA (`>= 4.5:1` for normal text, `>= 3.0:1` for large text and UI borders).
 
-### Light Mode (`Alabaster Slate` + `Precision Cerulean`)
+### Light Mode (`Alabaster Slate` + `Greenish Cyan`)
 
 | Token | Hex / Value | Role | Verified Contrast |
 |---|---|---|---|
@@ -31,14 +31,14 @@ All primary foreground/background pairs exceed WCAG 2.1 AA (`>= 4.5:1` for norma
 | `--border-strong` | `#cbd5e1` | Interactive control borders & focus frames | — |
 | `--text` | `#0c0f14` | Primary headings & body copy | `18.35:1` on `--bg`, `19.19:1` on `--surface` |
 | `--text-muted` | `#475569` | Secondary labels, timestamps, helper copy | `7.24:1` on `--bg`, `7.58:1` on `--surface` |
-| `--accent` | `#0369a1` | Primary CTAs, active nav, links, focus ring | `5.93:1` text on `--surface` |
-| `--accent-fg` | `#ffffff` | Text/icons inside `--accent` buttons | `5.93:1` on `--accent` |
-| `--accent-soft` | `rgba(3, 105, 161, 0.08)` | Subtle active row / focal cell wash | — |
+| `--accent` | `#0f766e` | Primary CTAs, active nav, links, focus ring | `5.47:1` text on `--surface` |
+| `--accent-fg` | `#ffffff` | Text/icons inside `--accent` buttons | `5.47:1` on `--accent` |
+| `--accent-soft` | `rgba(15, 118, 110, 0.08)` | Subtle active row / focal cell wash | — |
 | `--ok` | `#047857` | `Mastered`, `Accepted`, `Strong` | `5.48:1` on `--surface` |
 | `--warn` | `#92400e` | `Attempted`, `Developing`, `TLE`, `Uncertain` | `7.09:1` on `--surface` |
 | `--danger` | `#b91c1c` | `Weak`, `Wrong Answer`, validation errors | `6.47:1` on `--surface` |
 
-### Dark Mode (`Obsidian Slate` + `Glacier Cyan`)
+### Dark Mode (`Obsidian Slate` + `Greenish Cyan`)
 
 | Token | Hex / Value | Role | Verified Contrast |
 |---|---|---|---|
@@ -49,9 +49,9 @@ All primary foreground/background pairs exceed WCAG 2.1 AA (`>= 4.5:1` for norma
 | `--border-strong` | `#2d374c` | Interactive control borders & hover frames | — |
 | `--text` | `#f1f5f9` | Primary headings & body copy | `17.97:1` on `--bg`, `16.82:1` on `--surface` |
 | `--text-muted` | `#94a3b8` | Secondary labels, metadata, helper copy | `7.68:1` on `--bg`, `7.19:1` on `--surface` |
-| `--accent` | `#38bdf8` | Primary CTAs, active focus, interactive highlights | `8.60:1` text on `--surface` |
-| `--accent-fg` | `#04131c` | Text/icons inside `--accent` buttons | `8.79:1` on `--accent` |
-| `--accent-soft` | `rgba(56, 189, 248, 0.10)` | Subtle active row / focal cell wash | — |
+| `--accent` | `#2dd4bf` | Primary CTAs, active focus, interactive highlights | `9.90:1` text on `--surface` |
+| `--accent-fg` | `#04231f` | Text/icons inside `--accent` buttons | `8.92:1` on `--accent` |
+| `--accent-soft` | `rgba(45, 212, 191, 0.12)` | Subtle active row / focal cell wash | — |
 | `--ok` | `#6ee7b7` | `Mastered`, `Accepted`, `Strong` | `12.09:1` on `--surface` |
 | `--warn` | `#fcd34d` | `Attempted`, `Developing`, `TLE`, `Uncertain` | `12.78:1` on `--surface` |
 | `--danger` | `#fca5a5` | `Weak`, `Wrong Answer`, validation errors | `9.71:1` on `--surface` |

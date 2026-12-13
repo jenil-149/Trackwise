@@ -23,7 +23,7 @@ export function ProblemStatusBadge({ status }: { status: ProblemStatus }) {
       );
     case "Solved":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-600/30 bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-teal-600/30 bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
           <CheckCircle size={14} weight="bold" aria-hidden="true" />
           <span>Solved</span>
         </span>

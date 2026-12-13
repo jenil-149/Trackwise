@@ -1,0 +1,131 @@
+"use client";
+
+import { useState } from "react";
+import { apiFetch } from "@/lib/api";
+import type { PreferredLanguage, ProfileResponse } from "@/types/api";
+
+export function SettingsForm({
+  initialProfile,
+  accessToken,
+}: {
+  initialProfile: ProfileResponse;
+  accessToken: string;
+}) {
+  const [displayName, setDisplayName] = useState(initialProfile.display_name ?? "");
+  const [timezone, setTimezone] = useState(initialProfile.timezone);
+  const [dailyLimit, setDailyLimit] = useState(initialProfile.daily_workload_limit);
+  const [preferredLanguage, setPreferredLanguage] = useState<PreferredLanguage>(
+    initialProfile.preferred_language,
+  );
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSave(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setSaving(true);
+    setNotice(null);
+    setError(null);
+    try {
+      await apiFetch<ProfileResponse>("/api/v1/me/profile", accessToken, {
+        method: "PATCH",
+        body: JSON.stringify({
+          display_name: displayName.trim() || null,
+          timezone: timezone.trim() || "UTC",
+          daily_workload_limit: dailyLimit,
+          preferred_language: preferredLanguage,
+        }),
+      });
+      setNotice("Preferences saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save preferences.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSave} className="space-y-4">
+      <div className="space-y-1.5">
+        <label htmlFor="display-name" className="block text-sm font-medium text-[var(--text)]">
+          Display name
+        </label>
+        <input
+          id="display-name"
+          type="text"
+          maxLength={100}
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+          className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="space-y-1.5">
+          <label htmlFor="timezone" className="block text-sm font-medium text-[var(--text)]">
+            Timezone
+          </label>
+          <input
+            id="timezone"
+            type="text"
+            value={timezone}
+            onChange={(e) => setTimezone(e.target.value)}
+            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="daily-limit" className="block text-sm font-medium text-[var(--text)]">
+            Daily workout cap
+          </label>
+          <input
+            id="daily-limit"
+            type="number"
+            min={1}
+            max={20}
+            value={dailyLimit}
+            onChange={(e) => setDailyLimit(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
+            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="pref-lang" className="block text-sm font-medium text-[var(--text)]">
+            Primary language
+          </label>
+          <select
+            id="pref-lang"
+            value={preferredLanguage}
+            onChange={(e) => setPreferredLanguage(e.target.value as PreferredLanguage)}
+            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+          >
+            <option value="cpp">C++ (Sprint 2 priority)</option>
+            <option value="python">Python</option>
+            <option value="typescript">TypeScript</option>
+            <option value="java">Java</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+      </div>
+
+      {error ? (
+        <p role="alert" className="text-sm font-medium text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="text-sm font-medium text-[var(--ok)]">
+          {notice}
+        </p>
+      ) : null}
+
+      <button
+        type="submit"
+        disabled={saving}
+        className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-5 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+      >
+        {saving ? "Saving..." : "Save preferences"}
+      </button>
+    </form>
+  );
+}

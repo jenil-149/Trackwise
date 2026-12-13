@@ -14,6 +14,7 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 
 ## 2. Required Skills
 
+- **`frontend-ui-engineering` (`.agents/skills/frontend-ui-engineering/SKILL.md`):** Mandatory for **every** frontend task (component composition & colocation, container/presentation split, state ladder, WAI-ARIA APG & WCAG 2.1 AA keyboard/focus rules, 320/768/1024/1440px responsiveness, `< 200`-line components, and full loading/empty/error/permission states).
 - **`modern-web-guidance`:** Execute `npx -y modern-web-guidance@latest search "<query>"` before building modals/dialogs (`<dialog>`), popovers, forms, validation, tables, dark mode, or view transitions. Disclose applied guides per the skill instructions.
 - **`design-taste-frontend`:** Mandatory for landing, marketing, onboarding, and auth pages. Follow its Brief Inference, 3-dial calibration, Pre-Flight Check, and bans (zero em-dashes `—`, no AI-purple gradients, no 3-column generic feature cards, no `h-screen` — use `min-h-[100dvh]`, no div-based fake product screenshots, no excessive eyebrows).
 - **`redesign-existing-projects`:** Use when auditing or refining existing UI screens (typography hierarchy, surface depth, dual-mode light/dark parity, loading skeletons, empty/error states, WCAG AA contrast).
@@ -34,7 +35,9 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 - **One theme system & dual-mode parity:** Support light and dark modes consistently using off-black (`zinc-950` / tinted charcoal) and off-white neutrals with one desaturated primary accent color. Never invert themes mid-page.
 - **Data-dense product views (Dashboard, Workout, Catalogue, Analytics):**
   - Use spacing, `border-t`, and `divide-y` instead of wrapping every metric in bordered shadow cards.
-  - Display loading skeletons matching final layout shapes, composed empty states, and inline error feedback (never `window.alert`).
+  - Display loading skeletons matching final layout shapes (not generic spinners), composed empty states, inline error feedback (never `window.alert`), and permission states.
+  - Keep components focused and under ~200 lines; prefer composition over over-configured props, separate data fetching from presentation, and avoid prop drilling deeper than 3 levels (prefer local state -> lifted state -> URL `searchParams` -> Server Components/React Query -> Context).
+  - Use semantic color tokens (`var(--text)`, `var(--surface)`, `var(--border)`), consistent `0.25rem` spacing scale, strict `h1 -> h2 -> h3` heading hierarchy, and WAI-ARIA APG patterns for menus, dialogs, tabs, listboxes, and comboboxes.
   - Animate only `transform` and `opacity`; never attach `window.addEventListener("scroll", ...)`.
 - **Trackwise product semantics (PRD Section 18):**
   - Distinguish **Problem Status** (`New`, `Attempted`, `Solved`, `Mastered`) from **Concept Mastery** (`Unknown / Insufficient Evidence`, `Weak`, `Developing`, `Proficient`, `Strong`).
@@ -50,4 +53,4 @@ Run in `frontend/` after edits (once scaffolded):
 - Type check (`npx tsc --noEmit`)
 - Component/unit tests (`npm test`)
 - Production build (`npm run build`)
-- Visual/a11y check in both light and dark modes and `< 768px` mobile layout.
+- Visual/a11y check in both light and dark modes, keyboard navigation (`Tab` / focus ring / no console or axe-core warnings), and responsive breakpoints (`320px`, `768px`, `1024px`, `1440px`).

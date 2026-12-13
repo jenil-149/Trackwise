@@ -13,6 +13,7 @@ Universal engineering rules for all coding agents and contributors working in th
 Always read and apply the relevant installed skill's `SKILL.md` when working in its domain rather than duplicating its rules here:
 
 - **All code & architecture tasks:** `ponytail` (default `full` — YAGNI, reuse existing code, stdlib/native first, smallest maintainable diff, no speculative abstractions).
+- **Frontend UI & UX engineering:** `frontend-ui-engineering` (`.agents/skills/frontend-ui-engineering/SKILL.md` — mandatory for all frontend UI work: component architecture, state ladder, WCAG 2.1 AA / WAI-ARIA APG accessibility, responsive breakpoints, and finish-gate checklist).
 - **Frontend HTML/CSS/client JS:** `modern-web-guidance` (run `npx -y modern-web-guidance@latest search "<query>"` first for UI primitives, accessibility, forms, performance, and browser APIs).
 - **Frontend visual craft & anti-slop:** `design-taste-frontend` (landing/marketing/auth/onboarding pages) and `redesign-existing-projects` (auditing and upgrading existing UI without breaking functionality).
 - **Frontend UI decisions & screen redesign:** `mobbin` plugin (`best-practices` first, then `search`, `redesign-screen` / `/redesign-screen`, and `plain-writing`) via `mobbin_mobbin` MCP for evidence-backed screen, section, and flow decisions.

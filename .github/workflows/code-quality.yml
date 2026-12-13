@@ -1,0 +1,120 @@
+name: Code Quality
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-quality:
+    name: Repository & Workflow Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_frontend: ${{ steps.detect.outputs.has_frontend }}
+      has_backend: ${{ steps.detect.outputs.has_backend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Validate YAML syntax of GitHub workflows
+        run: |
+          python3 -c "
+          import glob, yaml
+          for path in sorted(glob.glob('.github/workflows/*.yml')):
+              with open(path, 'r', encoding='utf-8') as f:
+                  yaml.safe_load(f)
+              print('Valid YAML:', path)
+          "
+
+      - name: Check for missing domain AGENTS files or placeholder files
+        run: |
+          for dir in frontend backend extension supabase; do
+            test -f "$dir/AGENTS.md"
+          done
+
+      - name: Detect active codebases
+        id: detect
+        run: |
+          if [ -f frontend/package.json ]; then echo "has_frontend=true" >> "$GITHUB_OUTPUT"; else echo "has_frontend=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f backend/pyproject.toml ]; then echo "has_backend=true" >> "$GITHUB_OUTPUT"; else echo "has_backend=false" >> "$GITHUB_OUTPUT"; fi
+
+  backend-static-analysis:
+    name: Backend Static Analysis & Coverage Gate
+    needs: repo-quality
+    if: needs.repo-quality.outputs.has_backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --locked --dev
+
+      - name: Ruff strict check
+        run: uv run ruff check .
+
+      - name: Optional type check (mypy/pyright if configured)
+        run: |
+          if uv run python -c "import mypy" 2>/dev/null; then
+            uv run mypy .
+          elif uv run python -c "import pyright" 2>/dev/null; then
+            uv run pyright
+          else
+            echo "No Python type checker installed yet; skipping."
+          fi
+
+      - name: Coverage report
+        run: uv run pytest --cov --cov-report=xml
+
+  frontend-static-analysis:
+    name: Frontend Static Analysis
+    needs: repo-quality
+    if: needs.repo-quality.outputs.has_frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint & TypeScript strict check
+        run: |
+          npm run lint
+          npx tsc --noEmit

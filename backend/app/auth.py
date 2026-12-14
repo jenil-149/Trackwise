@@ -13,7 +13,7 @@ import jwt
 from fastapi import Depends, Header, HTTPException, status
 from jwt import PyJWKClient
 
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, is_configured
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +47,7 @@ def verify_supabase_jwt(token: str, settings: Settings) -> AuthenticatedUser:
     alg = header.get("alg", "")
     try:
         if alg == "HS256":
-            if not settings.supabase_jwt_secret:
+            if not is_configured(settings.supabase_jwt_secret):
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="HS256 JWT verification is not configured.",
@@ -59,7 +59,7 @@ def verify_supabase_jwt(token: str, settings: Settings) -> AuthenticatedUser:
                 audience="authenticated",
             )
         elif alg in {"RS256", "ES256"}:
-            if not settings.supabase_url:
+            if not is_configured(settings.supabase_url):
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="SUPABASE_URL must be configured for JWKS verification.",

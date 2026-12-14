@@ -1,16 +1,21 @@
 "use client";
 
 import {
+  ArrowsClockwise,
   CheckCircle,
   Circle,
   CircleHalf,
   Clock,
+  Eye,
+  Info,
   Question,
   SealCheck,
+  TrendUp,
+  Warning,
   WarningCircle,
   XCircle,
 } from "@phosphor-icons/react";
-import type { ProblemStatus, SubmissionOutcome } from "@/types/api";
+import type { MistakeStatus, ProblemStatus, Severity, SubmissionOutcome } from "@/types/api";
 
 export function ProblemStatusBadge({ status }: { status: ProblemStatus }) {
   switch (status) {
@@ -81,6 +86,72 @@ export function OutcomeBadge({ outcome }: { outcome: SubmissionOutcome }) {
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
           <Question size={14} weight="bold" aria-hidden="true" />
           <span>Unknown</span>
+        </span>
+      );
+  }
+}
+
+export function MistakeStatusBadge({ status }: { status: MistakeStatus }) {
+  switch (status) {
+    case "open":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs font-medium text-[var(--danger)]">
+          <WarningCircle size={14} weight="bold" aria-hidden="true" />
+          <span>Open</span>
+        </span>
+      );
+    case "reopened":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs font-medium text-[var(--danger)]">
+          <ArrowsClockwise size={14} weight="bold" aria-hidden="true" />
+          <span>Reopened</span>
+        </span>
+      );
+    case "improving":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-[var(--warn)]">
+          <TrendUp size={14} weight="bold" aria-hidden="true" />
+          <span>Improving</span>
+        </span>
+      );
+    case "resolved":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-[var(--ok)]">
+          <CheckCircle size={14} weight="bold" aria-hidden="true" />
+          <span>Resolved</span>
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--text-muted)]">
+          <Eye size={14} weight="regular" aria-hidden="true" />
+          <span>Observing</span>
+        </span>
+      );
+  }
+}
+
+export function SeverityBadge({ severity }: { severity: Severity }) {
+  switch (severity) {
+    case "high":
+      return (
+        <span className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium uppercase text-[var(--danger)]">
+          <Warning size={12} weight="bold" aria-hidden="true" />
+          <span>High risk</span>
+        </span>
+      );
+    case "warning":
+      return (
+        <span className="inline-flex items-center gap-1 rounded border border-amber-600/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium uppercase text-[var(--warn)]">
+          <WarningCircle size={12} weight="bold" aria-hidden="true" />
+          <span>Warning</span>
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono text-[11px] font-medium uppercase text-[var(--text-muted)]">
+          <Info size={12} weight="bold" aria-hidden="true" />
+          <span>Note</span>
         </span>
       );
   }

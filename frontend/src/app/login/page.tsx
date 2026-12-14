@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "reset">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -35,7 +35,7 @@ export default function LoginPage() {
         if (signInErr) throw signInErr;
         router.push("/problems");
         router.refresh();
-      } else {
+      } else if (mode === "signup") {
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email,
           password,
@@ -47,9 +47,17 @@ export default function LoginPage() {
         if (data.session) {
           router.push("/problems");
           router.refresh();
+        } else if (data.user && (!data.user.identities || data.user.identities.length === 0)) {
+          setError("An account with this email already exists. Switch to Sign in or reset your password.");
         } else {
           setNotice("Check your email to confirm your account, then sign in.");
         }
+      } else {
+        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/auth/callback?next=/settings`,
+        });
+        if (resetErr) throw resetErr;
+        setNotice("If an account exists for that email, a password reset link has been sent.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed.");
@@ -67,7 +75,11 @@ export default function LoginPage() {
             <span>Trackwise</span>
           </Link>
           <h1 className="text-2xl font-semibold tracking-tight">
-            {mode === "signin" ? "Sign in to Trackwise" : "Create your Trackwise account"}
+            {mode === "signin"
+              ? "Sign in to Trackwise"
+              : mode === "signup"
+                ? "Create your Trackwise account"
+                : "Reset your password"}
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
             Your problem history and practice reflections stay isolated to your account.
@@ -108,35 +120,37 @@ export default function LoginPage() {
             />
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="auth-password" className="block text-sm font-medium">
-                Password
-              </label>
-              <button
-                type="button"
-                aria-pressed={showPassword}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
-              >
-                {showPassword ? <EyeSlash size={15} /> : <Eye size={15} />}
-                <span>{showPassword ? "Hide" : "Show"}</span>
-              </button>
+          {mode !== "reset" ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label htmlFor="auth-password" className="block text-sm font-medium">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  aria-pressed={showPassword}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+                >
+                  {showPassword ? <EyeSlash size={15} /> : <Eye size={15} />}
+                  <span>{showPassword ? "Hide" : "Show"}</span>
+                </button>
+              </div>
+              <input
+                id="auth-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                minLength={8}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              />
+              <p className="text-xs text-[var(--text-muted)]">Minimum 8 characters.</p>
             </div>
-            <input
-              id="auth-password"
-              name="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete={mode === "signin" ? "current-password" : "new-password"}
-              minLength={8}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
-            />
-            <p className="text-xs text-[var(--text-muted)]">Minimum 8 characters.</p>
-          </div>
+          ) : null}
 
           {error ? (
             <p role="alert" aria-live="polite" className="text-sm font-medium text-[var(--danger)]">
@@ -158,34 +172,52 @@ export default function LoginPage() {
               ? "Working..."
               : mode === "signin"
                 ? "Sign in"
-                : "Create account"}
+                : mode === "signup"
+                  ? "Create account"
+                  : "Send reset link"}
           </button>
         </form>
 
-        <div className="border-t border-[var(--border)] pt-4 text-center text-xs text-[var(--text-muted)]">
-          {mode === "signin" ? (
+        <div className="flex flex-wrap items-center justify-center gap-4 border-t border-[var(--border)] pt-4 text-center text-xs text-[var(--text-muted)]">
+          {mode !== "signup" ? (
             <button
               type="button"
               onClick={() => {
                 setMode("signup");
                 setError(null);
+                setNotice(null);
               }}
               className="font-medium text-[var(--text)] underline-offset-4 hover:underline"
             >
               Need an account? Create one
             </button>
-          ) : (
+          ) : null}
+          {mode !== "signin" ? (
             <button
               type="button"
               onClick={() => {
                 setMode("signin");
                 setError(null);
+                setNotice(null);
               }}
               className="font-medium text-[var(--text)] underline-offset-4 hover:underline"
             >
               Already have an account? Sign in
             </button>
-          )}
+          ) : null}
+          {mode !== "reset" ? (
+            <button
+              type="button"
+              onClick={() => {
+                setMode("reset");
+                setError(null);
+                setNotice(null);
+              }}
+              className="font-medium text-[var(--text)] underline-offset-4 hover:underline"
+            >
+              Forgot password?
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

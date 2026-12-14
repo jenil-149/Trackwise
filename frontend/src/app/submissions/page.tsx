@@ -1,11 +1,13 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
+import { PublicSyncPanel } from "@/components/public-sync-panel";
 import { OutcomeBadge } from "@/components/status-badge";
 import { SubmissionImportPanel } from "@/components/submission-import-panel";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-import type { SubmissionResponse } from "@/types/api";
+import type { SubmissionResponse, SyncStateItem } from "@/types/api";
 
 export default async function SubmissionsPage() {
   if (!getSupabasePublicConfig()) {
@@ -21,20 +23,29 @@ export default async function SubmissionsPage() {
   }
 
   let submissions: SubmissionResponse[] = [];
+  let syncStates: SyncStateItem[] = [];
   let total = 0;
   let error: string | null = null;
 
   try {
-    const res = await apiFetch<{ items: SubmissionResponse[]; total: number }>(
-      "/api/v1/submissions?limit=50",
-      session.access_token,
-      { cache: "no-store" },
-    );
-    submissions = res.items;
-    total = res.total;
+    const [subRes, syncRes] = await Promise.all([
+      apiFetch<{ items: SubmissionResponse[]; total: number }>(
+        "/api/v1/submissions?limit=50",
+        session.access_token,
+        { cache: "no-store" },
+      ),
+      apiFetch<{ items: SyncStateItem[] }>("/api/v1/sync", session.access_token, {
+        cache: "no-store",
+      }),
+    ]);
+    submissions = subRes.items;
+    total = subRes.total;
+    syncStates = syncRes.items;
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load submissions.";
   }
+
+  const leetcodePublicSync = syncStates.find((item) => item.provider === "leetcode_public") ?? null;
 
   return (
     <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
@@ -49,7 +60,10 @@ export default async function SubmissionsPage() {
           </p>
         </div>
 
-        <SubmissionImportPanel accessToken={session.access_token} />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <SubmissionImportPanel accessToken={session.access_token} />
+          <PublicSyncPanel accessToken={session.access_token} initialState={leetcodePublicSync} />
+        </div>
 
         <section className="space-y-3">
           <div className="flex items-center justify-between">
@@ -103,6 +117,9 @@ export default async function SubmissionsPage() {
                     <th scope="col" className="px-4 py-3 font-medium text-right">
                       Submitted
                     </th>
+                    <th scope="col" className="px-4 py-3 font-medium text-right">
+                      Analysis
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
@@ -120,6 +137,14 @@ export default async function SubmissionsPage() {
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-[var(--text-muted)]">
                         {new Date(sub.submitted_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Link
+                          href={`/submissions/${sub.id}`}
+                          className="text-xs font-medium text-[var(--accent)] hover:underline"
+                        >
+                          {sub.ingestion_status === "analysed" ? "View analysis" : "Analyse code"}
+                        </Link>
                       </td>
                     </tr>
                   ))}

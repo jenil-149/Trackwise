@@ -138,16 +138,24 @@ export default async function ProblemDetailPage({
                   ) : (
                     <ul className="divide-y divide-[var(--border)]">
                       {submissions.map((sub) => (
-                        <li key={sub.id} className="flex items-center justify-between py-2.5">
+                        <li key={sub.id} className="flex items-center justify-between gap-3 py-2.5">
                           <div>
                             <OutcomeBadge outcome={sub.outcome} />
                             <p className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
-                              {sub.language} · {sub.provider}
+                              {sub.language} · {sub.provider} · {sub.ingestion_status}
                             </p>
                           </div>
-                          <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-                            {new Date(sub.submitted_at).toLocaleDateString()}
-                          </span>
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                              {new Date(sub.submitted_at).toLocaleDateString()}
+                            </span>
+                            <Link
+                              href={`/submissions/${sub.id}`}
+                              className="text-xs font-medium text-[var(--accent)] hover:underline"
+                            >
+                              {sub.ingestion_status === "analysed" ? "View" : "Analyse"}
+                            </Link>
+                          </div>
                         </li>
                       ))}
                     </ul>

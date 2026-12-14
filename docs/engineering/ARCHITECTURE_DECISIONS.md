@@ -45,8 +45,8 @@ Record of foundational architectural and engineering decisions for Trackwise, co
 - **Decision:** Standardize `frontend/` on Tailwind v4 + customized `shadcn/ui` (Radix primitives), `motion/react`, `@phosphor-icons/react` (single icon family), and `Geist` / `Geist Mono`, governed by `modern-web-guidance`, `design-taste-frontend`, and `redesign-existing-projects`.
 - **Consequences:** Cohesive dual-mode UI, accessible native primitives, and consistent visual identity across marketing and product views.
 
-## Open Decisions (Deferred to Implementation — PRD Section 25)
-- Code retention policy (full code opt-in vs. transient payload with structured findings retained).
-- Exact embedding model and vector dimension verification before `knowledge_chunks` migration.
-- First analysed programming language based on actual user submission telemetry.
-- Mastery thresholds and default daily workout budget after initial baseline evaluation.
+## Implementation Decisions Resolved After PRD Section 25
+- **Code retention policy (Sprint 2, Option C):** Raw submitted source code is analysed transiently in memory (`finally`-cleared) and never persisted in Postgres or logs; structured AST features, hashes, findings, and versions are stored instead.
+- **First analysed programming language (Sprint 2):** C++ (`tree-sitter-cpp`) behind a language-independent `LanguageAdapter` protocol (`Python` / `TypeScript` adapters follow in later sprints).
+- **Embedding model & vector dimension (Sprint 4 target):** `gemini-embedding-001` with `output_dimensionality=768` (`VECTOR(768)` in `knowledge_chunks`).
+- **Remaining Sprint 3 tuning:** Mastery transition thresholds (`Unknown` to `Strong`) and default daily workout budget (`daily_workload_limit` tuning after baseline evaluation).

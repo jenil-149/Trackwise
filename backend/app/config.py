@@ -46,6 +46,8 @@ class Settings(BaseSettings):
 
     allowed_origins: str = "http://localhost:3000"
     max_request_bytes: int = 1_048_576  # 1 MiB request cap
+    analysis_max_code_bytes: int = 65_536  # 64 KiB transient code cap
+    analysis_rate_limit_per_minute: int = 12
 
     @property
     def cors_origins(self) -> list[str]:

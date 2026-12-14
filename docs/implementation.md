@@ -33,50 +33,33 @@ flowchart LR
   EMB --> VEC[("pgvector knowledge_chunks VECTOR(768)")]
 ```
 
-### Key Transient Code Contract (Option C)
+### Transient Code Contract & Adapter Boundary (Implemented in Sprint 2)
 
-In Sprint 2, the analysis request schema accepts source code transiently in memory, runs parsing + rules (+ optional LLM), writes structured results, and explicitly clears/discards the payload without logging it:
-
-```python
-# Conceptual Sprint 2 flow in backend/app/analysis/pipeline.py
-async def analyse_transient_submission(
-    user_id: UUID,
-    payload: TransientAnalysisRequest,  # code never written to DB or logger
-    adapter: LanguageAdapter,
-) -> AnalysisResult:
-    try:
-        ast_features = adapter.extract_features(payload.source_code)
-        findings = deterministic_rules.evaluate(ast_features, payload.language)
-        # Optional Gemini Flash-Lite pass receives redacted/scoped prompt; never persisted raw
-        ...
-        return await repository.save_structured_analysis(
-            user_id=user_id,
-            submission_id=payload.submission_id,
-            language=payload.language,
-            analyser_version=ANALYSER_VERSION,
-            rule_set_version=RULE_SET_VERSION,
-            ast_features=ast_features,
-            findings=findings,
-        )
-    finally:
-        # Discard references; never log payload.source_code on success, failure, or timeout
-        payload.source_code = ""
-```
-
-### Language-Independent Adapter Interface (Sprint 2)
+In Sprint 2, `POST /api/v1/submissions/{submission_id}/analyse` validates `source_code` transiently (`<= 64 KiB`, rate-limited per user, scrubbed from 422 validation errors), parses UTF-8 bytes in memory via `LanguageAdapter`, persists only hashes/metrics/findings, and zeros + clears the transient `bytearray` buffer in `finally`:
 
 ```python
-# Conceptual interface in backend/app/analysis/adapters/base.py
+# Actual Sprint 2 contract in backend/app/analysis/pipeline.py & adapter.py
 class LanguageAdapter(Protocol):
     language: str
+    analyser_version: str
+    rule_set_version: str
 
-    def parse_and_extract(self, source_code: str) -> AstFeatures:
-        """Parse source with Tree-sitter and emit language-agnostic structural features."""
+    def analyse(self, source_bytes: bytes) -> AnalysisArtifact: ...
+
+def run_transient_analysis(*, language: str, source_code: str, max_bytes: int) -> AnalysisArtifact:
+    raw_buffer: bytearray | None = None
+    try:
         ...
+        raw_buffer = bytearray(encoded)
+        return get_language_adapter(language).analyse(bytes(raw_buffer))
+    finally:
+        if raw_buffer is not None:
+            raw_buffer[:] = b"\x00" * len(raw_buffer)
+            raw_buffer.clear()
 ```
 
-- **Sprint 2:** `CppTreeSitterAdapter` (`tree-sitter-cpp`) extracts loop nesting, STL container calls, pointer/raw-memory patterns, recursion/base-case signals, unused identifiers, repeated lookup patterns inside loops, and function length/complexity into `AstFeatures`.
-- **Future Sprints:** `PythonTreeSitterAdapter` and `TypeScriptTreeSitterAdapter` implement the exact same `LanguageAdapter` protocol and feed the identical deterministic rules, learning pattern engine, and RAG chunker.
+- **Sprint 2 (Implemented):** `CppTreeSitterAdapter` (`tree-sitter-cpp`, `cpp-ts-0.1.0` / `rules-0.1.0`) extracts loop depth, function line spans, subscript/bounds patterns, nested linear scans, recursion base-case guards, and non-loop naming signals (whitelisting `i`, `j`, `k`, `n`, `m`), while unsupported languages return explicit `unsupported_language` limitations.
+- **Future Sprints:** `PythonTreeSitterAdapter` and `TypeScriptTreeSitterAdapter` implement the same `LanguageAdapter` protocol and feed the identical deterministic rules, learning pattern engine, and RAG chunker.
 
 ---
 
@@ -91,25 +74,30 @@ class LanguageAdapter(Protocol):
 
 ---
 
-### Sprint 2 — C++ Tree-sitter Parser & Deterministic Mistake Detection
+### Sprint 2 — C++ Tree-sitter Parser, Deterministic Mistake Detection & Sprint 1 UI Polish *(Implemented — `feature/sprint-2-cpp-analysis`)*
 **PRD Refs:** Phase 2, `FR-040`–`FR-046`, `FR-050`–`FR-054`, Section 8.2  
-**Deliverables:**
-- **Database (`0005_analyses_and_mistakes.sql`):**
-  - **Pre-push Cloud note:** The remote Supabase Cloud database already has Sprint 1's 4 migrations applied under `20261213143331`–`20261213143446`. Before running `npx supabase db push --remote` for `0005`, align `supabase_migrations.schema_migrations` on remote with local `0001`–`0004` instead of duplicating or overwriting existing files in `supabase/migrations/`.
-  - `mistake_patterns` (seeded controlled taxonomy from PRD 7.6).
-  - `submission_analyses` (`submission_id`, `user_id`, `language`, `analyser_version`, `rule_set_version`, `parse_status`, `ast_features` JSONB, `findings` JSONB, `complexity_findings` JSONB, `uncertainties` JSONB — zero source code stored).
-  - `detected_mistakes` (`Open`/`Improving`/`Resolved`/`Reopened`, `occurrence_count`, evidence refs, confidence — enforces **1 failure != recurring weakness**).
-  - `feedback_labels` (`useful`/`incorrect`/`not_applicable`).
-- **Backend (`backend/app/analysis/`):**
-  - `LanguageAdapter` protocol + `CppTreeSitterAdapter` (`tree-sitter-cpp`).
-  - Deterministic rules for C++: nested loops/unnecessary iterations, STL container misuse (e.g., linear `std::find` in loop vs `unordered_set`/`unordered_map`), time/space complexity risks, unused variables/naming, raw pointer/memory risks, repeated searches, function complexity/duplication.
-  - Explicit transient-code disposal (`try/finally`, log redaction filter verifying zero source code in logs).
-  - Endpoints: `POST /api/v1/submissions/{id}/analyse`, `GET /api/v1/submissions/{id}/analysis`, `GET /api/v1/mistakes`, `POST /api/v1/feedback`.
-- **Frontend:** Submission Analysis view (explicit trigger, observed facts vs. uncertainties, line-level structural findings, Useful/Incorrect/N/A feedback buttons) + Mistake History page.
+**Delivered:**
+- **Database (`0005_analyses_and_mistakes.sql` + pgTAP `0002_sprint2_rls_isolation.sql`):**
+  - Applied cleanly to both local Supabase CLI and Cloud (`pboswzutagzaxtqbbgvs`) after repairing Sprint 1 Cloud migration timestamps (`0001`–`0005` now aligned 1:1).
+  - `mistake_patterns` (13 seeded controlled taxonomy codes: 12 PRD 7.6 categories + `syntax_parse_issue`).
+  - `submission_analyses` (versioned per run with `analyser_version`, `rule_set_version`, `code_sha256`, `code_bytes`, `line_count`, `parse_status`, `parse_errors` JSONB, `features` JSONB, `findings` JSONB, `limitations` JSONB, `confidence` — zero raw source code stored).
+  - `detected_mistakes` (`observing` / `open` / `improving` / `resolved` / `reopened`, `distinct_submission_count`, `consecutive_clean_count`, `evidence_entries`, `transition_history` — strictly enforces **1 failure != recurring weakness**, requiring >= 2 distinct submissions to promote `observing` -> `open`).
+  - `feedback_labels` (idempotent owner-scoped `useful` / `incorrect` / `not_applicable` ratings targeting `analysis`, `finding`, or `mistake_pattern`).
+- **Backend (`backend/app/analysis/`, `rate_limit.py`, `ingestion.py`, `storage.py`, `main.py`):**
+  - `LanguageAdapter` protocol + `CppTreeSitterAdapter` (`tree-sitter==0.27.0`, `tree-sitter-cpp==0.23.4`) + deterministic C++ rule evaluator splitting `observed_evidence`, `inferred_risk`, and `uncertainty_note`.
+  - Transient Option C pipeline (`try/finally` `bytearray` zeroing + `RequestValidationError` `source_code` redaction filter) + per-user sliding-window rate limiter (`SlidingWindowRateLimiter`, HTTP `429`).
+  - Sprint 2 endpoints: `POST /api/v1/submissions/{id}/analyse`, `GET /api/v1/submissions/{id}/analysis`, `GET /api/v1/mistakes`, `POST /api/v1/feedback`.
+  - Sprint 1 polish & GraphQL sync: `GET /api/v1/concepts`, `GET /api/v1/sync`, and live unauthenticated LeetCode GraphQL `recentSubmissionList` metadata sync (`POST /api/v1/sync/leetcode_public` with `username` — zero cookies or raw code; source code remains unavailable publicly until Sprint 6 extension).
+- **Frontend (`frontend/src/`):**
+  - Split submission analysis workspace (`/submissions/[id]`) with Option C privacy notice, local `.cpp` loader, Observed vs. Risk vs. Uncertainty cards, AST metrics & version tabs, related historical mistakes, and inline feedback controls.
+  - Mistake History page (`/mistakes`) separating recurring patterns from single-sighting `Observing` items.
+  - Sprint 1 UI polish: `/problems` concept filter + pagination controls, `/submissions` LeetCode GraphQL public profile sync panel, and `/login` repeated-signup clarity + password-reset flow.
 
 ---
 
-### Sprint 3 — LLM Analysis, Concept Mastery, Adaptive Workout & Analytics
+### Next Steps (Sprint 3 Onward)
+
+### Sprint 3 — LLM Analysis, Concept Mastery, Adaptive Workout & Analytics *(Next)*
 **PRD Refs:** Phase 3, `FR-060`–`FR-063`, `FR-070`–`FR-076`, `FR-080`–`FR-083`, `FR-110`–`FR-112`  
 **Deliverables:**
 - **Database (`0006_mastery_and_recommendations.sql`):**

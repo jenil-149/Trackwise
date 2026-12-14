@@ -8,11 +8,17 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import HTTPException, status
 
+from app.analysis.recurrence import MistakeStateSnapshot
+from app.analysis.types import AnalysisArtifact, FeedbackTargetType
 from app.auth import AuthenticatedUser
 from app.config import Settings, is_configured
 from app.schemas import (
     ConceptSummary,
+    DetectedMistakeResponse,
     Difficulty,
+    FeedbackCreateRequest,
+    FeedbackResponse,
+    MistakeStatus,
     PracticeEventCreate,
     PracticeEventResponse,
     PreferredLanguage,
@@ -21,8 +27,10 @@ from app.schemas import (
     ProblemSummary,
     ProfileResponse,
     ProfileUpdate,
+    SubmissionAnalysisResponse,
     SubmissionOutcome,
     SubmissionResponse,
+    SyncStateResponse,
 )
 
 
@@ -94,6 +102,50 @@ class TrackwiseStore(Protocol):
     async def get_sync_state(
         self, user: AuthenticatedUser, provider: str
     ) -> dict[str, Any] | None: ...
+    async def list_sync_states(self, user: AuthenticatedUser) -> list[SyncStateResponse]: ...
+    async def list_concepts(self, user: AuthenticatedUser) -> list[ConceptSummary]: ...
+    async def get_submission(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> SubmissionResponse: ...
+    async def mark_submission_analysed(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> None: ...
+    async def create_submission_analysis(
+        self,
+        user: AuthenticatedUser,
+        *,
+        analysis_id: UUID,
+        submission: SubmissionResponse,
+        artifact: AnalysisArtifact,
+    ) -> SubmissionAnalysisResponse: ...
+    async def list_submission_analyses(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> list[SubmissionAnalysisResponse]: ...
+    async def get_analysis(
+        self, user: AuthenticatedUser, analysis_id: UUID
+    ) -> SubmissionAnalysisResponse: ...
+    async def list_detected_mistakes(
+        self, user: AuthenticatedUser, *, status_filter: MistakeStatus | None = None
+    ) -> list[DetectedMistakeResponse]: ...
+    async def get_detected_mistake(
+        self, user: AuthenticatedUser, mistake_id: UUID
+    ) -> DetectedMistakeResponse: ...
+    async def list_mistake_snapshots_by_pattern(
+        self, user: AuthenticatedUser
+    ) -> dict[str, MistakeStateSnapshot]: ...
+    async def upsert_detected_mistakes(
+        self, user: AuthenticatedUser, snapshots: list[MistakeStateSnapshot]
+    ) -> list[DetectedMistakeResponse]: ...
+    async def upsert_feedback_label(
+        self, user: AuthenticatedUser, payload: FeedbackCreateRequest
+    ) -> FeedbackResponse: ...
+    async def list_feedback_for_targets(
+        self,
+        user: AuthenticatedUser,
+        *,
+        target_type: FeedbackTargetType,
+        target_ids: list[UUID],
+    ) -> list[FeedbackResponse]: ...
     async def upsert_sync_state(
         self,
         user: AuthenticatedUser,
@@ -625,6 +677,333 @@ class SupabaseStore:
             self._raise_for_supabase(resp)
             return resp.json()[0]
 
+    async def list_concepts(self, user: AuthenticatedUser) -> list[ConceptSummary]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/concepts",
+                headers=self._user_headers(user),
+                params={"select": "id,key,name,description", "order": "name.asc"},
+            )
+            self._raise_for_supabase(resp)
+            return [ConceptSummary(**row) for row in resp.json()]
+
+    async def list_sync_states(self, user: AuthenticatedUser) -> list[SyncStateResponse]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/sync_state",
+                headers=self._user_headers(user),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "provider,cursor,status,last_error,last_synced_at,updated_at",
+                    "order": "updated_at.desc",
+                },
+            )
+            self._raise_for_supabase(resp)
+            return [SyncStateResponse(**row) for row in resp.json()]
+
+    async def get_submission(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> SubmissionResponse:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/submissions",
+                headers=self._user_headers(user),
+                params={
+                    "id": f"eq.{submission_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found."
+                )
+            return SubmissionResponse(**rows[0])
+
+    async def mark_submission_analysed(self, user: AuthenticatedUser, submission_id: UUID) -> None:
+        async with self._client() as client:
+            resp = await client.patch(
+                f"{self._rest_url}/submissions",
+                headers=self._user_headers(user),
+                params={"id": f"eq.{submission_id}", "user_id": f"eq.{user.user_id}"},
+                json={"ingestion_status": "analysed"},
+            )
+            self._raise_for_supabase(resp)
+
+    async def create_submission_analysis(
+        self,
+        user: AuthenticatedUser,
+        *,
+        analysis_id: UUID,
+        submission: SubmissionResponse,
+        artifact: AnalysisArtifact,
+    ) -> SubmissionAnalysisResponse:
+        payload = {
+            "id": str(analysis_id),
+            "user_id": str(user.user_id),
+            "submission_id": str(submission.id),
+            "problem_id": str(submission.problem_id),
+            "language": artifact.language,
+            "analyser_version": artifact.analyser_version,
+            "rule_set_version": artifact.rule_set_version,
+            "code_sha256": artifact.code_sha256,
+            "code_bytes": artifact.code_bytes,
+            "line_count": artifact.line_count,
+            "parse_status": artifact.parse_status,
+            "parse_errors": [err.model_dump(mode="json") for err in artifact.parse_errors],
+            "features": artifact.features.model_dump(mode="json"),
+            "findings": [f.model_dump(mode="json") for f in artifact.findings],
+            "limitations": list(artifact.limitations),
+            "confidence": artifact.confidence,
+        }
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/submission_analyses",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                json=payload,
+            )
+            self._raise_for_supabase(resp)
+            return _row_to_analysis(resp.json()[0])
+
+    async def list_submission_analyses(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> list[SubmissionAnalysisResponse]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/submission_analyses",
+                headers=self._user_headers(user),
+                params={
+                    "submission_id": f"eq.{submission_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "order": "created_at.desc",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_analysis(row) for row in resp.json()]
+
+    async def get_analysis(
+        self, user: AuthenticatedUser, analysis_id: UUID
+    ) -> SubmissionAnalysisResponse:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/submission_analyses",
+                headers=self._user_headers(user),
+                params={
+                    "id": f"eq.{analysis_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found."
+                )
+            return _row_to_analysis(rows[0])
+
+    async def list_detected_mistakes(
+        self, user: AuthenticatedUser, *, status_filter: MistakeStatus | None = None
+    ) -> list[DetectedMistakeResponse]:
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.user_id}",
+            "select": "*,mistake_patterns(label,category,description)",
+            "order": "last_detected_at.desc",
+        }
+        if status_filter:
+            params["status"] = f"eq.{status_filter}"
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/detected_mistakes",
+                headers=self._user_headers(user),
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_detected_mistake(row) for row in resp.json()]
+
+    async def get_detected_mistake(
+        self, user: AuthenticatedUser, mistake_id: UUID
+    ) -> DetectedMistakeResponse:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/detected_mistakes",
+                headers=self._user_headers(user),
+                params={
+                    "id": f"eq.{mistake_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "*,mistake_patterns(label,category,description)",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Mistake record not found."
+                )
+            return _row_to_detected_mistake(rows[0])
+
+    async def list_mistake_snapshots_by_pattern(
+        self, user: AuthenticatedUser
+    ) -> dict[str, MistakeStateSnapshot]:
+        items = await self.list_detected_mistakes(user)
+        return {item.pattern_code: _detected_to_snapshot(item) for item in items}
+
+    async def upsert_detected_mistakes(
+        self, user: AuthenticatedUser, snapshots: list[MistakeStateSnapshot]
+    ) -> list[DetectedMistakeResponse]:
+        if not snapshots:
+            return []
+        payload = [_snapshot_to_row(user.user_id, snap) for snap in snapshots]
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/detected_mistakes",
+                headers=self._user_headers(
+                    user,
+                    {"Prefer": "return=representation,resolution=merge-duplicates"},
+                ),
+                params={"on_conflict": "user_id,pattern_code"},
+                json=payload,
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_detected_mistake(row) for row in resp.json()]
+
+    async def upsert_feedback_label(
+        self, user: AuthenticatedUser, payload: FeedbackCreateRequest
+    ) -> FeedbackResponse:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/feedback_labels",
+                headers=self._user_headers(
+                    user,
+                    {"Prefer": "return=representation,resolution=merge-duplicates"},
+                ),
+                params={"on_conflict": "user_id,target_type,target_id,finding_key"},
+                json={
+                    "user_id": str(user.user_id),
+                    "target_type": payload.target_type,
+                    "target_id": str(payload.target_id),
+                    "finding_key": payload.finding_key,
+                    "label": payload.label,
+                    "note": payload.note,
+                    "consent_for_eval": payload.consent_for_eval,
+                },
+            )
+            self._raise_for_supabase(resp)
+            return FeedbackResponse(**resp.json()[0])
+
+    async def list_feedback_for_targets(
+        self,
+        user: AuthenticatedUser,
+        *,
+        target_type: FeedbackTargetType,
+        target_ids: list[UUID],
+    ) -> list[FeedbackResponse]:
+        if not target_ids:
+            return []
+        joined_ids = ",".join(str(tid) for tid in target_ids)
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/feedback_labels",
+                headers=self._user_headers(user),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "target_type": f"eq.{target_type}",
+                    "target_id": f"in.({joined_ids})",
+                    "order": "updated_at.desc",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            return [FeedbackResponse(**row) for row in resp.json()]
+
+
+def _row_to_analysis(row: dict[str, Any]) -> SubmissionAnalysisResponse:
+    return SubmissionAnalysisResponse(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])),
+        submission_id=UUID(str(row["submission_id"])),
+        problem_id=UUID(str(row["problem_id"])),
+        language=str(row["language"]),
+        analyser_version=str(row["analyser_version"]),
+        rule_set_version=str(row["rule_set_version"]),
+        code_sha256=str(row["code_sha256"]),
+        code_bytes=int(row["code_bytes"]),
+        line_count=int(row["line_count"]),
+        parse_status=row["parse_status"],
+        parse_errors=row.get("parse_errors") or [],
+        features=row.get("features") or {},
+        findings=row.get("findings") or [],
+        limitations=row.get("limitations") or [],
+        confidence=float(row["confidence"]),
+        created_at=row["created_at"],
+    )
+
+
+def _row_to_detected_mistake(row: dict[str, Any]) -> DetectedMistakeResponse:
+    pattern = row.get("mistake_patterns")
+    pattern_meta = pattern if isinstance(pattern, dict) else {}
+    return DetectedMistakeResponse(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])),
+        pattern_code=str(row["pattern_code"]),
+        pattern_label=pattern_meta.get("label") or row.get("pattern_label"),
+        pattern_category=pattern_meta.get("category") or row.get("pattern_category"),
+        pattern_description=pattern_meta.get("description") or row.get("pattern_description"),
+        status=row["status"],
+        occurrence_count=int(row["occurrence_count"]),
+        distinct_submission_count=int(row["distinct_submission_count"]),
+        consecutive_clean_count=int(row["consecutive_clean_count"]),
+        first_submission_id=UUID(str(row["first_submission_id"])),
+        latest_submission_id=UUID(str(row["latest_submission_id"])),
+        latest_analysis_id=UUID(str(row["latest_analysis_id"])),
+        evidence_entries=row.get("evidence_entries") or [],
+        transition_history=row.get("transition_history") or [],
+        confidence=float(row["confidence"]),
+        first_detected_at=row["first_detected_at"],
+        last_detected_at=row["last_detected_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _detected_to_snapshot(item: DetectedMistakeResponse) -> MistakeStateSnapshot:
+    return MistakeStateSnapshot(
+        pattern_code=item.pattern_code,
+        status=item.status,
+        occurrence_count=item.occurrence_count,
+        distinct_submission_count=item.distinct_submission_count,
+        consecutive_clean_count=item.consecutive_clean_count,
+        first_submission_id=item.first_submission_id,
+        latest_submission_id=item.latest_submission_id,
+        latest_analysis_id=item.latest_analysis_id,
+        evidence_entries=item.evidence_entries,
+        transition_history=item.transition_history,
+        confidence=item.confidence,
+        first_detected_at=item.first_detected_at,
+        last_detected_at=item.last_detected_at,
+    )
+
+
+def _snapshot_to_row(user_id: UUID, snap: MistakeStateSnapshot) -> dict[str, Any]:
+    return {
+        "user_id": str(user_id),
+        "pattern_code": snap.pattern_code,
+        "status": snap.status,
+        "occurrence_count": snap.occurrence_count,
+        "distinct_submission_count": snap.distinct_submission_count,
+        "consecutive_clean_count": snap.consecutive_clean_count,
+        "first_submission_id": str(snap.first_submission_id),
+        "latest_submission_id": str(snap.latest_submission_id),
+        "latest_analysis_id": str(snap.latest_analysis_id),
+        "evidence_entries": snap.evidence_entries,
+        "transition_history": snap.transition_history,
+        "confidence": snap.confidence,
+        "first_detected_at": snap.first_detected_at.astimezone(UTC).isoformat(),
+        "last_detected_at": snap.last_detected_at.astimezone(UTC).isoformat(),
+    }
+
 
 def _derive_problem_status(
     *, current_status: ProblemStatus, outcome: SubmissionOutcome
@@ -650,6 +1029,11 @@ class InMemoryStore:
     submissions: list[SubmissionResponse] = field(default_factory=list)
     practice_events: list[PracticeEventResponse] = field(default_factory=list)
     sync_states: dict[tuple[UUID, str], dict[str, Any]] = field(default_factory=dict)
+    analyses: list[SubmissionAnalysisResponse] = field(default_factory=list)
+    detected_mistakes: dict[tuple[UUID, str], DetectedMistakeResponse] = field(default_factory=dict)
+    feedback_labels: dict[tuple[UUID, str, UUID, str], FeedbackResponse] = field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         if not self.problems:
@@ -919,3 +1303,182 @@ class InMemoryStore:
         }
         self.sync_states[(user.user_id, provider)] = state
         return state
+
+    async def list_concepts(self, user: AuthenticatedUser) -> list[ConceptSummary]:
+        items = list(self.concepts.values())
+        items.sort(key=lambda item: item.name)
+        return items
+
+    async def list_sync_states(self, user: AuthenticatedUser) -> list[SyncStateResponse]:
+        items: list[SyncStateResponse] = []
+        for (uid, _provider), raw in self.sync_states.items():
+            if uid != user.user_id:
+                continue
+            items.append(
+                SyncStateResponse(
+                    provider=str(raw["provider"]),
+                    cursor=raw.get("cursor"),
+                    status=str(raw["status"]),
+                    last_error=raw.get("last_error"),
+                    last_synced_at=raw.get("last_synced_at"),
+                )
+            )
+        return items
+
+    async def get_submission(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> SubmissionResponse:
+        for sub in self.submissions:
+            if sub.id == submission_id and sub.user_id == user.user_id:
+                return sub
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+
+    async def mark_submission_analysed(self, user: AuthenticatedUser, submission_id: UUID) -> None:
+        for idx, sub in enumerate(self.submissions):
+            if sub.id == submission_id and sub.user_id == user.user_id:
+                self.submissions[idx] = sub.model_copy(update={"ingestion_status": "analysed"})
+                return
+
+    async def create_submission_analysis(
+        self,
+        user: AuthenticatedUser,
+        *,
+        analysis_id: UUID,
+        submission: SubmissionResponse,
+        artifact: AnalysisArtifact,
+    ) -> SubmissionAnalysisResponse:
+        created = SubmissionAnalysisResponse(
+            id=analysis_id,
+            user_id=user.user_id,
+            submission_id=submission.id,
+            problem_id=submission.problem_id,
+            language=artifact.language,
+            analyser_version=artifact.analyser_version,
+            rule_set_version=artifact.rule_set_version,
+            code_sha256=artifact.code_sha256,
+            code_bytes=artifact.code_bytes,
+            line_count=artifact.line_count,
+            parse_status=artifact.parse_status,
+            parse_errors=artifact.parse_errors,
+            features=artifact.features,
+            findings=artifact.findings,
+            limitations=artifact.limitations,
+            confidence=artifact.confidence,
+            created_at=datetime.now(UTC),
+        )
+        self.analyses.append(created)
+        return created
+
+    async def list_submission_analyses(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> list[SubmissionAnalysisResponse]:
+        items = [
+            a
+            for a in self.analyses
+            if a.user_id == user.user_id and a.submission_id == submission_id
+        ]
+        items.sort(key=lambda a: a.created_at, reverse=True)
+        return items
+
+    async def get_analysis(
+        self, user: AuthenticatedUser, analysis_id: UUID
+    ) -> SubmissionAnalysisResponse:
+        for item in self.analyses:
+            if item.id == analysis_id and item.user_id == user.user_id:
+                return item
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
+
+    async def list_detected_mistakes(
+        self, user: AuthenticatedUser, *, status_filter: MistakeStatus | None = None
+    ) -> list[DetectedMistakeResponse]:
+        items = [
+            item
+            for (uid, _), item in self.detected_mistakes.items()
+            if uid == user.user_id and (status_filter is None or item.status == status_filter)
+        ]
+        items.sort(key=lambda item: item.last_detected_at, reverse=True)
+        return items
+
+    async def get_detected_mistake(
+        self, user: AuthenticatedUser, mistake_id: UUID
+    ) -> DetectedMistakeResponse:
+        for (uid, _), item in self.detected_mistakes.items():
+            if uid == user.user_id and item.id == mistake_id:
+                return item
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Mistake record not found."
+        )
+
+    async def list_mistake_snapshots_by_pattern(
+        self, user: AuthenticatedUser
+    ) -> dict[str, MistakeStateSnapshot]:
+        items = await self.list_detected_mistakes(user)
+        return {item.pattern_code: _detected_to_snapshot(item) for item in items}
+
+    async def upsert_detected_mistakes(
+        self, user: AuthenticatedUser, snapshots: list[MistakeStateSnapshot]
+    ) -> list[DetectedMistakeResponse]:
+        updated: list[DetectedMistakeResponse] = []
+        now = datetime.now(UTC)
+        for snap in snapshots:
+            existing = self.detected_mistakes.get((user.user_id, snap.pattern_code))
+            record = DetectedMistakeResponse(
+                id=existing.id if existing else uuid4(),
+                user_id=user.user_id,
+                pattern_code=snap.pattern_code,
+                pattern_label=snap.pattern_code.replace("_", " ").title(),
+                pattern_category="deterministic",
+                status=snap.status,
+                occurrence_count=snap.occurrence_count,
+                distinct_submission_count=snap.distinct_submission_count,
+                consecutive_clean_count=snap.consecutive_clean_count,
+                first_submission_id=snap.first_submission_id,
+                latest_submission_id=snap.latest_submission_id,
+                latest_analysis_id=snap.latest_analysis_id,
+                evidence_entries=snap.evidence_entries,
+                transition_history=snap.transition_history,
+                confidence=snap.confidence,
+                first_detected_at=snap.first_detected_at,
+                last_detected_at=snap.last_detected_at,
+                updated_at=now,
+            )
+            self.detected_mistakes[(user.user_id, snap.pattern_code)] = record
+            updated.append(record)
+        return updated
+
+    async def upsert_feedback_label(
+        self, user: AuthenticatedUser, payload: FeedbackCreateRequest
+    ) -> FeedbackResponse:
+        key = (user.user_id, payload.target_type, payload.target_id, payload.finding_key)
+        existing = self.feedback_labels.get(key)
+        now = datetime.now(UTC)
+        record = FeedbackResponse(
+            id=existing.id if existing else uuid4(),
+            user_id=user.user_id,
+            target_type=payload.target_type,
+            target_id=payload.target_id,
+            finding_key=payload.finding_key,
+            label=payload.label,
+            note=payload.note,
+            consent_for_eval=payload.consent_for_eval,
+            created_at=existing.created_at if existing else now,
+            updated_at=now,
+        )
+        self.feedback_labels[key] = record
+        return record
+
+    async def list_feedback_for_targets(
+        self,
+        user: AuthenticatedUser,
+        *,
+        target_type: FeedbackTargetType,
+        target_ids: list[UUID],
+    ) -> list[FeedbackResponse]:
+        target_set = set(target_ids)
+        return [
+            item
+            for item in self.feedback_labels.values()
+            if item.user_id == user.user_id
+            and item.target_type == target_type
+            and item.target_id in target_set
+        ]

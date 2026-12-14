@@ -31,8 +31,17 @@ export async function apiFetch<T>(
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
+      const body = (await response.json()) as {
+        detail?: string | Array<{ msg?: string }>;
+      };
+      if (typeof body.detail === "string" && body.detail.trim()) {
+        detail = body.detail;
+      } else if (Array.isArray(body.detail) && body.detail.length > 0) {
+        detail = body.detail
+          .map((item) => item.msg ?? "Invalid input")
+          .slice(0, 3)
+          .join("; ");
+      }
     } catch {
       // Keep generic fallback error message.
     }

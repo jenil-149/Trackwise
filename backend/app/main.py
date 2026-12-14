@@ -5,30 +5,43 @@ import uuid
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Query, status
+from fastapi import Depends, FastAPI, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.analysis import apply_mistake_recurrence, run_transient_analysis
+from app.analysis.pipeline import utc_now
+from app.analysis.types import MistakeStatus
 from app.auth import AuthenticatedUser, get_current_user
 from app.config import Settings, get_settings
 from app.ingestion import ingest_json_batch, ingest_manual_submission, run_provider_sync
+from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import (
+    AnalyseSubmissionRequest,
+    ConceptListResponse,
     Difficulty,
+    FeedbackCreateRequest,
+    FeedbackResponse,
     JsonImportRequest,
     JsonImportResponse,
+    MistakeListResponse,
     PracticeEventCreate,
     PracticeEventResponse,
     ProblemDetail,
     ProblemListResponse,
     ProfileResponse,
     ProfileUpdate,
+    SubmissionAnalysisHistoryResponse,
+    SubmissionAnalysisResponse,
     SubmissionCreate,
     SubmissionListResponse,
     SubmissionResponse,
     SyncRequest,
     SyncResponse,
+    SyncStateListResponse,
 )
 from app.storage import SupabaseStore, TrackwiseStore
 
@@ -181,6 +194,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Correlation-ID"],
     )
     app.add_middleware(RequestGuardMiddleware, max_request_bytes=cfg.max_request_bytes)
+    analysis_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.analysis_rate_limit_per_minute,
+        window_seconds=60,
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def sanitized_validation_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Option C: never echo source_code payloads back inside validation error details.
+        sanitized_errors = []
+        for err in exc.errors():
+            cleaned = dict(err)
+            loc = cleaned.get("loc", ())
+            if "source_code" in loc:
+                cleaned["input"] = "[REDACTED_SOURCE_CODE]"
+            elif isinstance(cleaned.get("input"), dict) and "source_code" in cleaned["input"]:
+                redacted_dict = dict(cleaned["input"])
+                redacted_dict["source_code"] = "[REDACTED_SOURCE_CODE]"
+                cleaned["input"] = redacted_dict
+            sanitized_errors.append(cleaned)
+        return JSONResponse(
+            status_code=422,
+            content={"detail": sanitized_errors},
+        )
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:
@@ -296,6 +334,154 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user, problem_id=problem_id, limit=limit, offset=offset
         )
         return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    @app.get("/api/v1/concepts", response_model=ConceptListResponse, tags=["problems"])
+    async def list_concepts(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> ConceptListResponse:
+        return ConceptListResponse(items=await store.list_concepts(user))
+
+    @app.get("/api/v1/sync", response_model=SyncStateListResponse, tags=["sync"])
+    async def list_sync_states(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> SyncStateListResponse:
+        return SyncStateListResponse(items=await store.list_sync_states(user))
+
+    @app.post(
+        "/api/v1/submissions/{submission_id}/analyse",
+        response_model=SubmissionAnalysisResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["analysis"],
+    )
+    async def analyse_submission(
+        submission_id: UUID,
+        payload: AnalyseSubmissionRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> SubmissionAnalysisResponse:
+        analysis_limiter.check_and_record(user.user_id)
+        submission = await store.get_submission(user, submission_id)
+        problem = await store.get_problem(user, submission.problem_id)
+
+        artifact = run_transient_analysis(
+            language=payload.language or submission.language,
+            source_code=payload.source_code,
+            max_bytes=cfg.analysis_max_code_bytes,
+        )
+        analysis_id = uuid.uuid4()
+        created = await store.create_submission_analysis(
+            user,
+            analysis_id=analysis_id,
+            submission=submission,
+            artifact=artifact,
+        )
+        await store.mark_submission_analysed(user, submission.id)
+
+        existing_by_pattern = await store.list_mistake_snapshots_by_pattern(user)
+        recurrence_result = apply_mistake_recurrence(
+            existing_by_pattern=existing_by_pattern,
+            findings=artifact.findings,
+            parse_status=artifact.parse_status,
+            submission_id=submission.id,
+            analysis_id=analysis_id,
+            problem_id=submission.problem_id,
+            problem_concept_keys=[c.key for c in problem.concepts],
+            now=utc_now(),
+        )
+        updated_mistakes = await store.upsert_detected_mistakes(
+            user, recurrence_result.upserted_mistakes
+        )
+        updated_by_pattern = {item.pattern_code: item for item in updated_mistakes}
+        related_patterns = [
+            updated_by_pattern[snap.pattern_code]
+            for snap in recurrence_result.related_historical_patterns
+            if snap.pattern_code in updated_by_pattern
+        ]
+
+        return created.model_copy(
+            update={
+                "submission_outcome": submission.outcome,
+                "related_historical_mistakes": related_patterns,
+            }
+        )
+
+    @app.get(
+        "/api/v1/submissions/{submission_id}/analysis",
+        response_model=SubmissionAnalysisHistoryResponse,
+        tags=["analysis"],
+    )
+    async def get_submission_analysis(
+        submission_id: UUID,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> SubmissionAnalysisHistoryResponse:
+        submission = await store.get_submission(user, submission_id)
+        history = await store.list_submission_analyses(user, submission_id)
+        analysis_ids = [item.id for item in history]
+        analysis_feedback = await store.list_feedback_for_targets(
+            user, target_type="analysis", target_ids=analysis_ids
+        )
+        finding_feedback = await store.list_feedback_for_targets(
+            user, target_type="finding", target_ids=analysis_ids
+        )
+        all_feedback = [*analysis_feedback, *finding_feedback]
+        latest = history[0] if history else None
+        if latest is not None:
+            latest_codes = {f.pattern_code for f in latest.findings}
+            all_mistakes = await store.list_detected_mistakes(user)
+            related = [
+                m
+                for m in all_mistakes
+                if m.pattern_code in latest_codes and m.status != "observing"
+            ]
+            latest = latest.model_copy(
+                update={
+                    "submission_outcome": submission.outcome,
+                    "related_historical_mistakes": related,
+                    "feedback": [fb for fb in all_feedback if fb.target_id == latest.id],
+                }
+            )
+        return SubmissionAnalysisHistoryResponse(
+            submission=submission,
+            latest=latest,
+            history=history,
+            feedback=all_feedback,
+        )
+
+    @app.get("/api/v1/mistakes", response_model=MistakeListResponse, tags=["mistakes"])
+    async def list_mistakes(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        status_filter: Annotated[MistakeStatus | None, Query(alias="status")] = None,
+    ) -> MistakeListResponse:
+        items = await store.list_detected_mistakes(user, status_filter=status_filter)
+        recurring = [m for m in items if m.status != "observing"]
+        observing = [m for m in items if m.status == "observing"]
+        return MistakeListResponse(
+            recurring=recurring,
+            observing=observing,
+            total_recurring=len(recurring),
+            total_observing=len(observing),
+        )
+
+    @app.post(
+        "/api/v1/feedback",
+        response_model=FeedbackResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["feedback"],
+    )
+    async def submit_feedback(
+        payload: FeedbackCreateRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> FeedbackResponse:
+        if payload.target_type in {"analysis", "finding"}:
+            await store.get_analysis(user, payload.target_id)
+        elif payload.target_type == "mistake_pattern":
+            await store.get_detected_mistake(user, payload.target_id)
+        return await store.upsert_feedback_label(user, payload)
 
     return app
 

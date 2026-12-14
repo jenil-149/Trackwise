@@ -121,3 +121,87 @@ def test_sync_failure_preserves_cursor_and_rejects_cookie_sync(client: TestClien
     assert retry_resp.status_code == 200
     assert retry_resp.json()["cursor"] == "page-2"
     assert retry_resp.json()["imported_count"] == 1
+
+
+async def test_leetcode_graphql_public_sync_idempotency_and_errors(store) -> None:
+    import httpx
+    import pytest
+    from fastapi import HTTPException
+
+    from app.auth import AuthenticatedUser
+    from app.ingestion import run_provider_sync
+    from app.schemas import SyncRequest
+
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token="tok")
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://leetcode.com/graphql"
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "matchedUser": {"username": "sample_coder"},
+                    "recentSubmissionList": [
+                        {
+                            "id": "998877",
+                            "title": "Two Sum",
+                            "titleSlug": "two-sum",
+                            "timestamp": "1765700000",
+                            "statusDisplay": "Accepted",
+                            "lang": "cpp",
+                        },
+                        {
+                            "id": "998876",
+                            "title": "Valid Anagram",
+                            "titleSlug": "valid-anagram",
+                            "timestamp": "1765699000",
+                            "statusDisplay": "Wrong Answer",
+                            "lang": "cpp",
+                        },
+                    ],
+                }
+            },
+        )
+
+    res1 = await run_provider_sync(
+        store,
+        user,
+        provider="leetcode_public",
+        payload=SyncRequest(username="sample_coder", limit=20),
+        graphql_transport=httpx.MockTransport(ok_handler),
+    )
+    assert res1.imported_count == 2
+    assert res1.duplicate_count == 0
+    assert res1.cursor is not None and res1.cursor.startswith("sample_coder:")
+
+    # Re-running sync must deduplicate cleanly
+    res2 = await run_provider_sync(
+        store,
+        user,
+        provider="leetcode_public",
+        payload=SyncRequest(username="sample_coder", limit=20),
+        graphql_transport=httpx.MockTransport(ok_handler),
+    )
+    assert res2.imported_count == 0
+    assert res2.duplicate_count == 2
+
+    # Unknown user preserves cursor and records failed sync_state
+    def missing_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"data": {"matchedUser": None, "recentSubmissionList": None}},
+        )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await run_provider_sync(
+            store,
+            user,
+            provider="leetcode_public",
+            payload=SyncRequest(username="nobody_here"),
+            graphql_transport=httpx.MockTransport(missing_handler),
+        )
+    assert exc_info.value.status_code == 404
+    saved_state = await store.get_sync_state(user, "leetcode_public")
+    assert saved_state is not None
+    assert saved_state["status"] == "failed"
+    assert saved_state["cursor"] == res2.cursor

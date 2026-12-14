@@ -7,6 +7,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.analysis.types import (
+    AnalysisFinding,
+    ExtractedFeatures,
+    FeedbackLabel,
+    FeedbackTargetType,
+    MistakeStatus,
+    ParseDiagnostic,
+    ParseStatus,
+)
+
 
 class ProblemStatus(StrEnum):
     NEW = "New"
@@ -166,6 +176,8 @@ class JsonImportResponse(BaseModel):
 class SyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    username: str | None = Field(default=None, min_length=1, max_length=64)
+    limit: int = Field(default=20, ge=1, le=20)
     cursor: str | None = Field(default=None, max_length=256)
     items: list[JsonImportItem] = Field(default_factory=list, max_length=200)
     simulate_failure: bool = False
@@ -213,3 +225,112 @@ class PracticeEventResponse(BaseModel):
     can_explain_edge_cases: bool | None = None
     notes: str | None = None
     created_at: datetime
+
+
+class ConceptListResponse(BaseModel):
+    items: list[ConceptSummary]
+
+
+class SyncStateResponse(BaseModel):
+    provider: str
+    cursor: str | None = None
+    status: str
+    last_error: str | None = None
+    last_synced_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class SyncStateListResponse(BaseModel):
+    items: list[SyncStateResponse]
+
+
+class AnalyseSubmissionRequest(BaseModel):
+    """Explicit analysis trigger payload. Option C: source_code is disposed after parsing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_code: str = Field(min_length=1, max_length=65_536)
+    language: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+class FeedbackResponse(BaseModel):
+    id: UUID
+    user_id: UUID
+    target_type: FeedbackTargetType
+    target_id: UUID
+    finding_key: str = ""
+    label: FeedbackLabel
+    note: str | None = None
+    consent_for_eval: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class FeedbackCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_type: FeedbackTargetType
+    target_id: UUID
+    finding_key: str = Field(default="", max_length=120)
+    label: FeedbackLabel
+    note: str | None = Field(default=None, max_length=1000)
+    consent_for_eval: bool = False
+
+
+class DetectedMistakeResponse(BaseModel):
+    id: UUID
+    user_id: UUID
+    pattern_code: str
+    pattern_label: str | None = None
+    pattern_category: str | None = None
+    pattern_description: str | None = None
+    status: MistakeStatus
+    occurrence_count: int
+    distinct_submission_count: int
+    consecutive_clean_count: int
+    first_submission_id: UUID
+    latest_submission_id: UUID
+    latest_analysis_id: UUID
+    evidence_entries: list[dict[str, Any]] = Field(default_factory=list)
+    transition_history: list[dict[str, Any]] = Field(default_factory=list)
+    confidence: float
+    first_detected_at: datetime
+    last_detected_at: datetime
+    updated_at: datetime
+
+
+class MistakeListResponse(BaseModel):
+    recurring: list[DetectedMistakeResponse]
+    observing: list[DetectedMistakeResponse]
+    total_recurring: int
+    total_observing: int
+
+
+class SubmissionAnalysisResponse(BaseModel):
+    id: UUID
+    user_id: UUID
+    submission_id: UUID
+    problem_id: UUID
+    language: str
+    analyser_version: str
+    rule_set_version: str
+    code_sha256: str
+    code_bytes: int
+    line_count: int
+    parse_status: ParseStatus
+    parse_errors: list[ParseDiagnostic] = Field(default_factory=list)
+    features: ExtractedFeatures
+    findings: list[AnalysisFinding] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    confidence: float
+    created_at: datetime
+    submission_outcome: SubmissionOutcome | None = None
+    related_historical_mistakes: list[DetectedMistakeResponse] = Field(default_factory=list)
+    feedback: list[FeedbackResponse] = Field(default_factory=list)
+
+
+class SubmissionAnalysisHistoryResponse(BaseModel):
+    submission: SubmissionResponse
+    latest: SubmissionAnalysisResponse | None = None
+    history: list[SubmissionAnalysisResponse] = Field(default_factory=list)
+    feedback: list[FeedbackResponse] = Field(default_factory=list)

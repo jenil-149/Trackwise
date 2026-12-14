@@ -4,9 +4,11 @@ Enforces Option C (never persists raw source code), idempotent duplicate handlin
 partial-field tracking without fabrication, and explicit deferral of session-cookie sync.
 """
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 from fastapi import HTTPException, status
 
 from app.auth import AuthenticatedUser
@@ -189,6 +191,114 @@ async def _ingest_items(
 
 
 ALLOWED_SYNC_PROVIDERS = {"leetcode_public", "json_import"}
+_LEETCODE_GRAPHQL_URL = "https://leetcode.com/graphql"
+_LEETCODE_USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_RECENT_SUBMISSIONS_QUERY = """
+query recentPublicSubmissions($username: String!, $limit: Int!) {
+  matchedUser(username: $username) {
+    username
+  }
+  recentSubmissionList(username: $username, limit: $limit) {
+    id
+    title
+    titleSlug
+    timestamp
+    statusDisplay
+    lang
+  }
+}
+"""
+
+
+async def fetch_leetcode_public_submissions(
+    *,
+    username: str,
+    limit: int = 20,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[JsonImportItem]:
+    """Fetch permitted public recent submissions for a LeetCode handle (no cookies/code)."""
+    clean_username = username.strip()
+    if not _LEETCODE_USERNAME_RE.match(clean_username):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="LeetCode username may contain only letters, numbers, '-' and '_'.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, transport=transport) as client:
+            resp = await client.post(
+                _LEETCODE_GRAPHQL_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "Referer": "https://leetcode.com",
+                },
+                json={
+                    "query": _RECENT_SUBMISSIONS_QUERY,
+                    "variables": {"username": clean_username, "limit": limit},
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to reach LeetCode public GraphQL API.",
+        ) from exc
+
+    if resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="LeetCode public API rate-limited this request; retry shortly.",
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"LeetCode public GraphQL returned status {resp.status_code}.",
+        )
+
+    body = resp.json()
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response from LeetCode public GraphQL API.",
+        )
+
+    if data.get("matchedUser") is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"LeetCode user '{clean_username}' was not found or is not public.",
+        )
+
+    raw_items = data.get("recentSubmissionList") or []
+    items: list[JsonImportItem] = []
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            continue
+        slug = str(entry.get("titleSlug") or "").strip().lower()
+        if not slug:
+            continue
+        raw_ts = entry.get("timestamp")
+        submitted_at: datetime | None = None
+        if raw_ts is not None:
+            try:
+                submitted_at = datetime.fromtimestamp(int(str(raw_ts)), tz=UTC)
+            except ValueError:
+                submitted_at = None
+        ext_id = str(entry.get("id") or f"{slug}-{raw_ts or 'unknown'}")
+        items.append(
+            JsonImportItem(
+                problem_slug=slug,
+                problem_title=entry.get("title"),
+                external_submission_id=ext_id,
+                language=entry.get("lang"),
+                outcome=entry.get("statusDisplay"),
+                submitted_at=submitted_at,
+                metadata={
+                    "source": "leetcode_graphql_public",
+                    "leetcode_username": clean_username,
+                },
+            )
+        )
+    return items
 
 
 async def run_provider_sync(
@@ -197,6 +307,7 @@ async def run_provider_sync(
     *,
     provider: str,
     payload: SyncRequest,
+    graphql_transport: httpx.AsyncBaseTransport | None = None,
 ) -> SyncResponse:
     normalized_provider = provider.strip().lower()
     if normalized_provider in {"leetcode_cookie", "leetcode_session"}:
@@ -239,13 +350,42 @@ async def run_provider_sync(
             detail="Sync interrupted; cursor preserved for safe retry.",
         )
 
+    sync_items = list(payload.items)
+    fetched_handle = payload.username.strip() if payload.username else None
+    if normalized_provider == "leetcode_public" and fetched_handle and not sync_items:
+        try:
+            sync_items = await fetch_leetcode_public_submissions(
+                username=fetched_handle,
+                limit=payload.limit,
+                transport=graphql_transport,
+            )
+        except HTTPException as exc:
+            await store.upsert_sync_state(
+                user,
+                provider=normalized_provider,
+                cursor=resume_cursor,
+                status_value="failed",
+                last_error=str(exc.detail),
+                last_synced_at=existing_state.get("last_synced_at") if existing_state else None,
+            )
+            raise
+
     batch = await _ingest_items(
         store,
         user,
         provider=normalized_provider,
-        items=payload.items,
+        items=sync_items,
     )
-    next_cursor = payload.cursor or resume_cursor or f"cursor-{datetime.now(UTC).isoformat()}"
+    default_cursor = (
+        f"{fetched_handle}:{datetime.now(UTC).isoformat()}"
+        if fetched_handle
+        else f"cursor-{datetime.now(UTC).isoformat()}"
+    )
+    next_cursor = (
+        f"{fetched_handle}:{datetime.now(UTC).isoformat()}"
+        if fetched_handle
+        else (payload.cursor or resume_cursor or default_cursor)
+    )
     await store.upsert_sync_state(
         user,
         provider=normalized_provider,
@@ -262,7 +402,11 @@ async def run_provider_sync(
         imported_count=batch.imported_count,
         duplicate_count=batch.duplicate_count,
         message=(
-            "Public metadata sync completed. Private unsuccessful submission histories "
-            "unavailable from public endpoints can be logged via manual or JSON import."
+            f"Synced {batch.imported_count} public submission(s) for '{fetched_handle}'."
+            if fetched_handle
+            else (
+                "Public metadata sync completed. Private unsuccessful submission histories "
+                "unavailable from public endpoints can be logged via manual or JSON import."
+            )
         ),
     )

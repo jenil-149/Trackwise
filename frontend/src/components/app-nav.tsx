@@ -6,6 +6,7 @@ import {
   ListChecks,
   SignOut,
   UploadSimple,
+  WarningOctagon,
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -14,6 +15,7 @@ import { createClient } from "@/lib/supabase/client";
 const NAV_ITEMS = [
   { href: "/problems", label: "Catalogue", icon: ListChecks },
   { href: "/submissions", label: "Submissions & Import", icon: UploadSimple },
+  { href: "/mistakes", label: "Mistakes", icon: WarningOctagon },
   { href: "/settings", label: "Settings", icon: GearSix },
 ];
 

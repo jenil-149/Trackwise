@@ -1,22 +1,29 @@
-import { ArrowSquareOut, MagnifyingGlass } from "@phosphor-icons/react/dist/ssr";
+import { ArrowLeft, ArrowRight, ArrowSquareOut, MagnifyingGlass } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { ProblemStatusBadge } from "@/components/status-badge";
 import { apiFetch } from "@/lib/api";
+import {
+  buildCatalogueHref,
+  buildProblemsApiQuery,
+  parseCatalogueSearchParams,
+} from "@/lib/catalogue";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-import type { ProblemSummary } from "@/types/api";
+import type { ConceptSummary, ProblemSummary } from "@/types/api";
 
 interface ProblemListResult {
   items: ProblemSummary[];
   total: number;
+  limit: number;
+  offset: number;
 }
 
 export default async function ProblemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; difficulty?: string }>;
+  searchParams: Promise<{ q?: string; difficulty?: string; concept?: string; page?: string }>;
 }) {
   if (!getSupabasePublicConfig()) {
     redirect("/login?setup=missing_env");
@@ -30,29 +37,35 @@ export default async function ProblemsPage({
     redirect("/login");
   }
 
-  const params = await searchParams;
-  const q = params.q?.trim() ?? "";
-  const difficulty = params.difficulty?.trim() ?? "";
+  const rawParams = await searchParams;
+  const state = parseCatalogueSearchParams(rawParams);
+  const { q, difficulty, concept, page, limit, offset } = state;
 
-  const query = new URLSearchParams();
-  if (q) query.set("q", q);
-  if (difficulty) query.set("difficulty", difficulty);
-
-  let data: ProblemListResult = { items: [], total: 0 };
+  let data: ProblemListResult = { items: [], total: 0, limit, offset };
+  let concepts: ConceptSummary[] = [];
   let fetchError: string | null = null;
 
   try {
-    data = await apiFetch<ProblemListResult>(
-      `/api/v1/problems?${query.toString()}`,
-      session.access_token,
-      { cache: "no-store" },
-    );
+    const [problemsRes, conceptsRes] = await Promise.all([
+      apiFetch<ProblemListResult>(
+        `/api/v1/problems?${buildProblemsApiQuery(state)}`,
+        session.access_token,
+        { cache: "no-store" },
+      ),
+      apiFetch<{ items: ConceptSummary[] }>("/api/v1/concepts", session.access_token, {
+        cache: "no-store",
+      }),
+    ]);
+    data = problemsRes;
+    concepts = conceptsRes.items;
   } catch (err) {
     fetchError =
       err instanceof Error
         ? err.message
         : "Unable to load problem catalogue from the backend API.";
   }
+
+  const totalPages = Math.max(1, Math.ceil(data.total / limit));
 
   return (
     <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
@@ -77,7 +90,7 @@ export default async function ProblemsPage({
             action="/problems"
             className="grid grid-cols-1 gap-3 sm:grid-cols-12"
           >
-            <div className="sm:col-span-7">
+            <div className="sm:col-span-5">
               <label htmlFor="problem-search" className="visually-hidden">
                 Search problems by title or slug
               </label>
@@ -98,7 +111,7 @@ export default async function ProblemsPage({
               </div>
             </div>
 
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-2">
               <label htmlFor="difficulty-filter" className="visually-hidden">
                 Filter by difficulty
               </label>
@@ -112,6 +125,25 @@ export default async function ProblemsPage({
                 <option value="Easy">Easy</option>
                 <option value="Medium">Medium</option>
                 <option value="Hard">Hard</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor="concept-filter" className="visually-hidden">
+                Filter by concept
+              </label>
+              <select
+                id="concept-filter"
+                name="concept"
+                defaultValue={concept}
+                className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+              >
+                <option value="">All concepts</option>
+                {concepts.map((item) => (
+                  <option key={item.id} value={item.key}>
+                    {item.name}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -223,6 +255,55 @@ export default async function ProblemsPage({
               </tbody>
             </table>
           </div>
+        ) : null}
+
+        {data.total > limit ? (
+          <nav
+            aria-label="Catalogue pagination"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs"
+          >
+            <span className="font-mono tabular-nums text-[var(--text-muted)]">
+              Showing {offset + 1} to {Math.min(offset + data.items.length, data.total)} of{" "}
+              {data.total} (page {page} of {totalPages})
+            </span>
+            <div className="flex items-center gap-2">
+              {page > 1 ? (
+                <Link
+                  href={buildCatalogueHref({ q, difficulty, concept }, page - 1)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 font-medium text-[var(--text)] transition hover:bg-[var(--surface-muted)]"
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>Previous</span>
+                </Link>
+              ) : (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[var(--text-muted)] opacity-50"
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>Previous</span>
+                </span>
+              )}
+
+              {page < totalPages ? (
+                <Link
+                  href={buildCatalogueHref({ q, difficulty, concept }, page + 1)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 font-medium text-[var(--text)] transition hover:bg-[var(--surface-muted)]"
+                >
+                  <span>Next</span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              ) : (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[var(--text-muted)] opacity-50"
+                >
+                  <span>Next</span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </span>
+              )}
+            </div>
+          </nav>
         ) : null}
       </main>
     </div>

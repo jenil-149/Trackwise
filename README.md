@@ -2,14 +2,14 @@
 
 An adaptive coding intelligence and interview-readiness platform that learns from problem-solving history, detects recurring mistake patterns, separates problem status from concept mastery, and recommends evidence-backed practice.
 
-> **Current repository state:** Sprint 1 foundation (`supabase/`, `backend/`, `frontend/`) is implemented and merged; see [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md) for the consolidated product specification, [docs/implementation.md](./docs/implementation.md) for the 7-sprint implementation plan, and [docs/engineering/ARCHITECTURE_DECISIONS.md](./docs/engineering/ARCHITECTURE_DECISIONS.md) for active architectural decisions.
+> **Current repository state:** Sprints 1 and 2 (`supabase/` migrations `0001`–`0005`, `backend/` FastAPI + Tree-sitter C++ Option C AST analysis + LeetCode public GraphQL metadata sync, and `frontend/` catalogue/sync/analysis/mistake-memory views) are implemented on `feature/sprint-2-cpp-analysis`; see [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md) for the consolidated product specification, [docs/implementation.md](./docs/implementation.md) for the 7-sprint implementation plan (next: Sprint 3 Mastery & Recommendations), and [docs/engineering/ARCHITECTURE_DECISIONS.md](./docs/engineering/ARCHITECTURE_DECISIONS.md) for architectural decisions.
 
 ## Architecture Overview
 
 - **`frontend/`**: Next.js 15 + TypeScript web application (`npm`, Tailwind v4, customized UI primitives, Motion, Phosphor Icons, Geist / Geist Mono).
-- **`backend/`**: Python 3.13 + FastAPI modular analysis, learning intelligence, and mentor-policy service (`uv`, Ruff, Pytest).
+- **`backend/`**: Python 3.13 + FastAPI modular analysis (`tree-sitter` / `tree-sitter-cpp` C++ AST rules, Option C transient inspection, recurrence state machine), ingestion, and auth service (`uv`, Ruff, Pytest).
 - **`extension/`**: Chrome Manifest V3 side-panel client (`npm`, TypeScript/React) — planned for Sprint 6 (currently contains [extension/AGENTS.md](./extension/AGENTS.md) only).
-- **`supabase/`**: PostgreSQL schema, Row-Level Security (RLS), and Auth (`supabase/migrations/0001_profiles_and_auth.sql`–`0004_fk_covering_indexes.sql`); `pgvector` retrieval storage is planned for Sprint 4 and is not currently enabled.
+- **`supabase/`**: PostgreSQL schema, Row-Level Security (RLS), and Auth (`supabase/migrations/0001_profiles_and_auth.sql`–`0005_analyses_and_mistakes.sql`, plus pgTAP tests `0001_rls_isolation.sql` & `0002_sprint2_rls_isolation.sql`); `pgvector` retrieval storage is planned for Sprint 4 and is not currently enabled.
 
 ## Prerequisites
 
@@ -101,17 +101,17 @@ npm run dev
 
 ## Database Setup (Supabase Cloud vs. Local)
 
-- **Default architecture (Supabase Cloud):** Trackwise uses Supabase PostgreSQL + Auth + RLS (`supabase/migrations/0001_profiles_and_auth.sql`, `0002_problems_concepts_submissions.sql`, `0003_seed_concepts_and_problems.sql`, `0004_fk_covering_indexes.sql`). `pgvector` is planned for Sprint 4 (`knowledge_chunks` in [docs/implementation.md](./docs/implementation.md)) and is not currently enabled. Running against your configured Supabase Cloud project in `.env` keeps auth, JWT validation, and RLS identical to production without duplicating PostgreSQL, GoTrue, PostgREST, and Kong containers inside `docker-compose.yml`.
+- **Default architecture (Supabase Cloud):** Trackwise uses Supabase PostgreSQL + Auth + RLS (`supabase/migrations/0001_profiles_and_auth.sql` through `0005_analyses_and_mistakes.sql`). `pgvector` is planned for Sprint 4 (`knowledge_chunks` in [docs/implementation.md](./docs/implementation.md)) and is not currently enabled. Running against your configured Supabase Cloud project in `.env` keeps auth, JWT validation, and RLS identical to production without duplicating PostgreSQL, GoTrue, PostgREST, and Kong containers inside `docker-compose.yml`.
 - **Reproducible local database & RLS testing (`Supabase CLI`):** Local CLI config is initialized in [supabase/config.jsonc](./supabase/config.jsonc) (do not re-run `supabase init --force` or overwrite committed migrations in `supabase/migrations/`):
   ```bash
-  # Start local Supabase stack (applies migrations 0001-0004 cleanly)
+  # Start local Supabase stack (applies migrations 0001-0005 cleanly)
   npx supabase start
   npx supabase status -o env
 
   # Reset local database cleanly from migrations
   npx supabase db reset
 
-  # Run pgTAP database RLS isolation tests (supabase/tests/0001_rls_isolation.sql)
+  # Run pgTAP database RLS isolation tests (supabase/tests/0001_rls_isolation.sql & 0002_sprint2_rls_isolation.sql)
   npx supabase test db
 
   # Run backend tests including live SupabaseStore + PostgREST RLS integration tests
@@ -183,11 +183,13 @@ docker compose down
 - **Missing `.env` warnings or redirects on `/problems`, `/submissions`, `/settings`:** Landing page (`/`), `/api/health`, and backend `/health` work without Supabase credentials, whereas authenticated app routes redirect to `/login?setup=missing_env` until `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are configured in `.env` / `frontend/.env.local`.
 - **Stale container packages after pulling `package-lock.json` changes:** Run `docker compose down -v && docker compose up -d --build` so the `frontend_node_modules` volume refreshes from the rebuilt image.
 - **Cross-origin dev warning from a custom host/LAN IP:** Set `NEXT_ALLOWED_DEV_ORIGINS` (e.g., `localhost,127.0.0.1,<your-ip>`) in `.env`.
+- **`npx supabase start` fails pulling an unpublished `postgrest:v17.1` image:** Linking a Cloud project may write a Cloud-only tag into git-ignored `supabase/.temp/rest-version`. Delete it (`rm -f supabase/.temp/rest-version`) before running `npx supabase start`.
+- **Cloud signup confirmation emails rate-limited:** Supabase Cloud's built-in mailer is limited to ~2 emails/hour unless custom SMTP is configured; `supabase/config.jsonc` sets `auth.email.enable_confirmations: false` for development convenience.
 
 ## Known Limitations
 
-- **`npm audit` in `frontend/`:** Reports 2 remaining advisories (`next` moderate and nested `postcss <=8.5.22` high inside `next@15.5.29`); remediating those requires a breaking major upgrade to `next@16.5.1`, which is deferred to avoid unplanned framework migration churn during Sprint 1 stabilization.
-- **`extension/`:** Extension source code is un-scaffolded until Sprint 6.
+- **`npm audit` in `frontend/`:** Reports 2 remaining advisories (`next` moderate and nested `postcss <=8.5.22` high inside `next@15.5.29`); remediating those requires a breaking major upgrade to `next@16.5.1`, which is deferred to avoid unplanned framework migration churn during active MVP sprints.
+- **`extension/` & automatic code capture:** Extension source code is un-scaffolded until Sprint 6. Until then, `leetcode_public` GraphQL sync imports only public submission metadata (no source code, which LeetCode gates behind `LEETCODE_SESSION`), and users paste or load `.cpp` snippets on `/submissions/[id]` for transient AST analysis.
 - **Database migrations:** Supabase CLI local stack is not bundled in `docker-compose.yml`; authenticated end-to-end flows require either Supabase Cloud credentials in `.env` or a local `supabase start` instance.
 
 ## Documentation

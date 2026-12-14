@@ -7,6 +7,7 @@ const allowedDevOrigins = process.env.NEXT_ALLOWED_DEV_ORIGINS
   : undefined;
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   reactStrictMode: true,
   experimental: {
     optimizePackageImports: ["@phosphor-icons/react", "motion"],

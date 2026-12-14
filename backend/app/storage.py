@@ -9,7 +9,7 @@ import httpx
 from fastapi import HTTPException, status
 
 from app.auth import AuthenticatedUser
-from app.config import Settings
+from app.config import Settings, is_configured
 from app.schemas import (
     ConceptSummary,
     Difficulty,
@@ -109,8 +109,15 @@ class TrackwiseStore(Protocol):
 class SupabaseStore:
     """Calls Supabase PostgREST using the user's JWT so Postgres RLS applies on every query."""
 
-    def __init__(self, settings: Settings) -> None:
-        if not settings.supabase_url or not settings.supabase_publishable_key:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        if not is_configured(settings.supabase_url) or not is_configured(
+            settings.supabase_publishable_key
+        ):
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Supabase URL and publishable key must be configured.",
@@ -118,6 +125,10 @@ class SupabaseStore:
         self._rest_url = f"{settings.supabase_url.rstrip('/')}/rest/v1"
         self._publishable_key = settings.supabase_publishable_key
         self._service_role_key = settings.supabase_service_role_key
+        self._transport = transport
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=10.0, transport=self._transport)
 
     def _user_headers(
         self, user: AuthenticatedUser, extra: dict[str, str] | None = None
@@ -132,7 +143,7 @@ class SupabaseStore:
         return headers
 
     def _service_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
-        if not self._service_role_key:
+        if not is_configured(self._service_role_key):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Server catalog upsert requires SUPABASE_SERVICE_ROLE_KEY.",
@@ -155,7 +166,7 @@ class SupabaseStore:
             )
 
     async def get_or_create_profile(self, user: AuthenticatedUser) -> ProfileResponse:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/profiles",
                 headers=self._user_headers(user),
@@ -184,7 +195,7 @@ class SupabaseStore:
         update_data = patch.model_dump(exclude_none=True, mode="json")
         if not update_data:
             return await self.get_or_create_profile(user)
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.patch(
                 f"{self._rest_url}/profiles",
                 headers=self._user_headers(user, {"Prefer": "return=representation"}),
@@ -212,6 +223,10 @@ class SupabaseStore:
             "id,provider,external_id,slug,title,difficulty,external_url,"
             "problem_concepts(concepts(id,key,name,description))"
         )
+        if concept_key:
+            problem_select = (
+                f"{problem_select},filter_pc:problem_concepts!inner(concepts!inner(key))"
+            )
         params: dict[str, str] = {
             "select": problem_select,
             "order": "title.asc",
@@ -220,12 +235,14 @@ class SupabaseStore:
         }
         if difficulty:
             params["difficulty"] = f"eq.{difficulty.value}"
+        if concept_key:
+            params["filter_pc.concepts.key"] = f"eq.{concept_key}"
         if query:
             safe_q = query.replace(",", " ").strip()
             if safe_q:
                 params["or"] = f"(title.ilike.*{safe_q}*,slug.ilike.*{safe_q}*)"
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/problems",
                 headers=self._user_headers(user, {"Prefer": "count=exact"}),
@@ -251,8 +268,6 @@ class SupabaseStore:
                 for pc in row.get("problem_concepts", [])
                 if pc.get("concepts")
             ]
-            if concept_key and all(c.key != concept_key for c in concepts):
-                continue
             items.append(
                 ProblemSummary(
                     id=UUID(row["id"]),
@@ -268,7 +283,7 @@ class SupabaseStore:
             )
         total = len(items)
         content_range = resp.headers.get("content-range", "")
-        if "/" in content_range and not concept_key:
+        if "/" in content_range:
             try:
                 total = int(content_range.split("/")[-1])
             except ValueError:
@@ -280,7 +295,7 @@ class SupabaseStore:
             "id,provider,external_id,slug,title,difficulty,external_url,metadata,"
             "problem_concepts(concepts(id,key,name,description))"
         )
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/problems",
                 headers=self._user_headers(user),
@@ -349,7 +364,7 @@ class SupabaseStore:
             )
 
         summary_select = "id,provider,external_id,slug,title,difficulty,external_url"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/problems",
                 headers=self._user_headers(user),
@@ -368,6 +383,7 @@ class SupabaseStore:
                 headers=self._service_headers(
                     {"Prefer": "return=representation,resolution=merge-duplicates"}
                 ),
+                params={"on_conflict": "provider,external_id"},
                 json={
                     "provider": provider,
                     "external_id": problem_slug,
@@ -394,7 +410,7 @@ class SupabaseStore:
         ingestion_status: str,
         metadata: dict[str, Any],
     ) -> SubmissionResponse:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             if external_submission_id:
                 existing = await client.get(
                     f"{self._rest_url}/submissions",
@@ -446,7 +462,7 @@ class SupabaseStore:
         }
         if problem_id:
             params["problem_id"] = f"eq.{problem_id}"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/submissions",
                 headers=self._user_headers(user, {"Prefer": "count=exact"}),
@@ -472,7 +488,7 @@ class SupabaseStore:
         outcome: SubmissionOutcome,
         submitted_at: datetime,
     ) -> None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/user_problem_status",
                 headers=self._user_headers(user),
@@ -515,7 +531,7 @@ class SupabaseStore:
     async def create_practice_event(
         self, user: AuthenticatedUser, payload: PracticeEventCreate
     ) -> PracticeEventResponse:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.post(
                 f"{self._rest_url}/practice_events",
                 headers=self._user_headers(user, {"Prefer": "return=representation"}),
@@ -544,7 +560,7 @@ class SupabaseStore:
         }
         if problem_id:
             params["problem_id"] = f"eq.{problem_id}"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/practice_events",
                 headers=self._user_headers(user, {"Prefer": "count=exact"}),
@@ -563,7 +579,7 @@ class SupabaseStore:
         return items, total
 
     async def get_sync_state(self, user: AuthenticatedUser, provider: str) -> dict[str, Any] | None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/sync_state",
                 headers=self._user_headers(user),
@@ -587,7 +603,7 @@ class SupabaseStore:
         last_error: str | None,
         last_synced_at: datetime | None,
     ) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with self._client() as client:
             resp = await client.post(
                 f"{self._rest_url}/sync_state",
                 headers=self._user_headers(

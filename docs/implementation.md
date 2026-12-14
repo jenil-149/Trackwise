@@ -95,6 +95,7 @@ class LanguageAdapter(Protocol):
 **PRD Refs:** Phase 2, `FR-040`–`FR-046`, `FR-050`–`FR-054`, Section 8.2  
 **Deliverables:**
 - **Database (`0005_analyses_and_mistakes.sql`):**
+  - **Pre-push Cloud note:** The remote Supabase Cloud database already has Sprint 1's 4 migrations applied under `20261213143331`–`20261213143446`. Before running `npx supabase db push --remote` for `0005`, align `supabase_migrations.schema_migrations` on remote with local `0001`–`0004` instead of duplicating or overwriting existing files in `supabase/migrations/`.
   - `mistake_patterns` (seeded controlled taxonomy from PRD 7.6).
   - `submission_analyses` (`submission_id`, `user_id`, `language`, `analyser_version`, `rule_set_version`, `parse_status`, `ast_features` JSONB, `findings` JSONB, `complexity_findings` JSONB, `uncertainties` JSONB — zero source code stored).
   - `detected_mistakes` (`Open`/`Improving`/`Resolved`/`Reopened`, `occurrence_count`, evidence refs, confidence — enforces **1 failure != recurring weakness**).

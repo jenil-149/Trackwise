@@ -18,9 +18,13 @@ export function ThemeControl() {
       setSystemScheme(media.matches ? "dark" : "light");
     }
 
-    const stored = window.localStorage.getItem("color-scheme");
-    if (stored === "light" || stored === "dark") {
-      setPref(stored);
+    try {
+      const stored = window.localStorage?.getItem("color-scheme");
+      if (stored === "light" || stored === "dark") {
+        setPref(stored);
+      }
+    } catch {
+      // Storage may be unavailable in restricted contexts or SSR/test environments.
     }
 
     const onMediaChange = (event: MediaQueryListEvent) => {
@@ -54,9 +58,9 @@ export function ThemeControl() {
     }
     try {
       if (next === "system") {
-        window.localStorage.removeItem("color-scheme");
+        window.localStorage?.removeItem("color-scheme");
       } else {
-        window.localStorage.setItem("color-scheme", next);
+        window.localStorage?.setItem("color-scheme", next);
       }
     } catch {
       // Ignore storage errors in restricted browsing modes.

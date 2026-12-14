@@ -1,5 +1,10 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
+function getApiBase(): string {
+  const raw =
+    typeof window === "undefined"
+      ? (process.env.INTERNAL_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL)
+      : process.env.NEXT_PUBLIC_API_BASE_URL;
+  return (raw ?? "http://localhost:8000").replace(/\/$/, "");
+}
 
 export class ApiError extends Error {
   status: number;
@@ -14,7 +19,7 @@ export async function apiFetch<T>(
   accessToken: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`${getApiBase()}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",

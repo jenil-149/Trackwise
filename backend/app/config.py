@@ -1,13 +1,36 @@
 """Application settings loaded from environment variables."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+_DEFAULT_ENV_FILES = (
+    _BACKEND_DIR.parent / ".env",
+    _BACKEND_DIR / ".env",
+)
+
+
+_PLACEHOLDER_VALUES = frozenset(
+    {
+        "https://your-project-ref.supabase.co",
+        "sb_publishable_replace_me",
+        "sb_secret_replace_me",
+        "replace_with_jwt_secret_if_hs256_or_use_jwks",
+    }
+)
+
+
+def is_configured(value: str) -> bool:
+    """Return True when a setting value is non-empty and not an .env.example placeholder."""
+    cleaned = value.strip()
+    return bool(cleaned) and cleaned not in _PLACEHOLDER_VALUES
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_DEFAULT_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
     )

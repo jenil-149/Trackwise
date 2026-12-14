@@ -80,10 +80,11 @@ export default function LoginPage() {
             className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300"
           >
             Supabase environment variables are not configured in{" "}
-            <code className="font-mono">frontend/.env.local</code>. Add{" "}
+            <code className="font-mono">.env</code> (Docker) or{" "}
+            <code className="font-mono">frontend/.env.local</code> (host dev). Add{" "}
             <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
             <code className="font-mono">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> and restart
-            the dev server.
+            the server.
           </div>
         ) : null}
 

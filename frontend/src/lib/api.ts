@@ -8,9 +8,12 @@ function getApiBase(): string {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  errorCode?: string;
+
+  constructor(status: number, message: string, errorCode?: string) {
     super(message);
     this.status = status;
+    this.errorCode = errorCode;
   }
 }
 
@@ -30,12 +33,23 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`;
+    let errorCode: string | undefined;
     try {
       const body = (await response.json()) as {
-        detail?: string | Array<{ msg?: string }>;
+        detail?:
+          | string
+          | { message?: string; error_code?: string }
+          | Array<{ msg?: string }>;
       };
       if (typeof body.detail === "string" && body.detail.trim()) {
         detail = body.detail;
+      } else if (body.detail && !Array.isArray(body.detail) && typeof body.detail === "object") {
+        if (typeof body.detail.message === "string" && body.detail.message.trim()) {
+          detail = body.detail.message;
+        }
+        if (typeof body.detail.error_code === "string") {
+          errorCode = body.detail.error_code;
+        }
       } else if (Array.isArray(body.detail) && body.detail.length > 0) {
         detail = body.detail
           .map((item) => item.msg ?? "Invalid input")
@@ -45,7 +59,7 @@ export async function apiFetch<T>(
     } catch {
       // Keep generic fallback error message.
     }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, detail, errorCode);
   }
 
   return (await response.json()) as T;

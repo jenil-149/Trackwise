@@ -101,17 +101,17 @@ npm run dev
 
 ## Database Setup (Supabase Cloud vs. Local)
 
-- **Default architecture (Supabase Cloud):** Trackwise uses Supabase PostgreSQL + Auth + RLS (`supabase/migrations/0001_profiles_and_auth.sql` through `0005_analyses_and_mistakes.sql`). `pgvector` is planned for Sprint 4 (`knowledge_chunks` in [docs/implementation.md](./docs/implementation.md)) and is not currently enabled. Running against your configured Supabase Cloud project in `.env` keeps auth, JWT validation, and RLS identical to production without duplicating PostgreSQL, GoTrue, PostgREST, and Kong containers inside `docker-compose.yml`.
+- **Default architecture (Supabase Cloud):** Trackwise uses Supabase PostgreSQL + Auth + RLS (`supabase/migrations/0001_profiles_and_auth.sql` through `0006_mastery_and_recommendations.sql`). `pgvector` is planned for Sprint 4 (`knowledge_chunks` in [docs/implementation.md](./docs/implementation.md)) and is not currently enabled. Running against your configured Supabase Cloud project in `.env` keeps auth, JWT validation, and RLS identical to production without duplicating PostgreSQL, GoTrue, PostgREST, and Kong containers inside `docker-compose.yml`.
 - **Reproducible local database & RLS testing (`Supabase CLI`):** Local CLI config is initialized in [supabase/config.jsonc](./supabase/config.jsonc) (do not re-run `supabase init --force` or overwrite committed migrations in `supabase/migrations/`):
   ```bash
-  # Start local Supabase stack (applies migrations 0001-0005 cleanly)
+  # Start local Supabase stack (applies migrations 0001-0006 cleanly)
   npx supabase start
   npx supabase status -o env
 
   # Reset local database cleanly from migrations
   npx supabase db reset
 
-  # Run pgTAP database RLS isolation tests (supabase/tests/0001_rls_isolation.sql & 0002_sprint2_rls_isolation.sql)
+  # Run pgTAP database RLS isolation tests (supabase/tests/0001..0003)
   npx supabase test db
 
   # Run backend tests including live SupabaseStore + PostgREST RLS integration tests

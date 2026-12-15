@@ -18,6 +18,7 @@ _PLACEHOLDER_VALUES = frozenset(
         "sb_publishable_replace_me",
         "sb_secret_replace_me",
         "replace_with_jwt_secret_if_hs256_or_use_jwks",
+        "replace_with_gemini_api_key",
     }
 )
 
@@ -26,6 +27,13 @@ def is_configured(value: str) -> bool:
     """Return True when a setting value is non-empty and not an .env.example placeholder."""
     cleaned = value.strip()
     return bool(cleaned) and cleaned not in _PLACEHOLDER_VALUES
+
+
+def is_llm_configured(settings: "Settings") -> bool:
+    """Return True when optional external LLM qualitative feedback is enabled and keyed."""
+    return settings.llm_provider.strip().lower() == "gemini" and is_configured(
+        settings.gemini_api_key
+    )
 
 
 class Settings(BaseSettings):
@@ -48,6 +56,16 @@ class Settings(BaseSettings):
     max_request_bytes: int = 1_048_576  # 1 MiB request cap
     analysis_max_code_bytes: int = 65_536  # 64 KiB transient code cap
     analysis_rate_limit_per_minute: int = 12
+
+    # Optional Sprint 3 LLM qualitative feedback & enrichment settings
+    llm_provider: str = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash-lite"
+    llm_timeout_seconds: float = 12.0
+    llm_max_output_tokens: int = 1024
+    llm_rate_limit_per_minute: int = 5
+    llm_daily_quota_per_user: int = 20
+    leetcode_tag_enrichment_max_per_sync: int = 10
 
     @property
     def cors_origins(self) -> list[str]:

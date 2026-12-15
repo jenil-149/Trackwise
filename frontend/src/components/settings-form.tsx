@@ -1,8 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { PreferredLanguage, ProfileResponse } from "@/types/api";
+
+const FALLBACK_TIMEZONES = [
+  "UTC",
+  "Asia/Kolkata",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "Europe/London",
+  "Europe/Berlin",
+  "Asia/Singapore",
+  "Asia/Tokyo",
+  "Australia/Sydney",
+];
+
+function isValidTimezone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function SettingsForm({
   initialProfile,
@@ -21,8 +44,28 @@ export function SettingsForm({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const availableTimezones = useMemo(() => {
+    try {
+      const supported = (
+        Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] }
+      ).supportedValuesOf?.("timeZone");
+      if (Array.isArray(supported) && supported.length > 0) {
+        return supported.includes("UTC") ? supported : ["UTC", ...supported];
+      }
+    } catch {
+      // Fallback to curated list when Intl.supportedValuesOf is unavailable.
+    }
+    return FALLBACK_TIMEZONES;
+  }, []);
+
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const cleanTz = timezone.trim() || "UTC";
+    if (!isValidTimezone(cleanTz)) {
+      setError(`"${cleanTz}" is not a valid IANA timezone (e.g. UTC or Asia/Kolkata).`);
+      return;
+    }
+
     setSaving(true);
     setNotice(null);
     setError(null);
@@ -31,7 +74,7 @@ export function SettingsForm({
         method: "PATCH",
         body: JSON.stringify({
           display_name: displayName.trim() || null,
-          timezone: timezone.trim() || "UTC",
+          timezone: cleanTz,
           daily_workload_limit: dailyLimit,
           preferred_language: preferredLanguage,
         }),
@@ -63,15 +106,22 @@ export function SettingsForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="space-y-1.5">
           <label htmlFor="timezone" className="block text-sm font-medium text-[var(--text)]">
-            Timezone
+            Timezone (IANA)
           </label>
           <input
             id="timezone"
+            list="iana-timezone-list"
             type="text"
             value={timezone}
             onChange={(e) => setTimezone(e.target.value)}
+            placeholder="UTC or Asia/Kolkata"
             className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
           />
+          <datalist id="iana-timezone-list">
+            {availableTimezones.map((tz) => (
+              <option key={tz} value={tz} />
+            ))}
+          </datalist>
         </div>
 
         <div className="space-y-1.5">

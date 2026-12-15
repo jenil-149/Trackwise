@@ -95,20 +95,27 @@ def run_transient_analysis(*, language: str, source_code: str, max_bytes: int) -
 
 ---
 
-### Next Steps (Sprint 3 Onward)
-
-### Sprint 3 — LLM Analysis, Concept Mastery, Adaptive Workout & Analytics *(Next)*
+### Sprint 3 — Deterministic Mastery, Adaptive Workout, Analytics & Optional Gemini Feedback *(Implemented — `feature/sprint-3-mastery-workout-llm`)*
 **PRD Refs:** Phase 3, `FR-060`–`FR-063`, `FR-070`–`FR-076`, `FR-080`–`FR-083`, `FR-110`–`FR-112`  
-**Deliverables:**
-- **Database (`0006_mastery_and_recommendations.sql`):**
-  - `concept_mastery` (`Unknown`/`Weak`/`Developing`/`Proficient`/`Strong`, `evidence_count`, `rule_version`) + `concept_mastery_history`.
-  - `recommendations` (`same_problem_recall`/`concept_revision`/`transfer_practice`/`explanation_practice`, `reason`, `evidence_refs`, `algorithm_due_at`, `scheduled_for_date`, status `Pending`/`InProgress`/`Completed`/`Skipped`/`Deferred`) + `recommendation_outcomes`.
-  - Extend `submission_analyses` with `llm_feedback` JSONB & `llm_model_version`.
-- **Backend:**
-  - Gemini Flash-Lite provider adapter (`providers/llm_gemini.py`) for advanced mistake detection & complexity/readability feedback when deterministic checks need semantic synthesis (still transient code, discarded immediately, graceful fallback if provider fails).
-  - Rule-based Concept Mastery updater (`Accepted != Mastered`; `Strong` can downgrade on new struggle) & Adaptive Recommendation engine (separating memory interval from workload date).
-  - Endpoints: `GET /api/v1/learner-profile`, `GET /api/v1/recommendations`, `POST /api/v1/recommendations/{id}/start|complete|skip|defer`, `GET /api/v1/analytics`.
-- **Frontend:** Dashboard (problem status vs. concept mastery separated), Workout page (`Overdue`/`Due`/`Suggested`/`Upcoming`, transparent rationale), Concept Mastery & Analytics views.
+**Delivered:**
+- **Database (`0006_mastery_and_recommendations.sql` + pgTAP `0003_sprint3_rls_isolation.sql`):**
+  - Enforces immutable `submission_analyses` (`UNIQUE (id, user_id, code_sha256)` + `BEFORE UPDATE` statement trigger), hardened `practice_events` ownership + `problem_id` match RLS, and `feedback_labels` expansion for `recommendation` and `llm_feedback`.
+  - `topic_tag_mappings` (35 curated LeetCode tag rules leaving unmapped tags `NULL` rather than speculative) + starter catalog expansion to >= 2 problems per canonical concept.
+  - `mastery_evidence_events`, `concept_mastery` (`insufficient_evidence` | `weak` | `developing` | `proficient` | `strong`, `evidence_count`, `verified_evidence_count`, `unreflected_accepted_count`, `rule_version`), `concept_mastery_history`, and atomic `SECURITY INVOKER` `rpc_commit_mastery_recalculation`.
+  - `recommendations` + `recommendation_outcomes` + atomic `rpc_sync_recommendations` and `rpc_transition_recommendation` (`defer` updates `scheduled_for_date` ONLY while keeping `algorithm_due_at` immutable).
+  - Normalized append-only `llm_feedback` table with composite FK `(analysis_id, user_id, code_sha256)` + `consent_confirmed = TRUE` check + `rpc_get_analytics(p_window_days)`.
+- **Backend (`backend/app/learning/`, `backend/app/analysis/providers/`, `backend/app/storage.py`, `backend/app/main.py`):**
+  - Pooled `httpx.AsyncClient` lifecycle, `X-Correlation-ID` structured log context, recursive `source_code` scrubber, IANA `ZoneInfo` profile timezone check, unified `normalize_language`, `canonicalize_source_code` LF normalization, and bounded non-blocking LeetCode `question(titleSlug)` enrichment (`backfill.py`).
+  - Order-invariant deterministic Problem (`Solved` vs `Mastered` promotion/demotion) and Concept Mastery reducer (`mastery.py`, `MASTERY_RULE_VERSION = "mastery-0.1.0"`): imported `Accepted` alone never grants mastery, and historical `Wrong Answer` decays cleanly over time and verified practice.
+  - Adaptive Workout scheduler (`recommendations.py`, `orchestrator.py`): regression > weak > due > upcoming prioritization, `daily_workload_limit` enforcement, preserved `overdue_backlog`, manual pulls, deterministic transfer fallback chain, and auto-supersede on problem mastery.
+  - Optional `LLMProvider` (`GeminiLlmProvider` via `google-genai`): separate `POST /api/v1/submissions/{id}/analyse-llm`, strict canonical SHA-256 verification (`409 code_sha256_mismatch` on edited code), explicit `consent_confirmed`, prompt-injection delimiters + line bounds validation, per-minute + daily quota, cached reuse, zero raw code persistence/logging.
+  - Endpoints: `GET /api/v1/learner-profile`, `GET /api/v1/learner-profile/concepts/{key}`, `GET /api/v1/workout`, `POST /api/v1/recommendations/pull`, `POST /api/v1/recommendations/{id}/{start|complete|skip|defer}`, `GET /api/v1/analytics`, `POST /api/v1/submissions/{id}/analyse-llm`.
+- **Frontend (`frontend/src/`):**
+  - Responsive mobile disclosure menu (`AppNav`), IANA timezone datalist selector (`SettingsForm`), Mastery Dashboard (`/dashboard`) & Concept Detail (`/dashboard/concepts/[key]`), Adaptive Workout (`/workout`) with `overdue_backlog`, manual pull, and `<dialog>` Defer modal, Analytics (`/analytics`) with accessible `daily_series` table, and `/submissions/[id]` `LlmFeedbackPanel` with consent gate and `409` recovery notice.
+
+---
+
+### Next Steps (Sprint 4 Onward)
 
 ---
 

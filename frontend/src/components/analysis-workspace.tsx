@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useId, useState } from "react";
+import { LlmFeedbackPanel } from "@/components/llm-feedback-panel";
 import { MistakeStatusBadge, OutcomeBadge, SeverityBadge } from "@/components/status-badge";
 import { apiFetch } from "@/lib/api";
 import type {
@@ -323,7 +324,8 @@ export function AnalysisWorkspace({
         </form>
       </section>
 
-      <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-7">
+      <div className="space-y-6 lg:col-span-7">
+        <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-muted)]">
           Verdict outcome ({initialData.submission.outcome}) is classified separately from AST
           structural observations. Static rules report risks and uncertainty, never proof of test
@@ -602,7 +604,20 @@ export function AnalysisWorkspace({
             </div>
           </>
         ) : null}
-      </section>
+        </section>
+
+        <LlmFeedbackPanel
+          accessToken={accessToken}
+          submissionId={initialData.submission.id}
+          latestAnalysis={latest}
+          sourceCode={sourceCode}
+          llmEnabled={Boolean(initialData.llm_enabled)}
+          initialItems={initialData.llm_feedback ?? []}
+          feedbackMap={feedbackMap}
+          busyFeedbackKey={busyFeedbackKey}
+          onFeedback={handleFeedback}
+        />
+      </div>
     </div>
   );
 }

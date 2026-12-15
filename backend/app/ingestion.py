@@ -11,12 +11,16 @@ from typing import Any
 import httpx
 from fastapi import HTTPException, status
 
+from app.analysis.adapter import normalize_language as normalize_adapter_language
 from app.auth import AuthenticatedUser
+from app.learning import enrich_problems_with_curated_tags
+from app.learning.orchestrator import recalculate_and_persist_mastery
 from app.schemas import (
     Difficulty,
     JsonImportItem,
     JsonImportRequest,
     JsonImportResponse,
+    ProblemSummary,
     SubmissionCreate,
     SubmissionOutcome,
     SubmissionResponse,
@@ -52,9 +56,7 @@ def normalize_outcome(raw_outcome: str | None) -> tuple[SubmissionOutcome, bool]
 def normalize_language(raw_language: str | None) -> tuple[str, bool]:
     if not raw_language or not raw_language.strip():
         return "unknown", True
-    normalized = raw_language.strip().lower()
-    aliases = {"c++": "cpp", "c++17": "cpp", "c++20": "cpp", "py": "python", "python3": "python"}
-    return aliases.get(normalized, normalized), False
+    return normalize_adapter_language(raw_language), False
 
 
 def _sanitize_metadata(raw_metadata: dict[str, Any], missing_fields: list[str]) -> dict[str, Any]:
@@ -70,6 +72,9 @@ async def ingest_manual_submission(
     store: TrackwiseStore,
     user: AuthenticatedUser,
     payload: SubmissionCreate,
+    *,
+    enrichment_limit: int = 0,
+    graphql_transport: httpx.AsyncBaseTransport | None = None,
 ) -> SubmissionResponse:
     problem = await store.resolve_or_create_problem(
         user,
@@ -105,6 +110,20 @@ async def ingest_manual_submission(
             outcome=submission.outcome,
             submitted_at=submission.submitted_at,
         )
+        if not problem.concepts and enrichment_limit > 0:
+            await enrich_problems_with_curated_tags(
+                store,
+                user,
+                problems=[problem],
+                max_requests=enrichment_limit,
+                transport=graphql_transport,
+            )
+        await recalculate_and_persist_mastery(
+            store,
+            user,
+            trigger_source_type="submission",
+            trigger_source_id=submission.id,
+        )
     return submission
 
 
@@ -112,12 +131,17 @@ async def ingest_json_batch(
     store: TrackwiseStore,
     user: AuthenticatedUser,
     payload: JsonImportRequest,
+    *,
+    enrichment_limit: int = 0,
+    graphql_transport: httpx.AsyncBaseTransport | None = None,
 ) -> JsonImportResponse:
     return await _ingest_items(
         store,
         user,
         provider=payload.provider,
         items=payload.items,
+        enrichment_limit=enrichment_limit,
+        graphql_transport=graphql_transport,
     )
 
 
@@ -127,12 +151,16 @@ async def _ingest_items(
     *,
     provider: str,
     items: list[JsonImportItem],
+    enrichment_limit: int = 0,
+    graphql_transport: httpx.AsyncBaseTransport | None = None,
 ) -> JsonImportResponse:
     imported = 0
     duplicates = 0
     failed = 0
     errors: list[str] = []
     results: list[SubmissionResponse] = []
+    untagged_problems: list[ProblemSummary] = []
+    last_new_sub_id = None
 
     for idx, item in enumerate(items):
         try:
@@ -170,6 +198,9 @@ async def _ingest_items(
                 duplicates += 1
             else:
                 imported += 1
+                last_new_sub_id = sub.id
+                if not problem.concepts:
+                    untagged_problems.append(problem)
                 await store.update_problem_status_from_submission(
                     user,
                     problem_id=problem.id,
@@ -180,6 +211,22 @@ async def _ingest_items(
         except HTTPException as exc:
             failed += 1
             errors.append(f"Item {idx}: {exc.detail}")
+
+    if untagged_problems and enrichment_limit > 0:
+        await enrich_problems_with_curated_tags(
+            store,
+            user,
+            problems=untagged_problems,
+            max_requests=enrichment_limit,
+            transport=graphql_transport,
+        )
+    if imported > 0:
+        await recalculate_and_persist_mastery(
+            store,
+            user,
+            trigger_source_type="submission",
+            trigger_source_id=last_new_sub_id,
+        )
 
     return JsonImportResponse(
         imported_count=imported,
@@ -308,6 +355,7 @@ async def run_provider_sync(
     provider: str,
     payload: SyncRequest,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    enrichment_limit: int = 0,
 ) -> SyncResponse:
     normalized_provider = provider.strip().lower()
     if normalized_provider in {"leetcode_cookie", "leetcode_session"}:
@@ -375,6 +423,8 @@ async def run_provider_sync(
         user,
         provider=normalized_provider,
         items=sync_items,
+        enrichment_limit=enrichment_limit,
+        graphql_transport=graphql_transport,
     )
     default_cursor = (
         f"{fetched_handle}:{datetime.now(UTC).isoformat()}"

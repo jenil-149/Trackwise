@@ -141,8 +141,17 @@ def apply_mistake_recurrence(
 
         related_historical.append(existing)
         seen_subs = _extract_seen_submissions(existing.evidence_entries)
-        is_new_submission = sub_str not in seen_subs
-        updated_entries = [*existing.evidence_entries, evidence_item][-20:]
+        is_new_submission = (
+            sub_str not in seen_subs
+            and str(existing.first_submission_id) != sub_str
+            and str(existing.latest_submission_id) != sub_str
+        )
+        deduped_entries = [
+            entry
+            for entry in existing.evidence_entries
+            if not (isinstance(entry, dict) and str(entry.get("submission_id")) == sub_str)
+        ]
+        updated_entries = [*deduped_entries, evidence_item][-50:]
         new_distinct_count = existing.distinct_submission_count + (1 if is_new_submission else 0)
         next_status: MistakeStatus = existing.status
         transitions = list(existing.transition_history)

@@ -1,11 +1,18 @@
 """FastAPI entrypoint for Trackwise backend."""
 
+import contextvars
+import hashlib
 import logging
 import uuid
-from typing import Annotated
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, time
+from typing import Annotated, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, FastAPI, Query, Request, status
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -13,27 +20,44 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.analysis import apply_mistake_recurrence, run_transient_analysis
-from app.analysis.pipeline import utc_now
+from app.analysis.pipeline import canonicalize_source_code, utc_now
+from app.analysis.providers.base import LLMProvider
 from app.analysis.types import MistakeStatus
 from app.auth import AuthenticatedUser, get_current_user
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, is_llm_configured
 from app.ingestion import ingest_json_batch, ingest_manual_submission, run_provider_sync
+from app.learning.orchestrator import (
+    pull_additional_workout_tasks,
+    recalculate_and_persist_mastery,
+    sync_and_build_workout,
+)
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import (
+    AnalyseLlmRequest,
     AnalyseSubmissionRequest,
+    AnalyticsResponse,
+    ConceptDetailResponse,
     ConceptListResponse,
     Difficulty,
     FeedbackCreateRequest,
     FeedbackResponse,
     JsonImportRequest,
     JsonImportResponse,
+    LearnerProfileResponse,
+    LlmFeedbackResponse,
+    MasteryState,
     MistakeListResponse,
     PracticeEventCreate,
+    PracticeEventListResponse,
     PracticeEventResponse,
     ProblemDetail,
     ProblemListResponse,
+    ProblemStatus,
     ProfileResponse,
     ProfileUpdate,
+    RecommendationActionRequest,
+    RecommendationPullRequest,
+    RecommendationResponse,
     SubmissionAnalysisHistoryResponse,
     SubmissionAnalysisResponse,
     SubmissionCreate,
@@ -42,10 +66,35 @@ from app.schemas import (
     SyncRequest,
     SyncResponse,
     SyncStateListResponse,
+    WorkoutResponse,
 )
 from app.storage import SupabaseStore, TrackwiseStore
 
 logger = logging.getLogger("trackwise.backend")
+_correlation_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "correlation_id", default="-"
+)
+
+
+class _CorrelationIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.correlation_id = _correlation_id_ctx.get("-")
+        return True
+
+
+logger.addFilter(_CorrelationIdFilter())
+
+
+def _scrub_source_code(value: Any) -> Any:
+    """Recursively redact any source_code payload before returning validation errors."""
+    if isinstance(value, dict):
+        return {
+            k: "[REDACTED_SOURCE_CODE]" if k == "source_code" else _scrub_source_code(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_source_code(item) for item in value]
+    return value
 
 
 class RequestGuardMiddleware:
@@ -167,15 +216,55 @@ class RequestGuardMiddleware:
                 resp_headers["X-Correlation-ID"] = correlation_id
             await send(message)
 
-        await self.app(scope, app_receive, send_with_correlation)
+        token = _correlation_id_ctx.set(correlation_id)
+        try:
+            await self.app(scope, app_receive, send_with_correlation)
+        finally:
+            _correlation_id_ctx.reset(token)
 
 
 async def _empty_receive() -> Message:
     return {"type": "http.disconnect"}
 
 
-def get_store(settings: Settings = Depends(get_settings)) -> TrackwiseStore:  # noqa: B008
-    return SupabaseStore(settings)
+def get_store(request: Request, settings: Settings = Depends(get_settings)) -> TrackwiseStore:  # noqa: B008
+    http_client = getattr(request.app.state, "http_client", None)
+    return SupabaseStore(settings, http_client=http_client)
+
+
+def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider | None:  # noqa: B008
+    if not is_llm_configured(settings):
+        return None
+    from app.analysis.providers.llm_gemini import GeminiLlmProvider, is_gemini_sdk_available
+
+    if not is_gemini_sdk_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "message": (
+                    "Optional Gemini SDK (google-genai) is not installed on the backend. "
+                    "Deterministic Tree-sitter analysis remains active."
+                ),
+                "error_code": "llm_sdk_unavailable",
+            },
+        )
+    return GeminiLlmProvider(
+        api_key=settings.gemini_api_key,
+        model_version=settings.gemini_model,
+        timeout_seconds=settings.llm_timeout_seconds,
+        max_output_tokens=settings.llm_max_output_tokens,
+    )
+
+
+@asynccontextmanager
+async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with httpx.AsyncClient(
+        timeout=10.0,
+        limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+    ) as client:
+        app.state.http_client = client
+        yield
+    app.state.http_client = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -184,6 +273,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Trackwise API",
         version="0.1.0",
         description="Adaptive coding intelligence and interview-readiness backend.",
+        lifespan=_app_lifespan,
     )
 
     app.add_middleware(
@@ -198,6 +288,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_requests=cfg.analysis_rate_limit_per_minute,
         window_seconds=60,
     )
+    llm_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.llm_rate_limit_per_minute,
+        window_seconds=60,
+    )
+    enrichment_limit = 0 if cfg.backend_env == "test" else cfg.leetcode_tag_enrichment_max_per_sync
 
     @app.exception_handler(RequestValidationError)
     async def sanitized_validation_handler(
@@ -210,10 +305,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             loc = cleaned.get("loc", ())
             if "source_code" in loc:
                 cleaned["input"] = "[REDACTED_SOURCE_CODE]"
-            elif isinstance(cleaned.get("input"), dict) and "source_code" in cleaned["input"]:
-                redacted_dict = dict(cleaned["input"])
-                redacted_dict["source_code"] = "[REDACTED_SOURCE_CODE]"
-                cleaned["input"] = redacted_dict
+            elif "input" in cleaned:
+                cleaned["input"] = _scrub_source_code(cleaned["input"])
             sanitized_errors.append(cleaned)
         return JSONResponse(
             status_code=422,
@@ -286,7 +379,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> SubmissionResponse:
-        return await ingest_manual_submission(store, user, payload)
+        return await ingest_manual_submission(
+            store, user, payload, enrichment_limit=enrichment_limit
+        )
 
     @app.post(
         "/api/v1/submissions/import-json",
@@ -298,7 +393,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> JsonImportResponse:
-        return await ingest_json_batch(store, user, payload)
+        return await ingest_json_batch(store, user, payload, enrichment_limit=enrichment_limit)
 
     @app.post("/api/v1/sync/{provider}", response_model=SyncResponse, tags=["sync"])
     async def sync_provider(
@@ -307,7 +402,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> SyncResponse:
-        return await run_provider_sync(store, user, provider=provider, payload=payload)
+        return await run_provider_sync(
+            store, user, provider=provider, payload=payload, enrichment_limit=enrichment_limit
+        )
 
     @app.post(
         "/api/v1/practice-events",
@@ -320,20 +417,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> PracticeEventResponse:
-        return await store.create_practice_event(user, payload)
+        event = await store.create_practice_event(user, payload)
+        await recalculate_and_persist_mastery(
+            store,
+            user,
+            trigger_source_type="practice_event",
+            trigger_source_id=event.id,
+        )
+        return event
 
-    @app.get("/api/v1/practice-events", tags=["practice"])
+    @app.get(
+        "/api/v1/practice-events",
+        response_model=PracticeEventListResponse,
+        tags=["practice"],
+    )
     async def list_practice_events(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
         problem_id: UUID | None = None,
         limit: int = Query(default=25, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
-    ) -> dict[str, object]:
+    ) -> PracticeEventListResponse:
         items, total = await store.list_practice_events(
             user, problem_id=problem_id, limit=limit, offset=offset
         )
-        return {"items": items, "total": total, "limit": limit, "offset": offset}
+        return PracticeEventListResponse(items=items, total=total, limit=limit, offset=offset)
 
     @app.get("/api/v1/concepts", response_model=ConceptListResponse, tags=["problems"])
     async def list_concepts(
@@ -398,7 +506,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             updated_by_pattern[snap.pattern_code]
             for snap in recurrence_result.related_historical_patterns
             if snap.pattern_code in updated_by_pattern
+            and updated_by_pattern[snap.pattern_code].status != "observing"
         ]
+        await recalculate_and_persist_mastery(
+            store,
+            user,
+            trigger_source_type="analysis",
+            trigger_source_id=created.id,
+        )
 
         return created.model_copy(
             update={
@@ -406,6 +521,134 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "related_historical_mistakes": related_patterns,
             }
         )
+
+    @app.post(
+        "/api/v1/submissions/{submission_id}/analyse-llm",
+        response_model=LlmFeedbackResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["analysis"],
+    )
+    async def analyse_submission_llm(
+        submission_id: UUID,
+        payload: AnalyseLlmRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        provider: Annotated[LLMProvider | None, Depends(get_llm_provider)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> LlmFeedbackResponse:
+        if provider is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Optional external LLM qualitative feedback is disabled or unconfigured.",
+            )
+
+        submission = await store.get_submission(user, submission_id)
+        analysis = await store.get_analysis(user, payload.analysis_id)
+        if analysis.submission_id != submission.id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Referenced analysis_id does not belong to this submission.",
+            )
+
+        code_buffer: bytearray | None = None
+        try:
+            encoded = canonicalize_source_code(payload.source_code)
+            if not encoded.strip():
+                raise HTTPException(status_code=422, detail="Source code must not be empty.")
+            if len(encoded) > settings.analysis_max_code_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="Source code exceeds maximum transient analysis size.",
+                )
+            computed_sha256 = hashlib.sha256(encoded).hexdigest()
+            if computed_sha256 != analysis.code_sha256:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "message": (
+                            "Current editor code differs from the referenced local analysis. "
+                            "Re-run deterministic analysis before requesting Gemini feedback."
+                        ),
+                        "error_code": "code_sha256_mismatch",
+                        "expected_code_sha256": analysis.code_sha256,
+                        "actual_code_sha256": computed_sha256,
+                    },
+                )
+
+            if not payload.force_refresh:
+                cached = await store.find_cached_llm_feedback(
+                    user,
+                    analysis_id=analysis.id,
+                    code_sha256=computed_sha256,
+                    prompt_version=provider.prompt_version,
+                    llm_model_version=provider.model_version,
+                )
+                if cached is not None:
+                    return cached
+
+            llm_limiter.check_and_record(user.user_id)
+            day_start = datetime.combine(datetime.now(UTC).date(), time.min, tzinfo=UTC)
+            daily_count = await store.count_user_llm_calls_since(user, day_start)
+            if daily_count >= settings.llm_daily_quota_per_user:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=(
+                        f"Daily Gemini qualitative feedback quota "
+                        f"({settings.llm_daily_quota_per_user}/day) reached."
+                    ),
+                )
+
+            problem = await store.get_problem(user, submission.problem_id)
+            finding_codes = ", ".join(f.pattern_code for f in analysis.findings) or "none"
+            det_summary = (
+                f"parse_status={analysis.parse_status}, lines={analysis.line_count}, "
+                f"patterns=[{finding_codes}]"
+            )
+            code_buffer = bytearray(encoded)
+            canonical_text = bytes(code_buffer).decode("utf-8", errors="replace")
+            result = await provider.generate_feedback(
+                problem_title=problem.title,
+                problem_difficulty=problem.difficulty.value,
+                language=analysis.language,
+                submission_outcome=submission.outcome.value,
+                deterministic_summary=det_summary,
+                source_code=canonical_text,
+                line_count=analysis.line_count,
+            )
+            saved = await store.create_llm_feedback(
+                user,
+                submission_id=submission.id,
+                analysis_id=analysis.id,
+                code_sha256=computed_sha256,
+                llm_provider=provider.provider_name,
+                llm_model_version=provider.model_version,
+                prompt_version=provider.prompt_version,
+                status_value=result.status_value,
+                feedback=result.feedback,
+                error_code=result.error_code,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                latency_ms=result.latency_ms,
+                payload_bytes=len(encoded),
+                correlation_id=_correlation_id_ctx.get(None),
+            )
+            if result.status_value != "succeeded":
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail={
+                        "message": (
+                            "Gemini qualitative feedback could not be completed. "
+                            "Deterministic local analysis remains intact."
+                        ),
+                        "error_code": result.error_code or result.status_value,
+                        "llm_feedback_id": str(saved.id),
+                    },
+                )
+            return saved
+        finally:
+            if code_buffer is not None:
+                code_buffer[:] = b"\x00" * len(code_buffer)
+                code_buffer.clear()
 
     @app.get(
         "/api/v1/submissions/{submission_id}/analysis",
@@ -416,17 +659,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         submission_id: UUID,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
+        settings: Annotated[Settings, Depends(get_settings)],
     ) -> SubmissionAnalysisHistoryResponse:
         submission = await store.get_submission(user, submission_id)
         history = await store.list_submission_analyses(user, submission_id)
+        llm_history = await store.list_llm_feedback_for_submission(user, submission_id)
         analysis_ids = [item.id for item in history]
+        llm_ids = [item.id for item in llm_history]
         analysis_feedback = await store.list_feedback_for_targets(
             user, target_type="analysis", target_ids=analysis_ids
         )
         finding_feedback = await store.list_feedback_for_targets(
             user, target_type="finding", target_ids=analysis_ids
         )
-        all_feedback = [*analysis_feedback, *finding_feedback]
+        llm_target_feedback = await store.list_feedback_for_targets(
+            user, target_type="llm_feedback", target_ids=llm_ids
+        )
+        all_feedback = [*analysis_feedback, *finding_feedback, *llm_target_feedback]
         latest = history[0] if history else None
         if latest is not None:
             latest_codes = {f.pattern_code for f in latest.findings}
@@ -448,7 +697,177 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             latest=latest,
             history=history,
             feedback=all_feedback,
+            llm_feedback=llm_history,
+            llm_enabled=is_llm_configured(settings),
         )
+
+    @app.get(
+        "/api/v1/learner-profile",
+        response_model=LearnerProfileResponse,
+        tags=["mastery"],
+    )
+    async def get_learner_profile(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> LearnerProfileResponse:
+        concepts = await store.list_concept_masteries(user)
+        if not concepts or all(c.evidence_count == 0 for c in concepts):
+            # Trigger lazy backfill if submissions/events exist without materialized mastery yet
+            inputs = await store.load_user_mastery_inputs(user)
+            if inputs["submissions"] or inputs["practice_events"] or inputs["analyses"]:
+                result = await recalculate_and_persist_mastery(
+                    store, user, trigger_source_type="backfill"
+                )
+                concepts = result.concept_masteries
+
+        mistakes = await store.list_detected_mistakes(user)
+        active_mistakes = [m for m in mistakes if m.status in {"open", "reopened", "improving"}]
+        prob_statuses = await store.list_user_problem_statuses(user)
+        mastered_count = sum(
+            1 for st in prob_statuses.values() if st.get("status") == ProblemStatus.MASTERED.value
+        )
+        solved_count = sum(
+            1 for st in prob_statuses.values() if st.get("status") == ProblemStatus.SOLVED.value
+        )
+        return LearnerProfileResponse(
+            user_id=user.user_id,
+            insufficient_evidence_count=sum(
+                1 for c in concepts if c.mastery_state == MasteryState.INSUFFICIENT_EVIDENCE
+            ),
+            weak_count=sum(1 for c in concepts if c.mastery_state == MasteryState.WEAK),
+            developing_count=sum(1 for c in concepts if c.mastery_state == MasteryState.DEVELOPING),
+            proficient_count=sum(1 for c in concepts if c.mastery_state == MasteryState.PROFICIENT),
+            strong_count=sum(1 for c in concepts if c.mastery_state == MasteryState.STRONG),
+            concepts=concepts,
+            active_mistake_patterns=active_mistakes,
+            mastered_problem_count=mastered_count,
+            solved_problem_count=solved_count,
+        )
+
+    @app.get(
+        "/api/v1/learner-profile/concepts/{concept_key}",
+        response_model=ConceptDetailResponse,
+        tags=["mastery"],
+    )
+    async def get_concept_detail(
+        concept_key: str,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> ConceptDetailResponse:
+        concepts = await store.list_concepts(user)
+        concept = next((c for c in concepts if c.key == concept_key), None)
+        if concept is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Concept not found.")
+        masteries = await store.list_concept_masteries(user)
+        mastery = next((m for m in masteries if m.concept_id == concept.id), None)
+        if mastery is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Concept mastery not found."
+            )
+        history = await store.list_concept_mastery_history(user, concept.id, limit=50)
+        evidence = await store.list_mastery_evidence(user, concept_id=concept.id, limit=50)
+        problems, _total = await store.list_problems(
+            user,
+            query=None,
+            difficulty=None,
+            concept_key=concept.key,
+            limit=50,
+            offset=0,
+        )
+        all_mistakes = await store.list_detected_mistakes(user)
+        related_mistakes = [
+            m
+            for m in all_mistakes
+            if m.status != "observing"
+            and any(
+                isinstance(e, dict) and concept.key in (e.get("concept_keys") or [])
+                for e in m.evidence_entries
+            )
+        ]
+        return ConceptDetailResponse(
+            concept=concept,
+            mastery=mastery,
+            history=history,
+            recent_evidence=evidence,
+            problems=problems,
+            related_mistakes=related_mistakes,
+        )
+
+    @app.get("/api/v1/workout", response_model=WorkoutResponse, tags=["workout"])
+    async def get_workout(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> WorkoutResponse:
+        return await sync_and_build_workout(store, user)
+
+    @app.post("/api/v1/recommendations/pull", response_model=WorkoutResponse, tags=["workout"])
+    async def pull_recommendations(
+        payload: RecommendationPullRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> WorkoutResponse:
+        _pulled, updated_workout = await pull_additional_workout_tasks(
+            store, user, count=payload.count
+        )
+        return updated_workout
+
+    @app.post(
+        "/api/v1/recommendations/{recommendation_id}/{action}",
+        response_model=RecommendationResponse,
+        tags=["workout"],
+    )
+    async def transition_recommendation_action(
+        recommendation_id: UUID,
+        action: str,
+        payload: RecommendationActionRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> RecommendationResponse:
+        if action not in {"start", "complete", "skip", "defer"}:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Unsupported recommendation action.",
+            )
+        if action == "defer":
+            if payload.defer_until is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="defer_until date is required when deferring a task.",
+                )
+            profile = await store.get_or_create_profile(user)
+            try:
+                tz = ZoneInfo(profile.timezone or "UTC")
+            except ZoneInfoNotFoundError:
+                tz = UTC
+            local_today = datetime.now(UTC).astimezone(tz).date()
+            if payload.defer_until < local_today:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="defer_until cannot be in the past.",
+                )
+
+        if payload.submission_id is not None:
+            await store.get_submission(user, payload.submission_id)
+
+        updated = await store.transition_recommendation(
+            user,
+            recommendation_id=recommendation_id,
+            action=action,
+            submission_id=payload.submission_id,
+            practice_event_id=payload.practice_event_id,
+            defer_until=payload.defer_until,
+            skip_reason=payload.skip_reason,
+            notes=payload.notes,
+        )
+        return updated
+
+    @app.get("/api/v1/analytics", response_model=AnalyticsResponse, tags=["analytics"])
+    async def get_analytics(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        window_days: int = Query(default=30, ge=7, le=365),
+    ) -> AnalyticsResponse:
+        return await store.get_analytics(user, window_days=window_days)
 
     @app.get("/api/v1/mistakes", response_model=MistakeListResponse, tags=["mistakes"])
     async def list_mistakes(
@@ -481,6 +900,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await store.get_analysis(user, payload.target_id)
         elif payload.target_type == "mistake_pattern":
             await store.get_detected_mistake(user, payload.target_id)
+        elif payload.target_type == "recommendation":
+            await store.get_recommendation(user, payload.target_id)
+        elif payload.target_type == "llm_feedback":
+            await store.get_llm_feedback(user, payload.target_id)
         return await store.upsert_feedback_label(user, payload)
 
     return app

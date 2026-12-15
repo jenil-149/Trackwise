@@ -312,6 +312,13 @@ async def test_local_supabase_rls_user_isolation_and_anon_denial(
                 "user_problem_status",
                 "sync_state",
                 "problems",
+                "topic_tag_mappings",
+                "mastery_evidence_events",
+                "concept_mastery",
+                "concept_mastery_history",
+                "recommendations",
+                "recommendation_outcomes",
+                "llm_feedback",
             ):
                 anon_get = await client.get(
                     f"{api_url}/rest/v1/{table}",
@@ -320,6 +327,16 @@ async def test_local_supabase_rls_user_isolation_and_anon_denial(
                 )
                 assert anon_get.status_code == 200
                 assert anon_get.json() == []
+
+            # 4. Sprint 3 mastery + recommendation RPC isolation
+            from app.learning.orchestrator import recalculate_and_persist_mastery
+
+            await recalculate_and_persist_mastery(
+                store, user_a, trigger_source_type="submission", trigger_source_id=sub_a.id
+            )
+            assert (await store.list_concept_masteries(user_b))[0].evidence_count == 0
+            analytics_b = await store.get_analytics(user_b, window_days=30)
+            assert analytics_b.solve_independence_breakdown.get("total_submissions", 0) == 0
 
             anon_post = await client.post(
                 f"{api_url}/rest/v1/profiles",

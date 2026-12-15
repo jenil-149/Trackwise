@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 ParseStatus = Literal["parsed", "partial_syntax_error", "unsupported_language"]
 Severity = Literal["info", "warning", "high"]
 MistakeStatus = Literal["observing", "open", "improving", "resolved", "reopened"]
-FeedbackTargetType = Literal["analysis", "finding", "mistake_pattern"]
+FeedbackTargetType = Literal[
+    "analysis", "finding", "mistake_pattern", "recommendation", "llm_feedback"
+]
 FeedbackLabel = Literal["useful", "incorrect", "not_applicable"]
 
 ANALYSER_VERSION = "cpp-ts-0.1.0"

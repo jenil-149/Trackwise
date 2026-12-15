@@ -459,6 +459,127 @@ export type Database = {
           user_id?: string;
         };
       };
+      topic_tag_mappings: {
+        Row: {
+          concept_id: string | null;
+          created_at: string;
+          is_active: boolean;
+          priority: number;
+          provider: string;
+          tag_name: string;
+          tag_slug: string;
+        };
+      };
+      mastery_evidence_events: {
+        Row: {
+          concept_id: string | null;
+          created_at: string;
+          event_at: string;
+          id: string;
+          payload: Json;
+          problem_id: string;
+          rule_version: string;
+          signal_kind: string;
+          source_id: string;
+          source_type: string;
+          user_id: string;
+          weight: number;
+        };
+      };
+      concept_mastery: {
+        Row: {
+          concept_id: string;
+          confidence: number | null;
+          created_at: string;
+          distinct_problem_count: number;
+          evidence_count: number;
+          evidence_summary: Json;
+          id: string;
+          last_assessed_at: string | null;
+          mastery_state: string;
+          rule_version: string;
+          state_version: number;
+          unreflected_accepted_count: number;
+          updated_at: string;
+          user_id: string;
+          verified_evidence_count: number;
+        };
+      };
+      concept_mastery_history: {
+        Row: {
+          concept_id: string;
+          concept_mastery_id: string;
+          evidence_refs: Json;
+          id: string;
+          new_state: string;
+          previous_state: string | null;
+          reason: string;
+          recorded_at: string;
+          rule_version: string;
+          trigger_source_id: string | null;
+          trigger_source_type: string | null;
+          user_id: string;
+        };
+      };
+      recommendations: {
+        Row: {
+          action_type: string;
+          algorithm_due_at: string | null;
+          completed_at: string | null;
+          concept_id: string | null;
+          created_at: string;
+          dedup_key: string;
+          evidence_refs: Json;
+          id: string;
+          is_exploratory: boolean;
+          manual_pulled: boolean;
+          priority_score: number;
+          priority_tier: number;
+          problem_id: string | null;
+          reason: string;
+          scheduled_for_date: string;
+          started_at: string | null;
+          status: string;
+          updated_at: string;
+          user_id: string;
+        };
+      };
+      recommendation_outcomes: {
+        Row: {
+          defer_until: string | null;
+          id: string;
+          notes: string | null;
+          outcome_status: string;
+          practice_event_id: string | null;
+          recommendation_id: string;
+          recorded_at: string;
+          skip_reason: string | null;
+          submission_id: string | null;
+          user_id: string;
+        };
+      };
+      llm_feedback: {
+        Row: {
+          analysis_id: string;
+          code_sha256: string;
+          consent_confirmed: boolean;
+          correlation_id: string | null;
+          created_at: string;
+          error_code: string | null;
+          feedback: Json | null;
+          id: string;
+          input_tokens: number | null;
+          latency_ms: number | null;
+          llm_model_version: string;
+          llm_provider: string;
+          output_tokens: number | null;
+          payload_bytes: number | null;
+          prompt_version: string;
+          status: string;
+          submission_id: string;
+          user_id: string;
+        };
+      };
     };
   };
 };

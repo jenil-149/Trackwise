@@ -13,6 +13,8 @@ from app.analysis.types import (
 
 _LANGUAGE_ALIASES: dict[str, str] = {
     "c++": "cpp",
+    "c++17": "cpp",
+    "c++20": "cpp",
     "cpp": "cpp",
     "cc": "cpp",
     "cxx": "cpp",

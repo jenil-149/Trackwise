@@ -1,11 +1,12 @@
 """Typed Pydantic v2 request and response schemas for Sprint 1."""
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.analysis.types import (
     AnalysisFinding,
@@ -73,6 +74,18 @@ class ProfileUpdate(BaseModel):
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
     daily_workload_limit: int | None = Field(default=None, ge=1, le=20)
     preferred_language: PreferredLanguage | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        try:
+            ZoneInfo(cleaned)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Invalid IANA timezone identifier.") from exc
+        return cleaned
 
 
 class ConceptSummary(BaseModel):
@@ -208,6 +221,20 @@ class PracticeEventCreate(BaseModel):
     can_explain_edge_cases: bool | None = None
     notes: str | None = Field(default=None, max_length=2000)
 
+    @model_validator(mode="after")
+    def validate_independence_flags(self) -> "PracticeEventCreate":
+        if self.independence_status == IndependenceStatus.INDEPENDENT and (
+            self.hints_used_count > 0
+            or self.editorial_viewed
+            or self.solution_viewed
+            or self.external_help_used
+        ):
+            raise ValueError(
+                "independent status cannot be combined with hints, editorial, "
+                "solution, or external help."
+            )
+        return self
+
 
 class PracticeEventResponse(BaseModel):
     id: UUID
@@ -229,6 +256,13 @@ class PracticeEventResponse(BaseModel):
 
 class ConceptListResponse(BaseModel):
     items: list[ConceptSummary]
+
+
+class PracticeEventListResponse(BaseModel):
+    items: list[PracticeEventResponse]
+    total: int
+    limit: int
+    offset: int
 
 
 class SyncStateResponse(BaseModel):
@@ -334,3 +368,243 @@ class SubmissionAnalysisHistoryResponse(BaseModel):
     latest: SubmissionAnalysisResponse | None = None
     history: list[SubmissionAnalysisResponse] = Field(default_factory=list)
     feedback: list[FeedbackResponse] = Field(default_factory=list)
+    llm_feedback: list["LlmFeedbackResponse"] = Field(default_factory=list)
+    llm_enabled: bool = False
+
+
+class MasteryState(StrEnum):
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    WEAK = "weak"
+    DEVELOPING = "developing"
+    PROFICIENT = "proficient"
+    STRONG = "strong"
+
+
+class ActionType(StrEnum):
+    SAME_PROBLEM_RECALL = "same_problem_recall"
+    CONCEPT_REVISION = "concept_revision"
+    TRANSFER_PRACTICE = "transfer_practice"
+    EXPLANATION_PRACTICE = "explanation_practice"
+
+
+class RecommendationStatus(StrEnum):
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    SKIPPED = "skipped"
+    DEFERRED = "deferred"
+    SUPERSEDED = "superseded"
+
+
+class TopicTagMappingRow(BaseModel):
+    provider: str
+    tag_slug: str
+    tag_name: str
+    concept_id: UUID | None = None
+    concept_key: str | None = None
+    priority: int = 100
+    is_active: bool = True
+
+
+class MasteryEvidenceItem(BaseModel):
+    id: UUID | None = None
+    problem_id: UUID
+    concept_id: UUID | None = None
+    source_type: str
+    source_id: UUID
+    event_at: datetime
+    signal_kind: str
+    weight: float
+    payload: dict[str, Any] = Field(default_factory=dict)
+    rule_version: str
+
+
+class ConceptMasterySummary(BaseModel):
+    concept_id: UUID
+    concept_key: str
+    concept_name: str
+    description: str | None = None
+    mastery_state: MasteryState = MasteryState.INSUFFICIENT_EVIDENCE
+    confidence: float | None = None
+    evidence_count: int = 0
+    verified_evidence_count: int = 0
+    unreflected_accepted_count: int = 0
+    distinct_problem_count: int = 0
+    last_assessed_at: datetime | None = None
+    rule_version: str = "mastery-0.1.0"
+    evidence_summary: dict[str, Any] = Field(default_factory=dict)
+    mapped_problem_count: int = 0
+    active_mistake_count: int = 0
+
+
+class ConceptMasteryHistoryEntry(BaseModel):
+    id: UUID
+    previous_state: MasteryState | None = None
+    new_state: MasteryState
+    reason: str
+    evidence_refs: list[str] = Field(default_factory=list)
+    rule_version: str
+    trigger_source_type: str | None = None
+    trigger_source_id: UUID | None = None
+    recorded_at: datetime
+
+
+class LearnerProfileResponse(BaseModel):
+    user_id: UUID
+    insufficient_evidence_count: int
+    weak_count: int
+    developing_count: int
+    proficient_count: int
+    strong_count: int
+    concepts: list[ConceptMasterySummary] = Field(default_factory=list)
+    active_mistake_patterns: list[DetectedMistakeResponse] = Field(default_factory=list)
+    mastered_problem_count: int = 0
+    solved_problem_count: int = 0
+
+
+class ConceptDetailResponse(BaseModel):
+    concept: ConceptSummary
+    mastery: ConceptMasterySummary
+    history: list[ConceptMasteryHistoryEntry] = Field(default_factory=list)
+    recent_evidence: list[MasteryEvidenceItem] = Field(default_factory=list)
+    problems: list[ProblemSummary] = Field(default_factory=list)
+    related_mistakes: list[DetectedMistakeResponse] = Field(default_factory=list)
+
+
+class RecommendationResponse(BaseModel):
+    id: UUID
+    user_id: UUID
+    problem_id: UUID | None = None
+    problem_slug: str | None = None
+    problem_title: str | None = None
+    problem_difficulty: Difficulty | None = None
+    external_url: str | None = None
+    concept_id: UUID | None = None
+    concept_key: str | None = None
+    concept_name: str | None = None
+    action_type: ActionType
+    status: RecommendationStatus
+    priority_tier: int
+    priority_score: float
+    reason: str
+    evidence_refs: list[str] = Field(default_factory=list)
+    algorithm_due_at: datetime | None = None
+    scheduled_for_date: date
+    manual_pulled: bool = False
+    is_exploratory: bool = False
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkoutResponse(BaseModel):
+    daily_workload_limit: int
+    due_today: list[RecommendationResponse] = Field(default_factory=list)
+    overdue_backlog: list[RecommendationResponse] = Field(default_factory=list)
+    overdue_count: int = 0
+    due_today_count: int = 0
+    completed_today_count: int = 0
+    remaining_capacity: int = 0
+    empty_state_message: str | None = None
+    timezone: str = "UTC"
+
+
+class RecommendationPullRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(default=1, ge=1, le=5)
+
+
+class RecommendationActionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    submission_id: UUID | None = None
+    practice_event_id: UUID | None = None
+    defer_until: date | None = None
+    skip_reason: str | None = Field(default=None, max_length=240)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class AnalyticsDailyPoint(BaseModel):
+    date: str
+    submissions: int = 0
+    accepted: int = 0
+    reflections: int = 0
+
+
+class AnalyticsResponse(BaseModel):
+    window_days: int
+    timezone: str
+    problem_status_counts: dict[str, int] = Field(default_factory=dict)
+    concept_mastery_counts: dict[str, int] = Field(default_factory=dict)
+    mistake_lifecycle_counts: dict[str, int] = Field(default_factory=dict)
+    solve_independence_breakdown: dict[str, int] = Field(default_factory=dict)
+    recommendation_outcomes: dict[str, int] = Field(default_factory=dict)
+    daily_series: list[AnalyticsDailyPoint] = Field(default_factory=list)
+
+
+class LlmIssueItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
+    category: str = Field(min_length=1, max_length=60)
+    title: str = Field(min_length=1, max_length=120)
+    explanation: str = Field(min_length=1, max_length=600)
+    suggestion: str = Field(min_length=1, max_length=600)
+
+
+class LlmStructuredFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = Field(min_length=1, max_length=800)
+    time_complexity_note: str = Field(min_length=1, max_length=400)
+    space_complexity_note: str = Field(min_length=1, max_length=400)
+    readability_and_style: list[str] = Field(default_factory=list, max_length=8)
+    edge_cases: list[str] = Field(default_factory=list, max_length=8)
+    issues: list[LlmIssueItem] = Field(default_factory=list, max_length=10)
+    study_next: str = Field(min_length=1, max_length=400)
+    advisory_note: str = Field(
+        default=(
+            "Qualitative feedback is advisory and independent of deterministic concept mastery."
+        ),
+        max_length=300,
+    )
+
+
+LlmFeedbackStatus = Literal["succeeded", "failed", "timeout", "rate_limited", "validation_failed"]
+
+
+class LlmFeedbackResponse(BaseModel):
+    id: UUID
+    user_id: UUID
+    submission_id: UUID
+    analysis_id: UUID
+    code_sha256: str
+    llm_provider: str
+    llm_model_version: str
+    prompt_version: str
+    status: LlmFeedbackStatus
+    feedback: LlmStructuredFeedback | None = None
+    error_code: str | None = None
+    consent_confirmed: bool
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    latency_ms: int | None = None
+    payload_bytes: int | None = None
+    correlation_id: str | None = None
+    created_at: datetime
+    cached: bool = False
+
+
+class AnalyseLlmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    analysis_id: UUID
+    source_code: str = Field(min_length=1, max_length=65_536)
+    consent_confirmed: Literal[True]
+    force_refresh: bool = False
+
+
+SubmissionAnalysisHistoryResponse.model_rebuild()

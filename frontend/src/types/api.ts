@@ -105,8 +105,37 @@ export interface SyncStateItem {
 export type ParseStatus = "parsed" | "partial_syntax_error" | "unsupported_language";
 export type Severity = "info" | "warning" | "high";
 export type MistakeStatus = "observing" | "open" | "improving" | "resolved" | "reopened";
-export type FeedbackTargetType = "analysis" | "finding" | "mistake_pattern";
+export type FeedbackTargetType =
+  | "analysis"
+  | "finding"
+  | "mistake_pattern"
+  | "recommendation"
+  | "llm_feedback";
 export type FeedbackLabelValue = "useful" | "incorrect" | "not_applicable";
+export type MasteryState =
+  | "insufficient_evidence"
+  | "weak"
+  | "developing"
+  | "proficient"
+  | "strong";
+export type ActionType =
+  | "same_problem_recall"
+  | "concept_revision"
+  | "transfer_practice"
+  | "explanation_practice";
+export type RecommendationStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "skipped"
+  | "deferred"
+  | "superseded";
+export type LlmFeedbackStatus =
+  | "succeeded"
+  | "failed"
+  | "timeout"
+  | "rate_limited"
+  | "validation_failed";
 
 export interface ParseDiagnostic {
   line: number;
@@ -210,9 +239,175 @@ export interface SubmissionAnalysis {
   feedback: FeedbackLabelItem[];
 }
 
+export interface LlmIssueItem {
+  line_start?: number | null;
+  line_end?: number | null;
+  category: string;
+  title: string;
+  explanation: string;
+  suggestion: string;
+}
+
+export interface LlmStructuredFeedback {
+  summary: string;
+  time_complexity_note: string;
+  space_complexity_note: string;
+  readability_and_style: string[];
+  edge_cases: string[];
+  issues: LlmIssueItem[];
+  study_next: string;
+  advisory_note: string;
+}
+
+export interface LlmFeedbackItem {
+  id: string;
+  user_id: string;
+  submission_id: string;
+  analysis_id: string;
+  code_sha256: string;
+  llm_provider: string;
+  llm_model_version: string;
+  prompt_version: string;
+  status: LlmFeedbackStatus;
+  feedback?: LlmStructuredFeedback | null;
+  error_code?: string | null;
+  consent_confirmed: boolean;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  latency_ms?: number | null;
+  payload_bytes?: number | null;
+  correlation_id?: string | null;
+  created_at: string;
+  cached?: boolean;
+}
+
 export interface SubmissionAnalysisHistory {
   submission: SubmissionResponse;
   latest: SubmissionAnalysis | null;
   history: SubmissionAnalysis[];
   feedback: FeedbackLabelItem[];
+  llm_feedback?: LlmFeedbackItem[];
+  llm_enabled?: boolean;
+}
+
+export interface MasteryEvidenceItem {
+  id?: string | null;
+  problem_id: string;
+  concept_id?: string | null;
+  source_type: string;
+  source_id: string;
+  event_at: string;
+  signal_kind: string;
+  weight: number;
+  payload: Record<string, unknown>;
+  rule_version: string;
+}
+
+export interface ConceptMasterySummary {
+  concept_id: string;
+  concept_key: string;
+  concept_name: string;
+  description?: string | null;
+  mastery_state: MasteryState;
+  confidence?: number | null;
+  evidence_count: number;
+  verified_evidence_count: number;
+  unreflected_accepted_count: number;
+  distinct_problem_count: number;
+  last_assessed_at?: string | null;
+  rule_version: string;
+  evidence_summary: Record<string, unknown>;
+  mapped_problem_count: number;
+  active_mistake_count: number;
+}
+
+export interface ConceptMasteryHistoryEntry {
+  id: string;
+  previous_state?: MasteryState | null;
+  new_state: MasteryState;
+  reason: string;
+  evidence_refs: string[];
+  rule_version: string;
+  trigger_source_type?: string | null;
+  trigger_source_id?: string | null;
+  recorded_at: string;
+}
+
+export interface LearnerProfileResponse {
+  user_id: string;
+  insufficient_evidence_count: number;
+  weak_count: number;
+  developing_count: number;
+  proficient_count: number;
+  strong_count: number;
+  concepts: ConceptMasterySummary[];
+  active_mistake_patterns: DetectedMistake[];
+  mastered_problem_count: number;
+  solved_problem_count: number;
+}
+
+export interface ConceptDetailResponse {
+  concept: ConceptSummary;
+  mastery: ConceptMasterySummary;
+  history: ConceptMasteryHistoryEntry[];
+  recent_evidence: MasteryEvidenceItem[];
+  problems: ProblemSummary[];
+  related_mistakes: DetectedMistake[];
+}
+
+export interface RecommendationItem {
+  id: string;
+  user_id: string;
+  problem_id?: string | null;
+  problem_slug?: string | null;
+  problem_title?: string | null;
+  problem_difficulty?: Difficulty | null;
+  external_url?: string | null;
+  concept_id?: string | null;
+  concept_key?: string | null;
+  concept_name?: string | null;
+  action_type: ActionType;
+  status: RecommendationStatus;
+  priority_tier: number;
+  priority_score: number;
+  reason: string;
+  evidence_refs: string[];
+  algorithm_due_at?: string | null;
+  scheduled_for_date: string;
+  manual_pulled: boolean;
+  is_exploratory: boolean;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkoutResponse {
+  daily_workload_limit: number;
+  due_today: RecommendationItem[];
+  overdue_backlog: RecommendationItem[];
+  overdue_count: number;
+  due_today_count: number;
+  completed_today_count: number;
+  remaining_capacity: number;
+  empty_state_message?: string | null;
+  timezone: string;
+}
+
+export interface AnalyticsDailyPoint {
+  date: string;
+  submissions: number;
+  accepted: number;
+  reflections: number;
+}
+
+export interface AnalyticsResponse {
+  window_days: number;
+  timezone: string;
+  problem_status_counts: Record<string, number>;
+  concept_mastery_counts: Record<string, number>;
+  mistake_lifecycle_counts: Record<string, number>;
+  solve_independence_breakdown: Record<string, number>;
+  recommendation_outcomes: Record<string, number>;
+  daily_series: AnalyticsDailyPoint[];
 }

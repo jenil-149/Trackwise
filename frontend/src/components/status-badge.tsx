@@ -8,14 +8,23 @@ import {
   Clock,
   Eye,
   Info,
+  Lightning,
   Question,
   SealCheck,
+  Sparkle,
   TrendUp,
   Warning,
   WarningCircle,
   XCircle,
 } from "@phosphor-icons/react";
-import type { MistakeStatus, ProblemStatus, Severity, SubmissionOutcome } from "@/types/api";
+import type {
+  ActionType,
+  MasteryState,
+  MistakeStatus,
+  ProblemStatus,
+  Severity,
+  SubmissionOutcome,
+} from "@/types/api";
 
 export function ProblemStatusBadge({ status }: { status: ProblemStatus }) {
   switch (status) {
@@ -155,4 +164,60 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
         </span>
       );
   }
+}
+
+export function ConceptMasteryBadge({ state }: { state: MasteryState }) {
+  switch (state) {
+    case "strong":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-[var(--ok)]">
+          <SealCheck size={14} weight="bold" aria-hidden="true" />
+          <span>Strong</span>
+        </span>
+      );
+    case "proficient":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-teal-600/30 bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+          <CheckCircle size={14} weight="bold" aria-hidden="true" />
+          <span>Proficient</span>
+        </span>
+      );
+    case "developing":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-[var(--warn)]">
+          <TrendUp size={14} weight="bold" aria-hidden="true" />
+          <span>Developing</span>
+        </span>
+      );
+    case "weak":
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs font-medium text-[var(--danger)]">
+          <WarningCircle size={14} weight="bold" aria-hidden="true" />
+          <span>Weak</span>
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--text-muted)]">
+          <Question size={14} weight="bold" aria-hidden="true" />
+          <span>Insufficient Evidence</span>
+        </span>
+      );
+  }
+}
+
+export function WorkoutActionBadge({ action }: { action: ActionType }) {
+  const meta: Record<ActionType, { label: string; icon: typeof Lightning }> = {
+    same_problem_recall: { label: "Recall solve", icon: ArrowsClockwise },
+    concept_revision: { label: "Concept calibration", icon: Sparkle },
+    transfer_practice: { label: "Transfer problem", icon: Lightning },
+    explanation_practice: { label: "Reflection & explain", icon: CheckCircle },
+  };
+  const { label, icon: Icon } = meta[action];
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--text)]">
+      <Icon size={13} aria-hidden="true" />
+      <span>{label}</span>
+    </span>
+  );
 }

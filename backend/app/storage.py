@@ -1,9 +1,13 @@
 """Storage layer: Supabase PostgREST adapter (RLS-enforced) and InMemoryStore for tests."""
 
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Protocol
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import HTTPException, status
@@ -13,11 +17,20 @@ from app.analysis.types import AnalysisArtifact, FeedbackTargetType
 from app.auth import AuthenticatedUser
 from app.config import Settings, is_configured
 from app.schemas import (
+    ActionType,
+    AnalyticsDailyPoint,
+    AnalyticsResponse,
+    ConceptMasteryHistoryEntry,
+    ConceptMasterySummary,
     ConceptSummary,
     DetectedMistakeResponse,
     Difficulty,
     FeedbackCreateRequest,
     FeedbackResponse,
+    LlmFeedbackResponse,
+    LlmStructuredFeedback,
+    MasteryEvidenceItem,
+    MasteryState,
     MistakeStatus,
     PracticeEventCreate,
     PracticeEventResponse,
@@ -27,11 +40,16 @@ from app.schemas import (
     ProblemSummary,
     ProfileResponse,
     ProfileUpdate,
+    RecommendationResponse,
+    RecommendationStatus,
     SubmissionAnalysisResponse,
     SubmissionOutcome,
     SubmissionResponse,
     SyncStateResponse,
+    TopicTagMappingRow,
 )
+
+logger = logging.getLogger("trackwise.storage")
 
 
 class TrackwiseStore(Protocol):
@@ -156,6 +174,107 @@ class TrackwiseStore(Protocol):
         last_error: str | None,
         last_synced_at: datetime | None,
     ) -> dict[str, Any]: ...
+    async def list_topic_tag_mappings(
+        self, user: AuthenticatedUser, *, provider: str = "leetcode"
+    ) -> list[TopicTagMappingRow]: ...
+    async def apply_problem_enrichment(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID,
+        concept_ids: list[UUID],
+        difficulty: Difficulty | None,
+        topic_tag_slugs: list[str],
+    ) -> bool: ...
+    async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]: ...
+    async def commit_mastery_recalculation(
+        self,
+        user: AuthenticatedUser,
+        *,
+        evidence_rows: list[dict[str, Any]],
+        problem_statuses: list[dict[str, Any]],
+        concept_mastery_rows: list[dict[str, Any]],
+        history_rows: list[dict[str, Any]],
+    ) -> dict[str, Any]: ...
+    async def list_concept_masteries(
+        self, user: AuthenticatedUser
+    ) -> list[ConceptMasterySummary]: ...
+    async def list_concept_mastery_history(
+        self, user: AuthenticatedUser, concept_id: UUID, *, limit: int = 50
+    ) -> list[ConceptMasteryHistoryEntry]: ...
+    async def list_mastery_evidence(
+        self, user: AuthenticatedUser, *, concept_id: UUID | None = None, limit: int = 50
+    ) -> list[MasteryEvidenceItem]: ...
+    async def list_user_problem_statuses(
+        self, user: AuthenticatedUser
+    ) -> dict[UUID, dict[str, Any]]: ...
+    async def list_recommendations(
+        self, user: AuthenticatedUser, *, statuses: tuple[str, ...] | None = None
+    ) -> list[RecommendationResponse]: ...
+    async def get_recommendation(
+        self, user: AuthenticatedUser, recommendation_id: UUID
+    ) -> RecommendationResponse: ...
+    async def sync_recommendations(
+        self,
+        user: AuthenticatedUser,
+        *,
+        supersede_ids: list[UUID],
+        upsert_rows: list[dict[str, Any]],
+    ) -> int: ...
+    async def transition_recommendation(
+        self,
+        user: AuthenticatedUser,
+        *,
+        recommendation_id: UUID,
+        action: str,
+        submission_id: UUID | None = None,
+        practice_event_id: UUID | None = None,
+        defer_until: date | None = None,
+        skip_reason: str | None = None,
+        notes: str | None = None,
+        pull_date: date | None = None,
+    ) -> RecommendationResponse: ...
+    async def list_recommendation_outcomes(
+        self, user: AuthenticatedUser, *, since: datetime | None = None
+    ) -> list[dict[str, Any]]: ...
+    async def get_analytics(
+        self, user: AuthenticatedUser, *, window_days: int
+    ) -> AnalyticsResponse: ...
+    async def list_llm_feedback_for_submission(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> list[LlmFeedbackResponse]: ...
+    async def get_llm_feedback(
+        self, user: AuthenticatedUser, llm_feedback_id: UUID
+    ) -> LlmFeedbackResponse: ...
+    async def count_user_llm_calls_since(self, user: AuthenticatedUser, since: datetime) -> int: ...
+    async def find_cached_llm_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        analysis_id: UUID,
+        code_sha256: str,
+        prompt_version: str,
+        llm_model_version: str,
+    ) -> LlmFeedbackResponse | None: ...
+    async def create_llm_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        submission_id: UUID,
+        analysis_id: UUID,
+        code_sha256: str,
+        llm_provider: str,
+        llm_model_version: str,
+        prompt_version: str,
+        status_value: str,
+        feedback: LlmStructuredFeedback | None,
+        error_code: str | None,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        latency_ms: int | None,
+        payload_bytes: int,
+        correlation_id: str | None,
+    ) -> LlmFeedbackResponse: ...
 
 
 class SupabaseStore:
@@ -166,6 +285,7 @@ class SupabaseStore:
         settings: Settings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         if not is_configured(settings.supabase_url) or not is_configured(
             settings.supabase_publishable_key
@@ -178,9 +298,15 @@ class SupabaseStore:
         self._publishable_key = settings.supabase_publishable_key
         self._service_role_key = settings.supabase_service_role_key
         self._transport = transport
+        self._http_client = http_client
 
-    def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=10.0, transport=self._transport)
+    @asynccontextmanager
+    async def _client(self) -> AsyncIterator[httpx.AsyncClient]:
+        if self._http_client is not None and self._transport is None:
+            yield self._http_client
+            return
+        async with httpx.AsyncClient(timeout=10.0, transport=self._transport) as client:
+            yield client
 
     def _user_headers(
         self, user: AuthenticatedUser, extra: dict[str, str] | None = None
@@ -212,6 +338,22 @@ class SupabaseStore:
     @staticmethod
     def _raise_for_supabase(resp: httpx.Response) -> None:
         if resp.status_code >= 400:
+            code = ""
+            message = ""
+            try:
+                body = resp.json()
+                if isinstance(body, dict):
+                    code = str(body.get("code") or "")[:40]
+                    message = str(body.get("message") or "")[:160]
+            except Exception:
+                pass
+            logger.warning(
+                "Supabase PostgREST error status=%s path=%s code=%s message=%s",
+                resp.status_code,
+                resp.request.url.path if resp.request else "unknown",
+                code,
+                message,
+            )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Database request failed ({resp.status_code}).",
@@ -415,7 +557,10 @@ class SupabaseStore:
                 detail="Either problem_id or problem_slug is required.",
             )
 
-        summary_select = "id,provider,external_id,slug,title,difficulty,external_url"
+        summary_select = (
+            "id,provider,external_id,slug,title,difficulty,external_url,"
+            "problem_concepts(concepts(id,key,name,description))"
+        )
         async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/problems",
@@ -426,7 +571,22 @@ class SupabaseStore:
             rows = resp.json()
             if rows:
                 row = rows[0]
-                return ProblemSummary(**row, concepts=[], user_status=ProblemStatus.NEW)
+                concepts = [
+                    ConceptSummary(**pc["concepts"])
+                    for pc in row.get("problem_concepts", [])
+                    if pc.get("concepts")
+                ]
+                return ProblemSummary(
+                    id=UUID(row["id"]),
+                    provider=row["provider"],
+                    external_id=row["external_id"],
+                    slug=row["slug"],
+                    title=row["title"],
+                    difficulty=Difficulty(row["difficulty"]),
+                    external_url=row.get("external_url"),
+                    concepts=concepts,
+                    user_status=ProblemStatus.NEW,
+                )
 
             # Upsert canonical problem record via server service role if unknown slug imported
             clean_title = title or problem_slug.replace("-", " ").title()
@@ -584,6 +744,28 @@ class SupabaseStore:
         self, user: AuthenticatedUser, payload: PracticeEventCreate
     ) -> PracticeEventResponse:
         async with self._client() as client:
+            if payload.submission_id is not None:
+                sub_resp = await client.get(
+                    f"{self._rest_url}/submissions",
+                    headers=self._user_headers(user),
+                    params={
+                        "id": f"eq.{payload.submission_id}",
+                        "user_id": f"eq.{user.user_id}",
+                        "select": "id,problem_id",
+                    },
+                )
+                self._raise_for_supabase(sub_resp)
+                sub_rows = sub_resp.json()
+                if not sub_rows:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Submission not found.",
+                    )
+                if str(sub_rows[0]["problem_id"]) != str(payload.problem_id):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Submission does not belong to the specified problem.",
+                    )
             resp = await client.post(
                 f"{self._rest_url}/practice_events",
                 headers=self._user_headers(user, {"Prefer": "return=representation"}),
@@ -919,6 +1101,721 @@ class SupabaseStore:
             self._raise_for_supabase(resp)
             return [FeedbackResponse(**row) for row in resp.json()]
 
+    async def _fetch_all_user_rows(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        user: AuthenticatedUser,
+        table: str,
+        select: str,
+        params: dict[str, str] | None = None,
+        order: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        page_size = 1000
+        while True:
+            query_params: dict[str, str] = {
+                "select": select,
+                "limit": str(page_size),
+                "offset": str(offset),
+            }
+            if params:
+                query_params.update(params)
+            if order:
+                query_params["order"] = order
+            resp = await client.get(
+                f"{self._rest_url}/{table}",
+                headers=self._user_headers(user),
+                params=query_params,
+            )
+            self._raise_for_supabase(resp)
+            batch = resp.json()
+            rows.extend(batch)
+            if len(batch) < page_size:
+                break
+            offset += page_size
+        return rows
+
+    async def list_topic_tag_mappings(
+        self, user: AuthenticatedUser, *, provider: str = "leetcode"
+    ) -> list[TopicTagMappingRow]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/topic_tag_mappings",
+                headers=self._user_headers(user),
+                params={
+                    "provider": f"eq.{provider}",
+                    "is_active": "eq.true",
+                    "select": (
+                        "provider,tag_slug,tag_name,concept_id,priority,is_active,concepts(key)"
+                    ),
+                    "order": "priority.asc,tag_slug.asc",
+                },
+            )
+            self._raise_for_supabase(resp)
+            items: list[TopicTagMappingRow] = []
+            for row in resp.json():
+                c_meta = row.get("concepts") if isinstance(row.get("concepts"), dict) else {}
+                items.append(
+                    TopicTagMappingRow(
+                        provider=row["provider"],
+                        tag_slug=row["tag_slug"],
+                        tag_name=row["tag_name"],
+                        concept_id=UUID(row["concept_id"]) if row.get("concept_id") else None,
+                        concept_key=c_meta.get("key") if c_meta else None,
+                        priority=int(row.get("priority", 100)),
+                        is_active=bool(row.get("is_active", True)),
+                    )
+                )
+            return items
+
+    async def apply_problem_enrichment(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID,
+        concept_ids: list[UUID],
+        difficulty: Difficulty | None,
+        topic_tag_slugs: list[str],
+    ) -> bool:
+        if not is_configured(self._service_role_key):
+            return False
+        async with self._client() as client:
+            if concept_ids:
+                pc_resp = await client.post(
+                    f"{self._rest_url}/problem_concepts",
+                    headers=self._service_headers({"Prefer": "resolution=ignore-duplicates"}),
+                    params={"on_conflict": "problem_id,concept_id"},
+                    json=[
+                        {
+                            "problem_id": str(problem_id),
+                            "concept_id": str(cid),
+                            "weight": 1.0,
+                        }
+                        for cid in concept_ids
+                    ],
+                )
+                self._raise_for_supabase(pc_resp)
+            patch_body: dict[str, Any] = {
+                "metadata": {
+                    "source": "leetcode_enriched",
+                    "topic_tags": topic_tag_slugs,
+                    "tag_enrichment_attempted": True,
+                }
+            }
+            if difficulty is not None and difficulty != Difficulty.UNKNOWN:
+                patch_body["difficulty"] = difficulty.value
+            p_resp = await client.patch(
+                f"{self._rest_url}/problems",
+                headers=self._service_headers(),
+                params={"id": f"eq.{problem_id}"},
+                json=patch_body,
+            )
+            self._raise_for_supabase(p_resp)
+            return True
+
+    async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]:
+        async with self._client() as client:
+            concepts = await self.list_concepts(user)
+            raw_problems = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="problems",
+                select=(
+                    "id,provider,external_id,slug,title,difficulty,external_url,"
+                    "problem_concepts(concepts(id,key,name,description))"
+                ),
+                order="title.asc",
+            )
+            raw_statuses = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="user_problem_status",
+                select="problem_id,status,first_attempted_at,last_attempted_at,mastered_at",
+                params={"user_id": f"eq.{user.user_id}"},
+            )
+            status_map = {row["problem_id"]: row for row in raw_statuses}
+            problems_by_id: dict[UUID, ProblemSummary] = {}
+            for row in raw_problems:
+                pid = UUID(str(row["id"]))
+                st = status_map.get(str(pid), {})
+                prob_concepts = [
+                    ConceptSummary(**pc["concepts"])
+                    for pc in row.get("problem_concepts", [])
+                    if pc.get("concepts")
+                ]
+                problems_by_id[pid] = ProblemSummary(
+                    id=pid,
+                    provider=row["provider"],
+                    external_id=row["external_id"],
+                    slug=row["slug"],
+                    title=row["title"],
+                    difficulty=Difficulty(row["difficulty"]),
+                    external_url=row.get("external_url"),
+                    concepts=prob_concepts,
+                    user_status=ProblemStatus(st["status"]) if st else ProblemStatus.NEW,
+                )
+
+            raw_subs = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="submissions",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="submitted_at.asc",
+            )
+            raw_events = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="practice_events",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.asc",
+            )
+            raw_analyses = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="submission_analyses",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.asc",
+            )
+            mistakes = await self.list_detected_mistakes(user)
+            existing_masteries = await self.list_concept_masteries(user)
+
+        return {
+            "concepts": concepts,
+            "problems_by_id": problems_by_id,
+            "submissions": [SubmissionResponse(**r) for r in raw_subs],
+            "practice_events": [PracticeEventResponse(**r) for r in raw_events],
+            "analyses": [_row_to_analysis(r) for r in raw_analyses],
+            "mistakes": mistakes,
+            "existing_concept_masteries": {m.concept_id: m for m in existing_masteries},
+            "existing_problem_statuses": {UUID(k): v for k, v in status_map.items()},
+        }
+
+    async def commit_mastery_recalculation(
+        self,
+        user: AuthenticatedUser,
+        *,
+        evidence_rows: list[dict[str, Any]],
+        problem_statuses: list[dict[str, Any]],
+        concept_mastery_rows: list[dict[str, Any]],
+        history_rows: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/rpc_commit_mastery_recalculation",
+                headers=self._user_headers(user),
+                json={
+                    "p_evidence_rows": evidence_rows,
+                    "p_problem_statuses": problem_statuses,
+                    "p_concept_masteries": concept_mastery_rows,
+                    "p_history_rows": history_rows,
+                },
+            )
+            self._raise_for_supabase(resp)
+            data = resp.json()
+            return data if isinstance(data, dict) else {}
+
+    async def list_concept_masteries(self, user: AuthenticatedUser) -> list[ConceptMasterySummary]:
+        async with self._client() as client:
+            concepts = await self.list_concepts(user)
+            cm_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="concept_mastery",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+            )
+            pc_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="problem_concepts",
+                select="concept_id,problem_id",
+            )
+        cm_by_cid = {str(r["concept_id"]): r for r in cm_rows}
+        mapped_counts: dict[str, int] = {}
+        for row in pc_rows:
+            cid_str = str(row["concept_id"])
+            mapped_counts[cid_str] = mapped_counts.get(cid_str, 0) + 1
+
+        summaries: list[ConceptMasterySummary] = []
+        for concept in concepts:
+            cid_str = str(concept.id)
+            row = cm_by_cid.get(cid_str)
+            ev_summary = (row.get("evidence_summary") or {}) if row else {}
+            summaries.append(
+                ConceptMasterySummary(
+                    concept_id=concept.id,
+                    concept_key=concept.key,
+                    concept_name=concept.name,
+                    description=concept.description,
+                    mastery_state=(
+                        MasteryState(row["mastery_state"])
+                        if row
+                        else MasteryState.INSUFFICIENT_EVIDENCE
+                    ),
+                    confidence=(
+                        float(row["confidence"])
+                        if row and row.get("confidence") is not None
+                        else None
+                    ),
+                    evidence_count=int(row["evidence_count"]) if row else 0,
+                    verified_evidence_count=int(row["verified_evidence_count"]) if row else 0,
+                    unreflected_accepted_count=(
+                        int(row["unreflected_accepted_count"]) if row else 0
+                    ),
+                    distinct_problem_count=int(row["distinct_problem_count"]) if row else 0,
+                    last_assessed_at=row.get("last_assessed_at") if row else None,
+                    rule_version=row["rule_version"] if row else "mastery-0.1.0",
+                    evidence_summary=ev_summary,
+                    mapped_problem_count=mapped_counts.get(cid_str, 0),
+                    active_mistake_count=int(ev_summary.get("active_mistake_count", 0)),
+                )
+            )
+        return summaries
+
+    async def list_concept_mastery_history(
+        self, user: AuthenticatedUser, concept_id: UUID, *, limit: int = 50
+    ) -> list[ConceptMasteryHistoryEntry]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/concept_mastery_history",
+                headers=self._user_headers(user),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "concept_id": f"eq.{concept_id}",
+                    "order": "recorded_at.desc",
+                    "limit": str(limit),
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            items: list[ConceptMasteryHistoryEntry] = []
+            for row in resp.json():
+                items.append(
+                    ConceptMasteryHistoryEntry(
+                        id=UUID(str(row["id"])),
+                        previous_state=(
+                            MasteryState(row["previous_state"])
+                            if row.get("previous_state")
+                            else None
+                        ),
+                        new_state=MasteryState(row["new_state"]),
+                        reason=row["reason"],
+                        evidence_refs=[str(x) for x in (row.get("evidence_refs") or [])],
+                        rule_version=row["rule_version"],
+                        trigger_source_type=row.get("trigger_source_type"),
+                        trigger_source_id=(
+                            UUID(str(row["trigger_source_id"]))
+                            if row.get("trigger_source_id")
+                            else None
+                        ),
+                        recorded_at=row["recorded_at"],
+                    )
+                )
+            return items
+
+    async def list_mastery_evidence(
+        self, user: AuthenticatedUser, *, concept_id: UUID | None = None, limit: int = 50
+    ) -> list[MasteryEvidenceItem]:
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.user_id}",
+            "order": "event_at.desc",
+            "limit": str(limit),
+            "select": "*",
+        }
+        if concept_id is not None:
+            params["concept_id"] = f"eq.{concept_id}"
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/mastery_evidence_events",
+                headers=self._user_headers(user),
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            return [
+                MasteryEvidenceItem(
+                    id=UUID(str(row["id"])),
+                    problem_id=UUID(str(row["problem_id"])),
+                    concept_id=UUID(str(row["concept_id"])) if row.get("concept_id") else None,
+                    source_type=row["source_type"],
+                    source_id=UUID(str(row["source_id"])),
+                    event_at=row["event_at"],
+                    signal_kind=row["signal_kind"],
+                    weight=float(row["weight"]),
+                    payload=row.get("payload") or {},
+                    rule_version=row["rule_version"],
+                )
+                for row in resp.json()
+            ]
+
+    async def list_user_problem_statuses(
+        self, user: AuthenticatedUser
+    ) -> dict[UUID, dict[str, Any]]:
+        async with self._client() as client:
+            rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="user_problem_status",
+                select="problem_id,status,first_attempted_at,last_attempted_at,mastered_at",
+                params={"user_id": f"eq.{user.user_id}"},
+            )
+            return {UUID(str(row["problem_id"])): row for row in rows}
+
+    async def list_recommendations(
+        self, user: AuthenticatedUser, *, statuses: tuple[str, ...] | None = None
+    ) -> list[RecommendationResponse]:
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.user_id}",
+            "select": ("*,problems(slug,title,difficulty,external_url),concepts(key,name)"),
+            "order": "priority_tier.asc,priority_score.desc,created_at.asc",
+        }
+        if statuses:
+            params["status"] = f"in.({','.join(statuses)})"
+        async with self._client() as client:
+            rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="recommendations",
+                select=params["select"],
+                params={k: v for k, v in params.items() if k not in {"select", "order"}},
+                order=params["order"],
+            )
+            return [_row_to_recommendation(row) for row in rows]
+
+    async def get_recommendation(
+        self, user: AuthenticatedUser, recommendation_id: UUID
+    ) -> RecommendationResponse:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/recommendations",
+                headers=self._user_headers(user),
+                params={
+                    "id": f"eq.{recommendation_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "*,problems(slug,title,difficulty,external_url),concepts(key,name)",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Recommendation not found.",
+                )
+            return _row_to_recommendation(rows[0])
+
+    async def sync_recommendations(
+        self,
+        user: AuthenticatedUser,
+        *,
+        supersede_ids: list[UUID],
+        upsert_rows: list[dict[str, Any]],
+    ) -> int:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/rpc_sync_recommendations",
+                headers=self._user_headers(user),
+                json={
+                    "p_supersede_ids": [str(rid) for rid in supersede_ids],
+                    "p_upsert_rows": upsert_rows,
+                },
+            )
+            self._raise_for_supabase(resp)
+            val = resp.json()
+            return int(val) if isinstance(val, int) else 0
+
+    async def transition_recommendation(
+        self,
+        user: AuthenticatedUser,
+        *,
+        recommendation_id: UUID,
+        action: str,
+        submission_id: UUID | None = None,
+        practice_event_id: UUID | None = None,
+        defer_until: date | None = None,
+        skip_reason: str | None = None,
+        notes: str | None = None,
+        pull_date: date | None = None,
+    ) -> RecommendationResponse:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/rpc_transition_recommendation",
+                headers=self._user_headers(user),
+                json={
+                    "p_recommendation_id": str(recommendation_id),
+                    "p_action": action,
+                    "p_submission_id": str(submission_id) if submission_id else None,
+                    "p_practice_event_id": str(practice_event_id) if practice_event_id else None,
+                    "p_defer_until": defer_until.isoformat() if defer_until else None,
+                    "p_skip_reason": skip_reason,
+                    "p_notes": notes,
+                    "p_pull_date": pull_date.isoformat() if pull_date else None,
+                },
+            )
+            if resp.status_code >= 400:
+                pg_code = ""
+                try:
+                    err_body = resp.json()
+                    if isinstance(err_body, dict):
+                        pg_code = str(err_body.get("code") or "")
+                except Exception:
+                    pass
+                if pg_code == "P0002":
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Recommendation not found.",
+                    )
+                if pg_code == "P0001":
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Recommendation has already been finalized.",
+                    )
+                if pg_code == "22023":
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Invalid recommendation transition arguments.",
+                    )
+                self._raise_for_supabase(resp)
+        return await self.get_recommendation(user, recommendation_id)
+
+    async def list_recommendation_outcomes(
+        self, user: AuthenticatedUser, *, since: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {"user_id": f"eq.{user.user_id}"}
+        if since is not None:
+            params["recorded_at"] = f"gte.{since.astimezone(UTC).isoformat()}"
+        async with self._client() as client:
+            return await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="recommendation_outcomes",
+                select="*",
+                params=params,
+                order="recorded_at.desc",
+            )
+
+    async def get_analytics(
+        self, user: AuthenticatedUser, *, window_days: int
+    ) -> AnalyticsResponse:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/rpc_get_analytics",
+                headers=self._user_headers(user),
+                json={"p_window_days": window_days},
+            )
+            self._raise_for_supabase(resp)
+            data = resp.json()
+            series = [AnalyticsDailyPoint(**pt) for pt in (data.get("daily_series") or [])]
+            return AnalyticsResponse(
+                window_days=int(data["window_days"]),
+                timezone=str(data.get("timezone") or "UTC"),
+                problem_status_counts=data.get("problem_status_counts") or {},
+                concept_mastery_counts=data.get("concept_mastery_counts") or {},
+                mistake_lifecycle_counts=data.get("mistake_lifecycle_counts") or {},
+                solve_independence_breakdown=data.get("solve_independence_breakdown") or {},
+                recommendation_outcomes=data.get("recommendation_outcomes") or {},
+                daily_series=series,
+            )
+
+    async def list_llm_feedback_for_submission(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> list[LlmFeedbackResponse]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/llm_feedback",
+                headers=self._user_headers(user),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "submission_id": f"eq.{submission_id}",
+                    "order": "created_at.desc",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_llm_feedback(r) for r in resp.json()]
+
+    async def get_llm_feedback(
+        self, user: AuthenticatedUser, llm_feedback_id: UUID
+    ) -> LlmFeedbackResponse:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/llm_feedback",
+                headers=self._user_headers(user),
+                params={
+                    "id": f"eq.{llm_feedback_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="LLM feedback record not found.",
+                )
+            return _row_to_llm_feedback(rows[0])
+
+    async def count_user_llm_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/llm_feedback",
+                headers=self._user_headers(user, {"Prefer": "count=exact"}),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "created_at": f"gte.{since.astimezone(UTC).isoformat()}",
+                    "status": "in.(succeeded,failed,timeout,validation_failed)",
+                    "select": "id",
+                    "limit": "1",
+                },
+            )
+            self._raise_for_supabase(resp)
+            content_range = resp.headers.get("content-range", "")
+            if "/" in content_range:
+                try:
+                    return int(content_range.split("/")[-1])
+                except ValueError:
+                    pass
+            return len(resp.json())
+
+    async def find_cached_llm_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        analysis_id: UUID,
+        code_sha256: str,
+        prompt_version: str,
+        llm_model_version: str,
+    ) -> LlmFeedbackResponse | None:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/llm_feedback",
+                headers=self._user_headers(user),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "analysis_id": f"eq.{analysis_id}",
+                    "code_sha256": f"eq.{code_sha256}",
+                    "prompt_version": f"eq.{prompt_version}",
+                    "llm_model_version": f"eq.{llm_model_version}",
+                    "status": "eq.succeeded",
+                    "order": "created_at.desc",
+                    "limit": "1",
+                    "select": "*",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                return None
+            return _row_to_llm_feedback(rows[0], cached=True)
+
+    async def create_llm_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        submission_id: UUID,
+        analysis_id: UUID,
+        code_sha256: str,
+        llm_provider: str,
+        llm_model_version: str,
+        prompt_version: str,
+        status_value: str,
+        feedback: LlmStructuredFeedback | None,
+        error_code: str | None,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        latency_ms: int | None,
+        payload_bytes: int,
+        correlation_id: str | None,
+    ) -> LlmFeedbackResponse:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/llm_feedback",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                json={
+                    "user_id": str(user.user_id),
+                    "submission_id": str(submission_id),
+                    "analysis_id": str(analysis_id),
+                    "code_sha256": code_sha256,
+                    "llm_provider": llm_provider,
+                    "llm_model_version": llm_model_version,
+                    "prompt_version": prompt_version,
+                    "status": status_value,
+                    "feedback": feedback.model_dump(mode="json") if feedback else None,
+                    "error_code": error_code,
+                    "consent_confirmed": True,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "latency_ms": latency_ms,
+                    "payload_bytes": payload_bytes,
+                    "correlation_id": correlation_id,
+                },
+            )
+            self._raise_for_supabase(resp)
+            return _row_to_llm_feedback(resp.json()[0])
+
+
+def _row_to_recommendation(row: dict[str, Any]) -> RecommendationResponse:
+    p_meta = row.get("problems") if isinstance(row.get("problems"), dict) else {}
+    c_meta = row.get("concepts") if isinstance(row.get("concepts"), dict) else {}
+    raw_diff = p_meta.get("difficulty") if p_meta else row.get("problem_difficulty")
+    return RecommendationResponse(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])),
+        problem_id=UUID(str(row["problem_id"])) if row.get("problem_id") else None,
+        problem_slug=p_meta.get("slug") if p_meta else row.get("problem_slug"),
+        problem_title=p_meta.get("title") if p_meta else row.get("problem_title"),
+        problem_difficulty=Difficulty(raw_diff) if raw_diff else None,
+        external_url=p_meta.get("external_url") if p_meta else row.get("external_url"),
+        concept_id=UUID(str(row["concept_id"])) if row.get("concept_id") else None,
+        concept_key=c_meta.get("key") if c_meta else row.get("concept_key"),
+        concept_name=c_meta.get("name") if c_meta else row.get("concept_name"),
+        action_type=ActionType(row["action_type"]),
+        status=RecommendationStatus(row["status"]),
+        priority_tier=int(row["priority_tier"]),
+        priority_score=float(row["priority_score"]),
+        reason=row["reason"],
+        evidence_refs=[str(x) for x in (row.get("evidence_refs") or [])],
+        algorithm_due_at=row.get("algorithm_due_at"),
+        scheduled_for_date=row["scheduled_for_date"],
+        manual_pulled=bool(row.get("manual_pulled", False)),
+        is_exploratory=bool(row.get("is_exploratory", False)),
+        started_at=row.get("started_at"),
+        completed_at=row.get("completed_at"),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _row_to_llm_feedback(row: dict[str, Any], *, cached: bool = False) -> LlmFeedbackResponse:
+    raw_fb = row.get("feedback")
+    structured = LlmStructuredFeedback(**raw_fb) if isinstance(raw_fb, dict) else None
+    return LlmFeedbackResponse(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])),
+        submission_id=UUID(str(row["submission_id"])),
+        analysis_id=UUID(str(row["analysis_id"])),
+        code_sha256=str(row["code_sha256"]),
+        llm_provider=str(row["llm_provider"]),
+        llm_model_version=str(row["llm_model_version"]),
+        prompt_version=str(row["prompt_version"]),
+        status=row["status"],
+        feedback=structured,
+        error_code=row.get("error_code"),
+        consent_confirmed=bool(row.get("consent_confirmed", True)),
+        input_tokens=row.get("input_tokens"),
+        output_tokens=row.get("output_tokens"),
+        latency_ms=row.get("latency_ms"),
+        payload_bytes=row.get("payload_bytes"),
+        correlation_id=row.get("correlation_id"),
+        created_at=row["created_at"],
+        cached=cached,
+    )
+
 
 def _row_to_analysis(row: dict[str, Any]) -> SubmissionAnalysisResponse:
     return SubmissionAnalysisResponse(
@@ -1034,6 +1931,17 @@ class InMemoryStore:
     feedback_labels: dict[tuple[UUID, str, UUID, str], FeedbackResponse] = field(
         default_factory=dict
     )
+    topic_tag_mappings: list[TopicTagMappingRow] = field(default_factory=list)
+    mastery_evidence: dict[tuple[UUID, str, UUID, UUID | None], MasteryEvidenceItem] = field(
+        default_factory=dict
+    )
+    concept_mastery: dict[tuple[UUID, UUID], ConceptMasterySummary] = field(default_factory=dict)
+    concept_mastery_history: list[tuple[UUID, UUID, ConceptMasteryHistoryEntry]] = field(
+        default_factory=list
+    )
+    recommendations: dict[UUID, dict[str, Any]] = field(default_factory=dict)
+    recommendation_outcomes: dict[UUID, dict[str, Any]] = field(default_factory=dict)
+    llm_feedback: list[LlmFeedbackResponse] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.problems:
@@ -1063,6 +1971,31 @@ class InMemoryStore:
                 external_url="https://leetcode.com/problems/longest-substring-without-repeating-characters/",
                 concepts=[c2],
             )
+        if not self.topic_tag_mappings:
+            default_tag_pairs = [
+                ("array", "Array", "arrays_hashing", 200),
+                ("hash-table", "Hash Table", "arrays_hashing", 90),
+                ("prefix-sum", "Prefix Sum", "arrays_hashing", 95),
+                ("sliding-window", "Sliding Window", "sliding_window", 60),
+                ("two-pointers", "Two Pointers", "two_pointers", 70),
+                ("binary-search", "Binary Search", "binary_search", 60),
+                ("dynamic-programming", "Dynamic Programming", "dynamic_programming", 55),
+                ("math", "Math", None, 999),
+                ("string", "String", None, 999),
+            ]
+            for slug, name, key, prio in default_tag_pairs:
+                concept = self.concepts.get(key) if key else None
+                self.topic_tag_mappings.append(
+                    TopicTagMappingRow(
+                        provider="leetcode",
+                        tag_slug=slug,
+                        tag_name=name,
+                        concept_id=concept.id if concept else None,
+                        concept_key=concept.key if concept else None,
+                        priority=prio,
+                        is_active=True,
+                    )
+                )
 
     async def get_or_create_profile(self, user: AuthenticatedUser) -> ProfileResponse:
         if user.user_id not in self.profiles:
@@ -1249,12 +2182,24 @@ class InMemoryStore:
     ) -> PracticeEventResponse:
         if payload.problem_id not in self.problems:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
-        if payload.submission_id is not None and not any(
-            s.id == payload.submission_id and s.user_id == user.user_id for s in self.submissions
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found."
+        if payload.submission_id is not None:
+            matched_sub = next(
+                (
+                    s
+                    for s in self.submissions
+                    if s.id == payload.submission_id and s.user_id == user.user_id
+                ),
+                None,
             )
+            if matched_sub is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found."
+                )
+            if matched_sub.problem_id != payload.problem_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Submission does not belong to the specified problem.",
+                )
         event = PracticeEventResponse(
             id=uuid4(),
             user_id=user.user_id,
@@ -1482,3 +2427,661 @@ class InMemoryStore:
             and item.target_type == target_type
             and item.target_id in target_set
         ]
+
+    async def list_topic_tag_mappings(
+        self, user: AuthenticatedUser, *, provider: str = "leetcode"
+    ) -> list[TopicTagMappingRow]:
+        return [m for m in self.topic_tag_mappings if m.provider == provider and m.is_active]
+
+    async def apply_problem_enrichment(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID,
+        concept_ids: list[UUID],
+        difficulty: Difficulty | None,
+        topic_tag_slugs: list[str],
+    ) -> bool:
+        prob = self.problems.get(problem_id)
+        if prob is None:
+            return False
+        by_cid = {c.id: c for c in self.concepts.values()}
+        attached = [by_cid[cid] for cid in concept_ids if cid in by_cid]
+        existing_ids = {c.id for c in prob.concepts}
+        merged_concepts = list(prob.concepts)
+        for c in attached:
+            if c.id not in existing_ids:
+                merged_concepts.append(c)
+                existing_ids.add(c.id)
+        new_diff = (
+            difficulty
+            if difficulty is not None
+            and difficulty != Difficulty.UNKNOWN
+            and prob.difficulty == Difficulty.UNKNOWN
+            else prob.difficulty
+        )
+        new_meta = {
+            **prob.metadata,
+            "source": "leetcode_enriched",
+            "topic_tags": topic_tag_slugs,
+            "tag_enrichment_attempted": True,
+        }
+        self.problems[problem_id] = prob.model_copy(
+            update={"concepts": merged_concepts, "difficulty": new_diff, "metadata": new_meta}
+        )
+        return True
+
+    async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]:
+        concepts = sorted(self.concepts.values(), key=lambda c: c.name)
+        problems_by_id: dict[UUID, ProblemSummary] = {}
+        existing_statuses: dict[UUID, dict[str, Any]] = {}
+        for pid, prob in self.problems.items():
+            st = self.user_problem_status.get((user.user_id, pid), {})
+            if st:
+                existing_statuses[pid] = st
+            problems_by_id[pid] = ProblemSummary(
+                id=prob.id,
+                provider=prob.provider,
+                external_id=prob.external_id,
+                slug=prob.slug,
+                title=prob.title,
+                difficulty=prob.difficulty,
+                external_url=prob.external_url,
+                concepts=prob.concepts,
+                user_status=ProblemStatus(st["status"]) if st else ProblemStatus.NEW,
+            )
+        subs = [s for s in self.submissions if s.user_id == user.user_id]
+        events = [e for e in self.practice_events if e.user_id == user.user_id]
+        analyses = [a for a in self.analyses if a.user_id == user.user_id]
+        mistakes = await self.list_detected_mistakes(user)
+        existing_masteries = {
+            cid: summary
+            for (uid, cid), summary in self.concept_mastery.items()
+            if uid == user.user_id
+        }
+        return {
+            "concepts": concepts,
+            "problems_by_id": problems_by_id,
+            "submissions": subs,
+            "practice_events": events,
+            "analyses": analyses,
+            "mistakes": mistakes,
+            "existing_concept_masteries": existing_masteries,
+            "existing_problem_statuses": existing_statuses,
+        }
+
+    async def commit_mastery_recalculation(
+        self,
+        user: AuthenticatedUser,
+        *,
+        evidence_rows: list[dict[str, Any]],
+        problem_statuses: list[dict[str, Any]],
+        concept_mastery_rows: list[dict[str, Any]],
+        history_rows: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        for row in evidence_rows:
+            cid = UUID(row["concept_id"]) if row.get("concept_id") else None
+            sid = UUID(row["source_id"])
+            pid = UUID(row["problem_id"])
+            key = (user.user_id, row["source_type"], sid, cid)
+            existing = self.mastery_evidence.get(key)
+            self.mastery_evidence[key] = MasteryEvidenceItem(
+                id=existing.id if existing else uuid4(),
+                problem_id=pid,
+                concept_id=cid,
+                source_type=row["source_type"],
+                source_id=sid,
+                event_at=datetime.fromisoformat(row["event_at"]),
+                signal_kind=row["signal_kind"],
+                weight=float(row["weight"]),
+                payload=row.get("payload") or {},
+                rule_version=row["rule_version"],
+            )
+
+        for pst in problem_statuses:
+            pid = UUID(pst["problem_id"])
+            cur = self.user_problem_status.get((user.user_id, pid), {})
+            first_at = (
+                datetime.fromisoformat(pst["first_attempted_at"])
+                if pst.get("first_attempted_at")
+                else None
+            )
+            last_at = (
+                datetime.fromisoformat(pst["last_attempted_at"])
+                if pst.get("last_attempted_at")
+                else None
+            )
+            mastered_at = (
+                datetime.fromisoformat(pst["mastered_at"]) if pst.get("mastered_at") else None
+            )
+            if cur.get("first_attempted_at") and first_at:
+                first_at = min(cur["first_attempted_at"], first_at)
+            if cur.get("last_attempted_at") and last_at:
+                last_at = max(cur["last_attempted_at"], last_at)
+            self.user_problem_status[(user.user_id, pid)] = {
+                "status": pst["status"],
+                "first_attempted_at": first_at or cur.get("first_attempted_at"),
+                "last_attempted_at": last_at or cur.get("last_attempted_at"),
+                "mastered_at": mastered_at,
+            }
+
+        by_cid = {c.id: c for c in self.concepts.values()}
+        for cm in concept_mastery_rows:
+            cid = UUID(cm["concept_id"])
+            concept = by_cid.get(cid)
+            if concept is None:
+                continue
+            mapped_count = sum(
+                1 for prob in self.problems.values() if any(c.id == cid for c in prob.concepts)
+            )
+            ev_sum = cm.get("evidence_summary") or {}
+            self.concept_mastery[(user.user_id, cid)] = ConceptMasterySummary(
+                concept_id=cid,
+                concept_key=concept.key,
+                concept_name=concept.name,
+                description=concept.description,
+                mastery_state=MasteryState(cm["mastery_state"]),
+                confidence=cm.get("confidence"),
+                evidence_count=int(cm.get("evidence_count", 0)),
+                verified_evidence_count=int(cm.get("verified_evidence_count", 0)),
+                unreflected_accepted_count=int(cm.get("unreflected_accepted_count", 0)),
+                distinct_problem_count=int(cm.get("distinct_problem_count", 0)),
+                last_assessed_at=(
+                    datetime.fromisoformat(cm["last_assessed_at"])
+                    if cm.get("last_assessed_at")
+                    else None
+                ),
+                rule_version=cm["rule_version"],
+                evidence_summary=ev_sum,
+                mapped_problem_count=mapped_count,
+                active_mistake_count=int(ev_sum.get("active_mistake_count", 0)),
+            )
+
+        for hr in history_rows:
+            cid = UUID(hr["concept_id"])
+            entry = ConceptMasteryHistoryEntry(
+                id=uuid4(),
+                previous_state=(
+                    MasteryState(hr["previous_state"]) if hr.get("previous_state") else None
+                ),
+                new_state=MasteryState(hr["new_state"]),
+                reason=hr["reason"],
+                evidence_refs=[str(x) for x in (hr.get("evidence_refs") or [])],
+                rule_version=hr["rule_version"],
+                trigger_source_type=hr.get("trigger_source_type"),
+                trigger_source_id=(
+                    UUID(hr["trigger_source_id"]) if hr.get("trigger_source_id") else None
+                ),
+                recorded_at=datetime.fromisoformat(hr["recorded_at"]),
+            )
+            self.concept_mastery_history.append((user.user_id, cid, entry))
+
+        return {
+            "evidence_upserted": len(evidence_rows),
+            "mastery_upserted": len(concept_mastery_rows),
+            "history_inserted": len(history_rows),
+        }
+
+    async def list_concept_masteries(self, user: AuthenticatedUser) -> list[ConceptMasterySummary]:
+        result: list[ConceptMasterySummary] = []
+        for concept in sorted(self.concepts.values(), key=lambda c: c.name):
+            existing = self.concept_mastery.get((user.user_id, concept.id))
+            mapped_count = sum(
+                1
+                for prob in self.problems.values()
+                if any(c.id == concept.id for c in prob.concepts)
+            )
+            if existing is not None:
+                result.append(existing.model_copy(update={"mapped_problem_count": mapped_count}))
+            else:
+                result.append(
+                    ConceptMasterySummary(
+                        concept_id=concept.id,
+                        concept_key=concept.key,
+                        concept_name=concept.name,
+                        description=concept.description,
+                        mapped_problem_count=mapped_count,
+                    )
+                )
+        return result
+
+    async def list_concept_mastery_history(
+        self, user: AuthenticatedUser, concept_id: UUID, *, limit: int = 50
+    ) -> list[ConceptMasteryHistoryEntry]:
+        items = [
+            entry
+            for (uid, cid, entry) in self.concept_mastery_history
+            if uid == user.user_id and cid == concept_id
+        ]
+        items.sort(key=lambda e: e.recorded_at, reverse=True)
+        return items[:limit]
+
+    async def list_mastery_evidence(
+        self, user: AuthenticatedUser, *, concept_id: UUID | None = None, limit: int = 50
+    ) -> list[MasteryEvidenceItem]:
+        items = [
+            ev
+            for (uid, _st, _sid, cid), ev in self.mastery_evidence.items()
+            if uid == user.user_id and (concept_id is None or cid == concept_id)
+        ]
+        items.sort(key=lambda ev: ev.event_at, reverse=True)
+        return items[:limit]
+
+    async def list_user_problem_statuses(
+        self, user: AuthenticatedUser
+    ) -> dict[UUID, dict[str, Any]]:
+        return {
+            pid: st for (uid, pid), st in self.user_problem_status.items() if uid == user.user_id
+        }
+
+    async def list_recommendations(
+        self, user: AuthenticatedUser, *, statuses: tuple[str, ...] | None = None
+    ) -> list[RecommendationResponse]:
+        items: list[RecommendationResponse] = []
+        by_cid = {c.id: c for c in self.concepts.values()}
+        for row in self.recommendations.values():
+            if row["user_id"] != str(user.user_id):
+                continue
+            if statuses and row["status"] not in statuses:
+                continue
+            pid = UUID(row["problem_id"]) if row.get("problem_id") else None
+            cid = UUID(row["concept_id"]) if row.get("concept_id") else None
+            prob = self.problems.get(pid) if pid else None
+            concept = by_cid.get(cid) if cid else None
+            enriched = {
+                **row,
+                "problem_slug": prob.slug if prob else None,
+                "problem_title": prob.title if prob else None,
+                "problem_difficulty": prob.difficulty.value if prob else None,
+                "external_url": prob.external_url if prob else None,
+                "concept_key": concept.key if concept else None,
+                "concept_name": concept.name if concept else None,
+            }
+            items.append(_row_to_recommendation(enriched))
+        items.sort(key=lambda r: (r.priority_tier, -r.priority_score, r.created_at))
+        return items
+
+    async def get_recommendation(
+        self, user: AuthenticatedUser, recommendation_id: UUID
+    ) -> RecommendationResponse:
+        items = await self.list_recommendations(user)
+        for item in items:
+            if item.id == recommendation_id:
+                return item
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Recommendation not found."
+        )
+
+    async def sync_recommendations(
+        self,
+        user: AuthenticatedUser,
+        *,
+        supersede_ids: list[UUID],
+        upsert_rows: list[dict[str, Any]],
+    ) -> int:
+        now = datetime.now(UTC)
+        sup_set = set(supersede_ids)
+        for rid, rec in self.recommendations.items():
+            if (
+                rec["user_id"] == str(user.user_id)
+                and rid in sup_set
+                and rec["status"] in {"pending", "in_progress", "deferred"}
+            ):
+                rec["status"] = "superseded"
+                rec["updated_at"] = now
+
+        count = 0
+        active_by_dedup = {
+            rec["dedup_key"]: rec
+            for rec in self.recommendations.values()
+            if rec["user_id"] == str(user.user_id)
+            and rec["status"] in {"pending", "in_progress", "deferred"}
+        }
+        for item in upsert_rows:
+            dedup = item["dedup_key"]
+            if dedup in active_by_dedup:
+                rec = active_by_dedup[dedup]
+                rec["priority_tier"] = int(item["priority_tier"])
+                rec["priority_score"] = float(item["priority_score"])
+                rec["reason"] = item["reason"]
+                rec["evidence_refs"] = item.get("evidence_refs") or []
+                rec["updated_at"] = now
+                if item.get("algorithm_due_at"):
+                    new_due = datetime.fromisoformat(item["algorithm_due_at"])
+                    old_due = rec.get("algorithm_due_at")
+                    rec["algorithm_due_at"] = (
+                        min(old_due, new_due) if isinstance(old_due, datetime) else new_due
+                    )
+            else:
+                rid = uuid4()
+                algo_due = (
+                    datetime.fromisoformat(item["algorithm_due_at"])
+                    if item.get("algorithm_due_at")
+                    else None
+                )
+                sched_val = item["scheduled_for_date"]
+                sched_date = (
+                    date.fromisoformat(sched_val) if isinstance(sched_val, str) else sched_val
+                )
+                rec = {
+                    "id": str(rid),
+                    "user_id": str(user.user_id),
+                    "problem_id": item.get("problem_id"),
+                    "concept_id": item.get("concept_id"),
+                    "action_type": item["action_type"],
+                    "status": item.get("status", "pending"),
+                    "priority_tier": int(item["priority_tier"]),
+                    "priority_score": float(item.get("priority_score", 0)),
+                    "reason": item["reason"],
+                    "evidence_refs": item.get("evidence_refs") or [],
+                    "algorithm_due_at": algo_due,
+                    "scheduled_for_date": sched_date,
+                    "manual_pulled": bool(item.get("manual_pulled", False)),
+                    "is_exploratory": bool(item.get("is_exploratory", False)),
+                    "dedup_key": dedup,
+                    "started_at": None,
+                    "completed_at": None,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                self.recommendations[rid] = rec
+                active_by_dedup[dedup] = rec
+            count += 1
+        return count
+
+    async def transition_recommendation(
+        self,
+        user: AuthenticatedUser,
+        *,
+        recommendation_id: UUID,
+        action: str,
+        submission_id: UUID | None = None,
+        practice_event_id: UUID | None = None,
+        defer_until: date | None = None,
+        skip_reason: str | None = None,
+        notes: str | None = None,
+        pull_date: date | None = None,
+    ) -> RecommendationResponse:
+        rec = self.recommendations.get(recommendation_id)
+        if rec is None or rec["user_id"] != str(user.user_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Recommendation not found."
+            )
+        if rec["status"] in {"completed", "skipped", "superseded"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Recommendation has already been finalized.",
+            )
+        now = datetime.now(UTC)
+        if action == "start":
+            if rec["status"] != "in_progress":
+                rec["status"] = "in_progress"
+                rec["started_at"] = rec.get("started_at") or now
+                rec["updated_at"] = now
+        elif action == "pull":
+            rec["manual_pulled"] = True
+            if rec["status"] == "deferred":
+                rec["status"] = "pending"
+            rec["scheduled_for_date"] = pull_date or now.date()
+            rec["updated_at"] = now
+        elif action == "complete":
+            rec["status"] = "completed"
+            rec["started_at"] = rec.get("started_at") or now
+            rec["completed_at"] = now
+            rec["updated_at"] = now
+            self.recommendation_outcomes[recommendation_id] = {
+                "user_id": str(user.user_id),
+                "recommendation_id": str(recommendation_id),
+                "outcome_status": "completed",
+                "submission_id": str(submission_id) if submission_id else None,
+                "practice_event_id": str(practice_event_id) if practice_event_id else None,
+                "notes": notes,
+                "recorded_at": now,
+            }
+        elif action == "skip":
+            rec["status"] = "skipped"
+            rec["completed_at"] = now
+            rec["updated_at"] = now
+            self.recommendation_outcomes[recommendation_id] = {
+                "user_id": str(user.user_id),
+                "recommendation_id": str(recommendation_id),
+                "outcome_status": "skipped",
+                "skip_reason": skip_reason,
+                "notes": notes,
+                "recorded_at": now,
+            }
+        elif action == "defer":
+            if defer_until is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="defer_until date is required.",
+                )
+            rec["status"] = "deferred"
+            rec["scheduled_for_date"] = defer_until
+            rec["manual_pulled"] = False
+            rec["updated_at"] = now
+            self.recommendation_outcomes[recommendation_id] = {
+                "user_id": str(user.user_id),
+                "recommendation_id": str(recommendation_id),
+                "outcome_status": "deferred",
+                "defer_until": defer_until,
+                "notes": notes,
+                "recorded_at": now,
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unsupported action: {action}",
+            )
+        return await self.get_recommendation(user, recommendation_id)
+
+    async def list_recommendation_outcomes(
+        self, user: AuthenticatedUser, *, since: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        rows = [
+            o
+            for o in self.recommendation_outcomes.values()
+            if o["user_id"] == str(user.user_id) and (since is None or o["recorded_at"] >= since)
+        ]
+        rows.sort(key=lambda o: o["recorded_at"], reverse=True)
+        return rows
+
+    async def get_analytics(
+        self, user: AuthenticatedUser, *, window_days: int
+    ) -> AnalyticsResponse:
+        from datetime import timedelta
+
+        days = min(max(window_days, 7), 365)
+        profile = await self.get_or_create_profile(user)
+        try:
+            tz = ZoneInfo(profile.timezone or "UTC")
+            tz_name = profile.timezone or "UTC"
+        except ZoneInfoNotFoundError:
+            tz = UTC
+            tz_name = "UTC"
+        since = datetime.now(UTC) - timedelta(days=days)
+
+        p_counts = {"New": 0, "Attempted": 0, "Solved": 0, "Mastered": 0}
+        for (uid, _pid), st in self.user_problem_status.items():
+            if uid == user.user_id:
+                key = str(st["status"])
+                if key in p_counts:
+                    p_counts[key] += 1
+
+        c_counts = {
+            "insufficient_evidence": 0,
+            "weak": 0,
+            "developing": 0,
+            "proficient": 0,
+            "strong": 0,
+        }
+        masteries = await self.list_concept_masteries(user)
+        for m in masteries:
+            c_counts[m.mastery_state.value] += 1
+
+        m_counts = {"observing": 0, "open": 0, "improving": 0, "resolved": 0, "reopened": 0}
+        for (uid, _code), m in self.detected_mistakes.items():
+            if uid == user.user_id and m.status in m_counts:
+                m_counts[m.status] += 1
+
+        subs_win = [
+            s for s in self.submissions if s.user_id == user.user_id and s.submitted_at >= since
+        ]
+        events_win = [
+            e for e in self.practice_events if e.user_id == user.user_id and e.created_at >= since
+        ]
+        reflected_sub_ids = {
+            e.submission_id
+            for e in self.practice_events
+            if e.user_id == user.user_id and e.submission_id is not None
+        }
+        indep_ref = sum(
+            1
+            for e in events_win
+            if e.independence_status.value == "independent"
+            and e.hints_used_count == 0
+            and not e.editorial_viewed
+            and not e.solution_viewed
+            and not e.external_help_used
+        )
+        assist_ref = len(events_win) - indep_ref
+        solve_breakdown = {
+            "independent_reflections": indep_ref,
+            "assisted_reflections": assist_ref,
+            "total_submissions": len(subs_win),
+            "accepted_submissions": sum(
+                1 for s in subs_win if s.outcome == SubmissionOutcome.ACCEPTED
+            ),
+            "unreflected_accepted_submissions": sum(
+                1
+                for s in subs_win
+                if s.outcome == SubmissionOutcome.ACCEPTED and s.id not in reflected_sub_ids
+            ),
+        }
+
+        outcomes = await self.list_recommendation_outcomes(user, since=since)
+        rec_counts = {"completed": 0, "skipped": 0, "deferred": 0}
+        for o in outcomes:
+            st = str(o["outcome_status"])
+            if st in rec_counts:
+                rec_counts[st] += 1
+
+        buckets: dict[str, dict[str, int]] = {}
+        for s in subs_win:
+            d_str = s.submitted_at.astimezone(tz).date().isoformat()
+            entry = buckets.setdefault(d_str, {"submissions": 0, "accepted": 0, "reflections": 0})
+            entry["submissions"] += 1
+            if s.outcome == SubmissionOutcome.ACCEPTED:
+                entry["accepted"] += 1
+        for e in events_win:
+            d_str = e.created_at.astimezone(tz).date().isoformat()
+            entry = buckets.setdefault(d_str, {"submissions": 0, "accepted": 0, "reflections": 0})
+            entry["reflections"] += 1
+
+        series = [AnalyticsDailyPoint(date=d_key, **buckets[d_key]) for d_key in sorted(buckets)]
+        return AnalyticsResponse(
+            window_days=days,
+            timezone=tz_name,
+            problem_status_counts=p_counts,
+            concept_mastery_counts=c_counts,
+            mistake_lifecycle_counts=m_counts,
+            solve_independence_breakdown=solve_breakdown,
+            recommendation_outcomes=rec_counts,
+            daily_series=series,
+        )
+
+    async def list_llm_feedback_for_submission(
+        self, user: AuthenticatedUser, submission_id: UUID
+    ) -> list[LlmFeedbackResponse]:
+        items = [
+            item
+            for item in self.llm_feedback
+            if item.user_id == user.user_id and item.submission_id == submission_id
+        ]
+        items.sort(key=lambda item: item.created_at, reverse=True)
+        return items
+
+    async def get_llm_feedback(
+        self, user: AuthenticatedUser, llm_feedback_id: UUID
+    ) -> LlmFeedbackResponse:
+        for item in self.llm_feedback:
+            if item.user_id == user.user_id and item.id == llm_feedback_id:
+                return item
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="LLM feedback record not found."
+        )
+
+    async def count_user_llm_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
+        return sum(
+            1
+            for item in self.llm_feedback
+            if item.user_id == user.user_id
+            and item.created_at >= since
+            and item.status in {"succeeded", "failed", "timeout", "validation_failed"}
+        )
+
+    async def find_cached_llm_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        analysis_id: UUID,
+        code_sha256: str,
+        prompt_version: str,
+        llm_model_version: str,
+    ) -> LlmFeedbackResponse | None:
+        matches = [
+            item
+            for item in self.llm_feedback
+            if item.user_id == user.user_id
+            and item.analysis_id == analysis_id
+            and item.code_sha256 == code_sha256
+            and item.prompt_version == prompt_version
+            and item.llm_model_version == llm_model_version
+            and item.status == "succeeded"
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item.created_at, reverse=True)
+        return matches[0].model_copy(update={"cached": True})
+
+    async def create_llm_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        submission_id: UUID,
+        analysis_id: UUID,
+        code_sha256: str,
+        llm_provider: str,
+        llm_model_version: str,
+        prompt_version: str,
+        status_value: str,
+        feedback: LlmStructuredFeedback | None,
+        error_code: str | None,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        latency_ms: int | None,
+        payload_bytes: int,
+        correlation_id: str | None,
+    ) -> LlmFeedbackResponse:
+        record = LlmFeedbackResponse(
+            id=uuid4(),
+            user_id=user.user_id,
+            submission_id=submission_id,
+            analysis_id=analysis_id,
+            code_sha256=code_sha256,
+            llm_provider=llm_provider,
+            llm_model_version=llm_model_version,
+            prompt_version=prompt_version,
+            status=status_value,  # type: ignore[arg-type]
+            feedback=feedback,
+            error_code=error_code,
+            consent_confirmed=True,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            payload_bytes=payload_bytes,
+            correlation_id=correlation_id,
+            created_at=datetime.now(UTC),
+        )
+        self.llm_feedback.append(record)
+        return record

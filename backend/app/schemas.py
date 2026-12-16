@@ -607,4 +607,53 @@ class AnalyseLlmRequest(BaseModel):
     force_refresh: bool = False
 
 
+class KnowledgeSourceType(StrEnum):
+    DSA_CURATED = "dsa_curated"
+    INTERVIEW_RUBRIC = "interview_rubric"
+    VERIFIED_FINDING = "verified_finding"
+    AGGREGATED_MISTAKE = "aggregated_mistake"
+
+
+class KnowledgeChunkResponse(BaseModel):
+    id: UUID
+    user_id: UUID | None = None
+    source_type: KnowledgeSourceType
+    source_id: str | None = None
+    category: str
+    title: str | None = None
+    content: str
+    content_hash: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    embedding_model: str
+    embedding_version: str
+    is_verified: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class KnowledgeChunkListResponse(BaseModel):
+    items: list[KnowledgeChunkResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class KnowledgeIndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    include_analyses: bool = True
+    include_mistakes: bool = True
+    submission_id: UUID | None = None
+
+
+class KnowledgeIndexResponse(BaseModel):
+    status: str
+    indexed_count: int
+    skipped_existing_count: int
+    failed_count: int
+    embedding_model: str
+    embedding_dimension: int
+    message: str
+
+
 SubmissionAnalysisHistoryResponse.model_rebuild()

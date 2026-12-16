@@ -1,0 +1,45 @@
+[
+  {
+    "source_type": "dsa_curated",
+    "source_id": "arrays_hashing_lookup",
+    "category": "arrays_hashing",
+    "title": "Arrays & Hashing: Replace Repeated Linear Scans",
+    "metadata": { "concept_keys": ["arrays_hashing"], "difficulty": "Easy" },
+    "insights": [
+      "When searching for a complement or seen value inside an outer loop, replace std::find or nested index scans with an unordered_map or unordered_set to drop quadratic O(n^2) passes to amortized O(n).",
+      "Always guard index 0 or empty array inputs before reading nums[0] or computing adjacent differences such as nums[i] - nums[i - 1]."
+    ]
+  },
+  {
+    "source_type": "dsa_curated",
+    "source_id": "sliding_window_bounds",
+    "category": "sliding_window",
+    "title": "Sliding Window & Two Pointers: Shrink Invariants",
+    "metadata": { "concept_keys": ["sliding_window", "two_pointers"], "difficulty": "Medium" },
+    "insights": [
+      "Shortest-subarray sliding windows must shrink via a while loop rather than a single if statement so multiple invalid left elements are evicted before recording the best length.",
+      "Keep right-pointer loops strictly bounded with i < nums.size() and guard subtraction on unsigned sizes (static_cast<int>(nums.size()) - k) to avoid unsigned underflow in C++."
+    ]
+  },
+  {
+    "source_type": "dsa_curated",
+    "source_id": "recursion_base_case",
+    "category": "recursion_trees",
+    "title": "Recursion & Trees: Explicit Base Case Before Calls",
+    "metadata": { "concept_keys": ["trees", "graphs", "backtracking"], "difficulty": "Medium" },
+    "insights": [
+      "Every recursive helper must validate null pointers, visited flags, or boundary indices via an early return before issuing self-recursive calls to prevent unbounded stack growth."
+    ]
+  },
+  {
+    "source_type": "interview_rubric",
+    "source_id": "interview_rubric_correctness",
+    "category": "interview_rubric",
+    "title": "Interview Rubric: Independence, Edge Cases & Complexity",
+    "metadata": { "concept_keys": [], "rubric_dimensions": ["correctness", "complexity", "edge_cases", "independence"] },
+    "insights": [
+      "Independent problem solving means deriving invariants, boundary guards, and time/space complexity without peeking at hints, editorials, or external solutions.",
+      "Strong engineering explanations explicitly justify worst-case time and auxiliary space in terms of input constraints n and m before finalizing code."
+    ]
+  }
+]

@@ -27,6 +27,8 @@ from app.schemas import (
     Difficulty,
     FeedbackCreateRequest,
     FeedbackResponse,
+    KnowledgeChunkResponse,
+    KnowledgeSourceType,
     LlmFeedbackResponse,
     LlmStructuredFeedback,
     MasteryEvidenceItem,
@@ -275,6 +277,32 @@ class TrackwiseStore(Protocol):
         payload_bytes: int,
         correlation_id: str | None,
     ) -> LlmFeedbackResponse: ...
+    async def get_existing_chunk_signatures(
+        self,
+        *,
+        user: AuthenticatedUser | None,
+        curated_mode: bool,
+        embedding_model: str,
+        embedding_version: str,
+    ) -> set[tuple[str, str]]: ...
+    async def upsert_user_knowledge_chunks(
+        self, user: AuthenticatedUser, chunks: list[dict[str, Any]]
+    ) -> list[KnowledgeChunkResponse]: ...
+    async def upsert_curated_knowledge_chunks(
+        self, chunks: list[dict[str, Any]]
+    ) -> list[KnowledgeChunkResponse]: ...
+    async def list_knowledge_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        category: str | None = None,
+        source_type: KnowledgeSourceType | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[KnowledgeChunkResponse], int]: ...
+    async def list_user_analysis_sources_for_indexing(
+        self, user: AuthenticatedUser, *, submission_id: UUID | None = None
+    ) -> list[dict[str, Any]]: ...
 
 
 class SupabaseStore:
@@ -1758,6 +1786,167 @@ class SupabaseStore:
             self._raise_for_supabase(resp)
             return _row_to_llm_feedback(resp.json()[0])
 
+    async def get_existing_chunk_signatures(
+        self,
+        *,
+        user: AuthenticatedUser | None,
+        curated_mode: bool,
+        embedding_model: str,
+        embedding_version: str,
+    ) -> set[tuple[str, str]]:
+        params: dict[str, str] = {
+            "select": "source_type,content_hash",
+            "embedding_model": f"eq.{embedding_model}",
+            "embedding_version": f"eq.{embedding_version}",
+        }
+        if curated_mode:
+            params["user_id"] = "is.null"
+            headers = self._service_headers()
+        else:
+            if user is None:
+                return set()
+            params["user_id"] = f"eq.{user.user_id}"
+            headers = self._user_headers(user)
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/knowledge_chunks",
+                headers=headers,
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            return {(str(row["source_type"]), str(row["content_hash"])) for row in resp.json()}
+
+    async def upsert_user_knowledge_chunks(
+        self, user: AuthenticatedUser, chunks: list[dict[str, Any]]
+    ) -> list[KnowledgeChunkResponse]:
+        if not chunks:
+            return []
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/upsert_user_knowledge_chunks",
+                headers=self._user_headers(user),
+                json={"p_chunks": chunks},
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json() if isinstance(resp.json(), list) else []
+            return [_row_to_knowledge_chunk(row) for row in rows]
+
+    async def upsert_curated_knowledge_chunks(
+        self, chunks: list[dict[str, Any]]
+    ) -> list[KnowledgeChunkResponse]:
+        if not chunks:
+            return []
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/upsert_curated_knowledge_chunks",
+                headers=self._service_headers(),
+                json={"p_chunks": chunks},
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json() if isinstance(resp.json(), list) else []
+            return [_row_to_knowledge_chunk(row) for row in rows]
+
+    async def list_knowledge_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        category: str | None = None,
+        source_type: KnowledgeSourceType | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[KnowledgeChunkResponse], int]:
+        params: dict[str, str] = {
+            "select": (
+                "id,user_id,source_type,source_id,category,title,content,content_hash,"
+                "metadata,embedding_model,embedding_version,is_verified,created_at,updated_at"
+            ),
+            "order": "created_at.desc",
+            "limit": str(limit),
+            "offset": str(offset),
+        }
+        if category:
+            params["category"] = f"eq.{category}"
+        if source_type:
+            params["source_type"] = f"eq.{source_type.value}"
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/knowledge_chunks",
+                headers=self._user_headers(user, {"Prefer": "count=exact"}),
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            items = [_row_to_knowledge_chunk(row) for row in resp.json()]
+            total = len(items)
+            content_range = resp.headers.get("content-range", "")
+            if "/" in content_range:
+                try:
+                    total = int(content_range.split("/")[-1])
+                except ValueError:
+                    total = len(items)
+            return items, total
+
+    async def list_user_analysis_sources_for_indexing(
+        self, user: AuthenticatedUser, *, submission_id: UUID | None = None
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "select": ("*,submissions(outcome),problems(title,problem_concepts(concepts(key)))"),
+            "user_id": f"eq.{user.user_id}",
+            "order": "created_at.desc",
+            "limit": "50",
+        }
+        if submission_id is not None:
+            params["submission_id"] = f"eq.{submission_id}"
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/submission_analyses",
+                headers=self._user_headers(user),
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            out: list[dict[str, Any]] = []
+            for row in resp.json():
+                analysis = _row_to_analysis(row)
+                sub_meta = row.get("submissions")
+                if isinstance(sub_meta, dict) and sub_meta.get("outcome"):
+                    analysis = analysis.model_copy(
+                        update={"submission_outcome": sub_meta["outcome"]}
+                    )
+                prob_meta = row.get("problems")
+                title = prob_meta.get("title") if isinstance(prob_meta, dict) else "Coding Problem"
+                concept_keys: list[str] = []
+                if isinstance(prob_meta, dict):
+                    for pc in prob_meta.get("problem_concepts") or []:
+                        c_obj = pc.get("concepts") if isinstance(pc, dict) else None
+                        if isinstance(c_obj, dict) and c_obj.get("key"):
+                            concept_keys.append(str(c_obj["key"]))
+                out.append(
+                    {
+                        "analysis": analysis,
+                        "problem_title": str(title or "Coding Problem"),
+                        "concept_keys": concept_keys,
+                    }
+                )
+            return out
+
+
+def _row_to_knowledge_chunk(row: dict[str, Any]) -> KnowledgeChunkResponse:
+    return KnowledgeChunkResponse(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])) if row.get("user_id") else None,
+        source_type=KnowledgeSourceType(row["source_type"]),
+        source_id=row.get("source_id"),
+        category=str(row["category"]),
+        title=row.get("title"),
+        content=str(row["content"]),
+        content_hash=str(row["content_hash"]),
+        metadata=row.get("metadata") if isinstance(row.get("metadata"), dict) else {},
+        embedding_model=str(row["embedding_model"]),
+        embedding_version=str(row["embedding_version"]),
+        is_verified=bool(row.get("is_verified", False)),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
 
 def _row_to_recommendation(row: dict[str, Any]) -> RecommendationResponse:
     p_meta = row.get("problems") if isinstance(row.get("problems"), dict) else {}
@@ -1942,6 +2131,9 @@ class InMemoryStore:
     recommendations: dict[UUID, dict[str, Any]] = field(default_factory=dict)
     recommendation_outcomes: dict[UUID, dict[str, Any]] = field(default_factory=dict)
     llm_feedback: list[LlmFeedbackResponse] = field(default_factory=list)
+    knowledge_chunks: dict[tuple[UUID | None, str, str], dict[str, Any]] = field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         if not self.problems:
@@ -3085,3 +3277,131 @@ class InMemoryStore:
         )
         self.llm_feedback.append(record)
         return record
+
+    async def get_existing_chunk_signatures(
+        self,
+        *,
+        user: AuthenticatedUser | None,
+        curated_mode: bool,
+        embedding_model: str,
+        embedding_version: str,
+    ) -> set[tuple[str, str]]:
+        target_uid = None if curated_mode else (user.user_id if user else None)
+        if not curated_mode and target_uid is None:
+            return set()
+        return {
+            (row["source_type"], row["content_hash"])
+            for (uid, _, _), row in self.knowledge_chunks.items()
+            if uid == target_uid
+            and row["embedding_model"] == embedding_model
+            and row["embedding_version"] == embedding_version
+        }
+
+    async def upsert_user_knowledge_chunks(
+        self, user: AuthenticatedUser, chunks: list[dict[str, Any]]
+    ) -> list[KnowledgeChunkResponse]:
+        saved: list[KnowledgeChunkResponse] = []
+        now = datetime.now(UTC)
+        for item in chunks:
+            key = (user.user_id, str(item["source_type"]), str(item["content_hash"]))
+            existing = self.knowledge_chunks.get(key)
+            row_id = UUID(str(existing["id"])) if existing else uuid4()
+            created_at = existing["created_at"] if existing else now
+            record = {
+                "id": str(row_id),
+                "user_id": str(user.user_id),
+                "source_type": str(item["source_type"]),
+                "source_id": item.get("source_id"),
+                "category": str(item["category"]),
+                "title": item.get("title"),
+                "content": str(item["content"]),
+                "content_hash": str(item["content_hash"]),
+                "embedding": item.get("embedding"),
+                "metadata": item.get("metadata") or {},
+                "embedding_model": str(item["embedding_model"]),
+                "embedding_version": str(item["embedding_version"]),
+                "is_verified": bool(item.get("is_verified", True)),
+                "created_at": created_at,
+                "updated_at": now,
+            }
+            self.knowledge_chunks[key] = record
+            saved.append(_row_to_knowledge_chunk(record))
+        return saved
+
+    async def upsert_curated_knowledge_chunks(
+        self, chunks: list[dict[str, Any]]
+    ) -> list[KnowledgeChunkResponse]:
+        saved: list[KnowledgeChunkResponse] = []
+        now = datetime.now(UTC)
+        for item in chunks:
+            key = (None, str(item["source_type"]), str(item["content_hash"]))
+            existing = self.knowledge_chunks.get(key)
+            row_id = UUID(str(existing["id"])) if existing else uuid4()
+            created_at = existing["created_at"] if existing else now
+            record = {
+                "id": str(row_id),
+                "user_id": None,
+                "source_type": str(item["source_type"]),
+                "source_id": item.get("source_id"),
+                "category": str(item["category"]),
+                "title": item.get("title"),
+                "content": str(item["content"]),
+                "content_hash": str(item["content_hash"]),
+                "embedding": item.get("embedding"),
+                "metadata": item.get("metadata") or {},
+                "embedding_model": str(item["embedding_model"]),
+                "embedding_version": str(item["embedding_version"]),
+                "is_verified": bool(item.get("is_verified", True)),
+                "created_at": created_at,
+                "updated_at": now,
+            }
+            self.knowledge_chunks[key] = record
+            saved.append(_row_to_knowledge_chunk(record))
+        return saved
+
+    async def list_knowledge_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        category: str | None = None,
+        source_type: KnowledgeSourceType | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[KnowledgeChunkResponse], int]:
+        rows: list[KnowledgeChunkResponse] = []
+        for (uid, _, _), row in self.knowledge_chunks.items():
+            if uid is None and row.get("is_verified"):
+                pass
+            elif uid != user.user_id:
+                continue
+            if category and row["category"] != category:
+                continue
+            if source_type and row["source_type"] != source_type.value:
+                continue
+            rows.append(_row_to_knowledge_chunk(row))
+        rows.sort(key=lambda r: r.created_at, reverse=True)
+        return rows[offset : offset + limit], len(rows)
+
+    async def list_user_analysis_sources_for_indexing(
+        self, user: AuthenticatedUser, *, submission_id: UUID | None = None
+    ) -> list[dict[str, Any]]:
+        sub_map = {s.id: s for s in self.submissions if s.user_id == user.user_id}
+        out: list[dict[str, Any]] = []
+        for analysis in self.analyses:
+            if analysis.user_id != user.user_id:
+                continue
+            if submission_id is not None and analysis.submission_id != submission_id:
+                continue
+            prob = self.problems.get(analysis.problem_id)
+            sub = sub_map.get(analysis.submission_id)
+            enriched = analysis.model_copy(
+                update={"submission_outcome": sub.outcome if sub else analysis.submission_outcome}
+            )
+            out.append(
+                {
+                    "analysis": enriched,
+                    "problem_title": prob.title if prob else "Coding Problem",
+                    "concept_keys": [c.key for c in prob.concepts] if prob else [],
+                }
+            )
+        return out

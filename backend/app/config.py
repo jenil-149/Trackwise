@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     llm_max_output_tokens: int = 1024
     llm_rate_limit_per_minute: int = 5
     llm_daily_quota_per_user: int = 20
+    mentor_daily_quota_per_user: int = 30
+    combined_ai_daily_quota_per_user: int = 45
+    mentor_timeout_seconds: float = 15.0
     leetcode_tag_enrichment_max_per_sync: int = 10
 
     # Sprint 4 Knowledge Chunks & Gemini Embeddings (768d)

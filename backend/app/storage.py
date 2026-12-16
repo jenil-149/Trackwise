@@ -1,6 +1,8 @@
 """Storage layer: Supabase PostgREST adapter (RLS-enforced) and InMemoryStore for tests."""
 
 import logging
+import math
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -27,12 +29,18 @@ from app.schemas import (
     Difficulty,
     FeedbackCreateRequest,
     FeedbackResponse,
+    HybridRetrievedChunk,
     KnowledgeChunkResponse,
     KnowledgeSourceType,
     LlmFeedbackResponse,
     LlmStructuredFeedback,
     MasteryEvidenceItem,
     MasteryState,
+    MentorMessageResponse,
+    MentorMessageRole,
+    MentorSessionResponse,
+    MentorSessionStatus,
+    MentorTurnResult,
     MistakeStatus,
     PracticeEventCreate,
     PracticeEventResponse,
@@ -303,6 +311,70 @@ class TrackwiseStore(Protocol):
     async def list_user_analysis_sources_for_indexing(
         self, user: AuthenticatedUser, *, submission_id: UUID | None = None
     ) -> list[dict[str, Any]]: ...
+    async def hybrid_search_knowledge_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        query_text: str = "",
+        query_embedding: list[float] | None = None,
+        category: str | None = None,
+        source_types: list[KnowledgeSourceType] | None = None,
+        embedding_model: str = "gemini-embedding-001",
+        embedding_version: str = "emb-v1",
+        match_count: int = 8,
+        rrf_k: int = 60,
+    ) -> list[HybridRetrievedChunk]: ...
+    async def list_knowledge_chunks_by_ids(
+        self, user: AuthenticatedUser, chunk_ids: list[UUID]
+    ) -> list[KnowledgeChunkResponse]: ...
+    async def get_or_create_mentor_session(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID,
+        submission_id: UUID | None = None,
+        start_new_session: bool = False,
+    ) -> MentorSessionResponse: ...
+    async def get_mentor_session(
+        self, user: AuthenticatedUser, session_id: UUID
+    ) -> MentorSessionResponse | None: ...
+    async def list_mentor_sessions(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None = None,
+        status_value: MentorSessionStatus | None = None,
+        limit: int = 20,
+    ) -> tuple[list[MentorSessionResponse], int]: ...
+    async def update_mentor_session_status(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        status_value: MentorSessionStatus,
+    ) -> MentorSessionResponse | None: ...
+    async def append_mentor_turn(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        expected_hint_level: int | None,
+        advance_level: bool,
+        question_preview: str | None,
+        response_payload: dict[str, Any],
+        cited_chunk_ids: list[UUID],
+        idempotency_key: UUID | None,
+        model_version: str | None,
+        prompt_version: str | None,
+        latency_ms: int | None,
+    ) -> MentorTurnResult: ...
+    async def list_mentor_messages(
+        self, user: AuthenticatedUser, *, session_id: UUID
+    ) -> list[MentorMessageResponse]: ...
+    async def count_user_mentor_calls_since(
+        self, user: AuthenticatedUser, since: datetime
+    ) -> int: ...
+    async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int: ...
 
 
 class SupabaseStore:
@@ -1928,6 +2000,265 @@ class SupabaseStore:
                 )
             return out
 
+    async def hybrid_search_knowledge_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        query_text: str = "",
+        query_embedding: list[float] | None = None,
+        category: str | None = None,
+        source_types: list[KnowledgeSourceType] | None = None,
+        embedding_model: str = "gemini-embedding-001",
+        embedding_version: str = "emb-v1",
+        match_count: int = 8,
+        rrf_k: int = 60,
+    ) -> list[HybridRetrievedChunk]:
+        payload: dict[str, Any] = {
+            "p_query_text": query_text,
+            "p_query_embedding": (
+                f"[{','.join(f'{v:.8f}' for v in query_embedding)}]"
+                if query_embedding is not None
+                else None
+            ),
+            "p_category": category,
+            "p_source_types": [st.value for st in source_types] if source_types else None,
+            "p_embedding_model": embedding_model,
+            "p_embedding_version": embedding_version,
+            "p_match_count": max(1, min(match_count, 20)),
+            "p_rrf_k": max(1, min(rrf_k, 200)),
+        }
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/hybrid_search_knowledge_chunks",
+                headers=self._user_headers(user),
+                json=payload,
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json() if isinstance(resp.json(), list) else []
+            return [_row_to_hybrid_chunk(row) for row in rows]
+
+    async def list_knowledge_chunks_by_ids(
+        self, user: AuthenticatedUser, chunk_ids: list[UUID]
+    ) -> list[KnowledgeChunkResponse]:
+        if not chunk_ids:
+            return []
+        joined = ",".join(str(cid) for cid in chunk_ids)
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/knowledge_chunks",
+                headers=self._user_headers(user),
+                params={
+                    "select": (
+                        "id,user_id,source_type,source_id,category,title,content,content_hash,"
+                        "metadata,embedding_model,embedding_version,is_verified,created_at,updated_at"
+                    ),
+                    "id": f"in.({joined})",
+                },
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_knowledge_chunk(row) for row in resp.json()]
+
+    async def get_or_create_mentor_session(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID,
+        submission_id: UUID | None = None,
+        start_new_session: bool = False,
+    ) -> MentorSessionResponse:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/get_or_create_mentor_session",
+                headers=self._user_headers(user),
+                json={
+                    "p_problem_id": str(problem_id),
+                    "p_submission_id": str(submission_id) if submission_id else None,
+                    "p_start_new_session": start_new_session,
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not isinstance(rows, list) or not rows:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Mentor session creation returned empty response.",
+                )
+            return _row_to_mentor_session(rows[0])
+
+    async def get_mentor_session(
+        self, user: AuthenticatedUser, session_id: UUID
+    ) -> MentorSessionResponse | None:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/mentor_sessions",
+                headers=self._user_headers(user),
+                params={
+                    "select": "*",
+                    "id": f"eq.{session_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "limit": "1",
+                },
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            return _row_to_mentor_session(rows[0]) if rows else None
+
+    async def list_mentor_sessions(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None = None,
+        status_value: MentorSessionStatus | None = None,
+        limit: int = 20,
+    ) -> tuple[list[MentorSessionResponse], int]:
+        params: dict[str, str] = {
+            "select": "*",
+            "user_id": f"eq.{user.user_id}",
+            "order": "updated_at.desc",
+            "limit": str(max(1, min(limit, 100))),
+        }
+        if problem_id is not None:
+            params["problem_id"] = f"eq.{problem_id}"
+        if status_value is not None:
+            params["status"] = f"eq.{status_value.value}"
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/mentor_sessions",
+                headers=self._user_headers(user, {"Prefer": "count=exact"}),
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            items = [_row_to_mentor_session(r) for r in resp.json()]
+            total = len(items)
+            content_range = resp.headers.get("content-range", "")
+            if "/" in content_range:
+                try:
+                    total = int(content_range.split("/")[-1])
+                except ValueError:
+                    total = len(items)
+            return items, total
+
+    async def update_mentor_session_status(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        status_value: MentorSessionStatus,
+    ) -> MentorSessionResponse | None:
+        async with self._client() as client:
+            resp = await client.patch(
+                f"{self._rest_url}/mentor_sessions",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                params={"id": f"eq.{session_id}", "user_id": f"eq.{user.user_id}"},
+                json={"status": status_value.value},
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            return _row_to_mentor_session(rows[0]) if rows else None
+
+    async def append_mentor_turn(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        expected_hint_level: int | None,
+        advance_level: bool,
+        question_preview: str | None,
+        response_payload: dict[str, Any],
+        cited_chunk_ids: list[UUID],
+        idempotency_key: UUID | None,
+        model_version: str | None,
+        prompt_version: str | None,
+        latency_ms: int | None,
+    ) -> MentorTurnResult:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/append_mentor_turn",
+                headers=self._user_headers(user),
+                json={
+                    "p_session_id": str(session_id),
+                    "p_expected_hint_level": expected_hint_level,
+                    "p_advance_level": advance_level,
+                    "p_question_preview": question_preview,
+                    "p_response_payload": response_payload,
+                    "p_cited_chunk_ids": [str(cid) for cid in cited_chunk_ids],
+                    "p_idempotency_key": str(idempotency_key) if idempotency_key else None,
+                    "p_model_version": model_version,
+                    "p_prompt_version": prompt_version,
+                    "p_latency_ms": latency_ms,
+                },
+            )
+            if resp.status_code >= 400:
+                msg = ""
+                try:
+                    body = resp.json()
+                    if isinstance(body, dict):
+                        msg = str(body.get("message") or "")
+                except Exception:
+                    pass
+                if "not found" in msg.lower():
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Mentor session not found.",
+                    )
+                if "conflict" in msg.lower() or "not active" in msg.lower():
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Mentor session state changed or is no longer active.",
+                    )
+                self._raise_for_supabase(resp)
+            data = resp.json()
+            return MentorTurnResult(
+                session=_row_to_mentor_session(data["session"]),
+                mentor_message=_row_to_mentor_message(data["mentor_message"]),
+                idempotent_replay=bool(data.get("idempotent_replay", False)),
+            )
+
+    async def list_mentor_messages(
+        self, user: AuthenticatedUser, *, session_id: UUID
+    ) -> list[MentorMessageResponse]:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/mentor_messages",
+                headers=self._user_headers(user),
+                params={
+                    "select": "*",
+                    "session_id": f"eq.{session_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "order": "created_at.asc",
+                },
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_mentor_message(r) for r in resp.json()]
+
+    async def count_user_mentor_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/mentor_messages",
+                headers=self._user_headers(user, {"Prefer": "count=exact"}),
+                params={
+                    "user_id": f"eq.{user.user_id}",
+                    "role": "eq.mentor",
+                    "created_at": f"gte.{since.astimezone(UTC).isoformat()}",
+                    "model_version": "neq.deterministic-fallback",
+                    "select": "id",
+                    "limit": "1",
+                },
+            )
+            self._raise_for_supabase(resp)
+            content_range = resp.headers.get("content-range", "")
+            if "/" in content_range:
+                try:
+                    return int(content_range.split("/")[-1])
+                except ValueError:
+                    pass
+            return len(resp.json())
+
+    async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
+        llm_calls = await self.count_user_llm_calls_since(user, since)
+        mentor_calls = await self.count_user_mentor_calls_since(user, since)
+        return llm_calls + mentor_calls
+
 
 def _row_to_knowledge_chunk(row: dict[str, Any]) -> KnowledgeChunkResponse:
     return KnowledgeChunkResponse(
@@ -1946,6 +2277,121 @@ def _row_to_knowledge_chunk(row: dict[str, Any]) -> KnowledgeChunkResponse:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
+
+
+def _row_to_hybrid_chunk(row: dict[str, Any]) -> HybridRetrievedChunk:
+    return HybridRetrievedChunk(
+        chunk_id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])) if row.get("user_id") else None,
+        source_type=KnowledgeSourceType(row["source_type"]),
+        source_id=row.get("source_id"),
+        category=str(row["category"]),
+        title=row.get("title"),
+        content=str(row["content"]),
+        metadata=row.get("metadata") if isinstance(row.get("metadata"), dict) else {},
+        is_verified=bool(row.get("is_verified", False)),
+        dense_rank=int(row["dense_rank"]) if row.get("dense_rank") is not None else None,
+        sparse_rank=int(row["sparse_rank"]) if row.get("sparse_rank") is not None else None,
+        rrf_score=float(row.get("rrf_score") or 0.0),
+        rerank_score=float(row.get("rrf_score") or 0.0),
+        updated_at=_as_datetime(row["updated_at"]),
+    )
+
+
+def _row_to_mentor_session(row: dict[str, Any]) -> MentorSessionResponse:
+    return MentorSessionResponse(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])),
+        problem_id=UUID(str(row["problem_id"])),
+        submission_id=UUID(str(row["submission_id"])) if row.get("submission_id") else None,
+        current_hint_level=int(row["current_hint_level"]),
+        status=MentorSessionStatus(row["status"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _row_to_mentor_message(row: dict[str, Any]) -> MentorMessageResponse:
+    raw_cited = row.get("cited_chunk_ids") or []
+    return MentorMessageResponse(
+        id=UUID(str(row["id"])),
+        session_id=UUID(str(row["session_id"])),
+        user_id=UUID(str(row["user_id"])),
+        role=MentorMessageRole(row["role"]),
+        hint_level=int(row["hint_level"]),
+        question_preview=row.get("question_preview"),
+        response_payload=row.get("response_payload")
+        if isinstance(row.get("response_payload"), dict)
+        else {},
+        cited_chunk_ids=[UUID(str(cid)) for cid in raw_cited],
+        idempotency_key=UUID(str(row["idempotency_key"])) if row.get("idempotency_key") else None,
+        model_version=row.get("model_version"),
+        prompt_version=row.get("prompt_version"),
+        latency_ms=int(row["latency_ms"]) if row.get("latency_ms") is not None else None,
+        created_at=row["created_at"],
+    )
+
+
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "for",
+        "from",
+        "how",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "my",
+        "of",
+        "on",
+        "or",
+        "so",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "we",
+        "were",
+        "what",
+        "why",
+        "with",
+    }
+)
+
+
+def _english_tokens(text: str) -> set[str]:
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9_]+", text.lower())
+        if len(tok) >= 2 and tok not in _STOPWORDS
+    }
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _as_datetime(value: datetime | str) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _row_to_recommendation(row: dict[str, Any]) -> RecommendationResponse:
@@ -2134,6 +2580,8 @@ class InMemoryStore:
     knowledge_chunks: dict[tuple[UUID | None, str, str], dict[str, Any]] = field(
         default_factory=dict
     )
+    mentor_sessions: dict[UUID, MentorSessionResponse] = field(default_factory=dict)
+    mentor_messages: list[MentorMessageResponse] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.problems:
@@ -3405,3 +3853,335 @@ class InMemoryStore:
                 }
             )
         return out
+
+    async def hybrid_search_knowledge_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        query_text: str = "",
+        query_embedding: list[float] | None = None,
+        category: str | None = None,
+        source_types: list[KnowledgeSourceType] | None = None,
+        embedding_model: str = "gemini-embedding-001",
+        embedding_version: str = "emb-v1",
+        match_count: int = 8,
+        rrf_k: int = 60,
+    ) -> list[HybridRetrievedChunk]:
+        cleaned_query = query_text.strip()
+        if not cleaned_query and query_embedding is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Either query_text or query_embedding must be provided.",
+            )
+        clamped_limit = max(1, min(match_count, 20))
+        clamped_k = max(1, min(rrf_k, 200))
+        allowed_types = {st.value for st in source_types} if source_types else None
+
+        eligible: list[dict[str, Any]] = []
+        for (uid, _, _), row in self.knowledge_chunks.items():
+            if not ((uid is None and row.get("is_verified")) or uid == user.user_id):
+                continue
+            if category and row["category"] != category:
+                continue
+            if allowed_types and row["source_type"] not in allowed_types:
+                continue
+            eligible.append(row)
+
+        dense_ranks: dict[str, int] = {}
+        if query_embedding is not None:
+            dense_scored: list[tuple[float, bool, float, str]] = []
+            for row in eligible:
+                if (
+                    row.get("embedding_model") != embedding_model
+                    or row.get("embedding_version") != embedding_version
+                ):
+                    continue
+                emb = row.get("embedding")
+                if not isinstance(emb, list) or len(emb) != len(query_embedding):
+                    continue
+                sim = _cosine_similarity(query_embedding, emb)
+                updated_ts = _as_datetime(row["updated_at"]).timestamp()
+                dense_scored.append(
+                    (-sim, not bool(row.get("is_verified", False)), -updated_ts, str(row["id"]))
+                )
+            dense_scored.sort()
+            for rank_idx, (_, _, _, cid) in enumerate(dense_scored[:25], start=1):
+                dense_ranks[cid] = rank_idx
+
+        sparse_ranks: dict[str, int] = {}
+        query_tokens = _english_tokens(cleaned_query)
+        if query_tokens:
+            sparse_scored: list[tuple[float, bool, float, str]] = []
+            for row in eligible:
+                title_tokens = _english_tokens(str(row.get("title") or ""))
+                content_tokens = _english_tokens(str(row.get("content") or ""))
+                title_hits = len(query_tokens & title_tokens)
+                content_hits = len(query_tokens & content_tokens)
+                score = (2.0 * title_hits) + (1.0 * content_hits)
+                if score <= 0.0:
+                    continue
+                updated_ts = _as_datetime(row["updated_at"]).timestamp()
+                sparse_scored.append(
+                    (-score, not bool(row.get("is_verified", False)), -updated_ts, str(row["id"]))
+                )
+            sparse_scored.sort()
+            for rank_idx, (_, _, _, cid) in enumerate(sparse_scored[:25], start=1):
+                sparse_ranks[cid] = rank_idx
+
+        by_id = {str(row["id"]): row for row in eligible}
+        fused: list[tuple[float, bool, float, str, HybridRetrievedChunk]] = []
+        for cid in set(dense_ranks) | set(sparse_ranks):
+            row = by_id[cid]
+            d_rank = dense_ranks.get(cid)
+            s_rank = sparse_ranks.get(cid)
+            rrf = (1.0 / (clamped_k + d_rank) if d_rank else 0.0) + (
+                1.0 / (clamped_k + s_rank) if s_rank else 0.0
+            )
+            updated_dt = _as_datetime(row["updated_at"])
+            chunk = HybridRetrievedChunk(
+                chunk_id=UUID(cid),
+                user_id=UUID(str(row["user_id"])) if row.get("user_id") else None,
+                source_type=KnowledgeSourceType(row["source_type"]),
+                source_id=row.get("source_id"),
+                category=str(row["category"]),
+                title=row.get("title"),
+                content=str(row["content"]),
+                metadata=row.get("metadata") if isinstance(row.get("metadata"), dict) else {},
+                is_verified=bool(row.get("is_verified", False)),
+                dense_rank=d_rank,
+                sparse_rank=s_rank,
+                rrf_score=rrf,
+                rerank_score=rrf,
+                updated_at=updated_dt,
+            )
+            fused.append((-rrf, not chunk.is_verified, -updated_dt.timestamp(), cid, chunk))
+        fused.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        return [item[4] for item in fused[:clamped_limit]]
+
+    async def list_knowledge_chunks_by_ids(
+        self, user: AuthenticatedUser, chunk_ids: list[UUID]
+    ) -> list[KnowledgeChunkResponse]:
+        if not chunk_ids:
+            return []
+        wanted = set(chunk_ids)
+        out: list[KnowledgeChunkResponse] = []
+        for (uid, _, _), row in self.knowledge_chunks.items():
+            if UUID(str(row["id"])) not in wanted:
+                continue
+            if (uid is None and row.get("is_verified")) or uid == user.user_id:
+                out.append(_row_to_knowledge_chunk(row))
+        return out
+
+    async def get_or_create_mentor_session(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID,
+        submission_id: UUID | None = None,
+        start_new_session: bool = False,
+    ) -> MentorSessionResponse:
+        now = datetime.now(UTC)
+        if start_new_session:
+            for sid, sess in list(self.mentor_sessions.items()):
+                if (
+                    sess.user_id == user.user_id
+                    and sess.problem_id == problem_id
+                    and sess.status == MentorSessionStatus.ACTIVE
+                ):
+                    self.mentor_sessions[sid] = sess.model_copy(
+                        update={"status": MentorSessionStatus.ABANDONED, "updated_at": now}
+                    )
+        else:
+            for sid, sess in list(self.mentor_sessions.items()):
+                if (
+                    sess.user_id == user.user_id
+                    and sess.problem_id == problem_id
+                    and sess.status == MentorSessionStatus.ACTIVE
+                ):
+                    if submission_id is not None and sess.submission_id != submission_id:
+                        updated = sess.model_copy(
+                            update={"submission_id": submission_id, "updated_at": now}
+                        )
+                        self.mentor_sessions[sid] = updated
+                        return updated
+                    return sess
+
+        session = MentorSessionResponse(
+            id=uuid4(),
+            user_id=user.user_id,
+            problem_id=problem_id,
+            submission_id=submission_id,
+            current_hint_level=1,
+            status=MentorSessionStatus.ACTIVE,
+            created_at=now,
+            updated_at=now,
+        )
+        self.mentor_sessions[session.id] = session
+        return session
+
+    async def get_mentor_session(
+        self, user: AuthenticatedUser, session_id: UUID
+    ) -> MentorSessionResponse | None:
+        sess = self.mentor_sessions.get(session_id)
+        if sess is None or sess.user_id != user.user_id:
+            return None
+        return sess
+
+    async def list_mentor_sessions(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None = None,
+        status_value: MentorSessionStatus | None = None,
+        limit: int = 20,
+    ) -> tuple[list[MentorSessionResponse], int]:
+        rows = [
+            s
+            for s in self.mentor_sessions.values()
+            if s.user_id == user.user_id
+            and (problem_id is None or s.problem_id == problem_id)
+            and (status_value is None or s.status == status_value)
+        ]
+        rows.sort(key=lambda s: s.updated_at, reverse=True)
+        return rows[: max(1, min(limit, 100))], len(rows)
+
+    async def update_mentor_session_status(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        status_value: MentorSessionStatus,
+    ) -> MentorSessionResponse | None:
+        sess = self.mentor_sessions.get(session_id)
+        if sess is None or sess.user_id != user.user_id:
+            return None
+        updated = sess.model_copy(update={"status": status_value, "updated_at": datetime.now(UTC)})
+        self.mentor_sessions[session_id] = updated
+        return updated
+
+    async def append_mentor_turn(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        expected_hint_level: int | None,
+        advance_level: bool,
+        question_preview: str | None,
+        response_payload: dict[str, Any],
+        cited_chunk_ids: list[UUID],
+        idempotency_key: UUID | None,
+        model_version: str | None,
+        prompt_version: str | None,
+        latency_ms: int | None,
+    ) -> MentorTurnResult:
+        sess = self.mentor_sessions.get(session_id)
+        if sess is None or sess.user_id != user.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Mentor session not found.",
+            )
+        if sess.status != MentorSessionStatus.ACTIVE:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Mentor session is no longer active.",
+            )
+
+        if idempotency_key is not None:
+            for msg in self.mentor_messages:
+                if (
+                    msg.session_id == session_id
+                    and msg.role == MentorMessageRole.MENTOR
+                    and msg.idempotency_key == idempotency_key
+                ):
+                    return MentorTurnResult(
+                        session=sess,
+                        mentor_message=msg,
+                        idempotent_replay=True,
+                    )
+
+        if expected_hint_level is not None and sess.current_hint_level != expected_hint_level:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Mentor session state changed concurrently. Refresh and retry.",
+            )
+
+        has_mentor_msg = any(
+            m.session_id == session_id and m.role == MentorMessageRole.MENTOR
+            for m in self.mentor_messages
+        )
+        if not has_mentor_msg:
+            target_level = 1
+        elif advance_level:
+            target_level = min(sess.current_hint_level + 1, 5)
+        else:
+            target_level = sess.current_hint_level
+
+        now = datetime.now(UTC)
+        clean_question = (question_preview or "").strip()[:1000] or None
+        if clean_question is not None:
+            self.mentor_messages.append(
+                MentorMessageResponse(
+                    id=uuid4(),
+                    session_id=session_id,
+                    user_id=user.user_id,
+                    role=MentorMessageRole.USER,
+                    hint_level=target_level,
+                    question_preview=clean_question,
+                    response_payload={},
+                    cited_chunk_ids=[],
+                    idempotency_key=None,
+                    model_version=None,
+                    prompt_version=None,
+                    latency_ms=None,
+                    created_at=now,
+                )
+            )
+
+        updated_sess = sess.model_copy(
+            update={"current_hint_level": target_level, "updated_at": now}
+        )
+        self.mentor_sessions[session_id] = updated_sess
+
+        mentor_msg = MentorMessageResponse(
+            id=uuid4(),
+            session_id=session_id,
+            user_id=user.user_id,
+            role=MentorMessageRole.MENTOR,
+            hint_level=target_level,
+            question_preview=None,
+            response_payload=dict(response_payload),
+            cited_chunk_ids=list(cited_chunk_ids),
+            idempotency_key=idempotency_key,
+            model_version=model_version,
+            prompt_version=prompt_version,
+            latency_ms=latency_ms,
+            created_at=now,
+        )
+        self.mentor_messages.append(mentor_msg)
+        return MentorTurnResult(session=updated_sess, mentor_message=mentor_msg)
+
+    async def list_mentor_messages(
+        self, user: AuthenticatedUser, *, session_id: UUID
+    ) -> list[MentorMessageResponse]:
+        msgs = [
+            m
+            for m in self.mentor_messages
+            if m.session_id == session_id and m.user_id == user.user_id
+        ]
+        msgs.sort(key=lambda m: m.created_at)
+        return msgs
+
+    async def count_user_mentor_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
+        return sum(
+            1
+            for m in self.mentor_messages
+            if m.user_id == user.user_id
+            and m.role == MentorMessageRole.MENTOR
+            and m.created_at >= since
+            and m.model_version != "deterministic-fallback"
+        )
+
+    async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
+        llm_calls = await self.count_user_llm_calls_since(user, since)
+        mentor_calls = await self.count_user_mentor_calls_since(user, since)
+        return llm_calls + mentor_calls

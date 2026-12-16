@@ -1345,28 +1345,28 @@ Do not begin all tickets in parallel. Complete dependencies and validate each mi
 
 The improved Trackwise MVP can be considered ready for a controlled user test when all of the following are true:
 
-- [ ] A user can sign in and their data is isolated from other users.
-- [ ] The app can store a reliable problem and attempt history.
-- [ ] Sync/import is duplicate-safe and its limitations are visible.
-- [ ] Accepted and unsuccessful outcomes are represented where source data permits.
-- [ ] A user can record independent/assisted status, confidence, and assistance used.
-- [ ] A code analysis can be requested and is tied to the exact submission.
-- [ ] Analysis findings distinguish observed evidence from uncertain hypotheses.
-- [ ] Repeated mistake patterns are tracked without overreacting to one event.
-- [ ] Problem status and concept mastery are separate.
-- [ ] Concept state includes Unknown/Insufficient Evidence.
-- [ ] Recommendations choose among retry, concept revision, transfer practice, and explanation practice.
-- [ ] A confident independent solve is not automatically assigned unnecessary repetition.
-- [ ] The workout page can start, complete, skip, or defer actions.
-- [ ] Users can understand why each recommendation was made.
-- [ ] The mentor uses progressive hints and enforces hint level on the backend.
-- [ ] RAG retrieval is user-scoped and does not treat retrieved content as instructions.
-- [ ] Private data is protected by RLS and tested for cross-user leakage.
-- [ ] AI failures do not discard underlying user activity.
-- [ ] Core rules, permissions, sync behaviour, and AI guardrails have automated tests.
-- [ ] A small evaluation set exists for analysis, retrieval, and recommendation quality.
-- [ ] Deployment secrets are server-side and `.env.example` is documented.
-- [ ] Documentation accurately describes implemented features and known limitations.
+- [x] A user can sign in and their data is isolated from other users. *(Verified via FastAPI JWT tests and live Supabase Cloud RLS suite `test_rls_cloud_sprint5.py`.)*
+- [x] The app can store a reliable problem and attempt history.
+- [x] Sync/import is duplicate-safe and its limitations are visible.
+- [x] Accepted and unsuccessful outcomes are represented where source data permits.
+- [x] A user can record independent/assisted status, confidence, and assistance used.
+- [x] A code analysis can be requested and is tied to the exact submission.
+- [x] Analysis findings distinguish observed evidence from uncertain hypotheses.
+- [x] Repeated mistake patterns are tracked without overreacting to one event.
+- [x] Problem status and concept mastery are separate.
+- [x] Concept state includes Unknown/Insufficient Evidence.
+- [x] Recommendations choose among retry, concept revision, transfer practice, and explanation practice.
+- [x] A confident independent solve is not automatically assigned unnecessary repetition.
+- [x] The workout page can start, complete, skip, or defer actions.
+- [x] Users can understand why each recommendation was made.
+- [x] The mentor uses progressive hints and enforces hint level on the backend.
+- [x] RAG retrieval is user-scoped and does not treat retrieved content as instructions.
+- [x] Private data is protected by RLS and tested for cross-user leakage. *(Verified on live Supabase Cloud via `test_rls_cloud_sprint5.py` after `0009_mentor_sessions.sql` deployment; local Docker Supabase RLS test remains skipped without local stack.)*
+- [x] AI failures do not discard underlying user activity.
+- [x] Core rules, permissions, sync behaviour, and AI guardrails have automated tests.
+- [x] A small evaluation set exists for analysis, retrieval, and recommendation quality.
+- [x] Deployment secrets are server-side and `.env.example` is documented.
+- [x] Documentation accurately describes implemented features and known limitations.
 
 ---
 

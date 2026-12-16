@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/components/ui/app-shell";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { ManualSubmissionForm } from "@/components/manual-submission-form";
+import { MentorDrawer } from "@/components/mentor-drawer";
 import { ReflectionForm } from "@/components/reflection-form";
 import { OutcomeBadge, ProblemStatusBadge } from "@/components/status-badge";
 import { apiFetch } from "@/lib/api";
@@ -101,17 +102,25 @@ export default async function ProblemDetailPage({
                 </div>
               </div>
 
-              {problem.external_url ? (
-                <a
-                  href={problem.external_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
-                >
-                  <span>Open on platform</span>
-                  <ArrowSquareOut size={15} aria-hidden="true" />
-                </a>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <MentorDrawer
+                  accessToken={session.access_token}
+                  problemId={problem.id}
+                  problemTitle={problem.title}
+                  submissionId={submissions[0]?.id ?? null}
+                />
+                {problem.external_url ? (
+                  <a
+                    href={problem.external_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                  >
+                    <span>Open on platform</span>
+                    <ArrowSquareOut size={15} aria-hidden="true" />
+                  </a>
+                ) : null}
+              </div>
             </section>
 
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">

@@ -2,14 +2,14 @@
 
 An adaptive coding intelligence and interview-readiness platform that learns from problem-solving history, detects recurring mistake patterns, separates problem status from concept mastery, and recommends evidence-backed practice.
 
-> **Current repository state:** Sprints 1 and 2 (`supabase/` migrations `0001`–`0005`, `backend/` FastAPI + Tree-sitter C++ Option C AST analysis + LeetCode public GraphQL metadata sync, and `frontend/` catalogue/sync/analysis/mistake-memory views) are implemented on `feature/sprint-2-cpp-analysis`; see [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md) for the consolidated product specification, [docs/implementation.md](./docs/implementation.md) for the 7-sprint implementation plan (next: Sprint 3 Mastery & Recommendations), and [docs/engineering/ARCHITECTURE_DECISIONS.md](./docs/engineering/ARCHITECTURE_DECISIONS.md) for architectural decisions.
+> **Current repository state:** Sprints 1–5 (`supabase/` migrations `0001`–`0009`, `backend/` FastAPI + Tree-sitter C++ AST analysis + Mastery Engine + Adaptive Workout + `768d` Gemini Embeddings/`pgvector` Hybrid RAG + Personalised AI Mentor, and `frontend/` catalogue/dashboard/workout/submissions/mistakes/analytics/Mentor Drawer) are implemented through the MVP Gate; see [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md) for the consolidated product specification, [docs/implementation.md](./docs/implementation.md) for the 7-sprint implementation plan (next: Sprint 6 Extension & Interview Readiness), and [docs/engineering/ARCHITECTURE_DECISIONS.md](./docs/engineering/ARCHITECTURE_DECISIONS.md) for architectural decisions.
 
 ## Architecture Overview
 
-- **`frontend/`**: Next.js 15 + TypeScript web application (`npm`, Tailwind v4, customized UI primitives, Motion, Phosphor Icons, Geist / Geist Mono).
-- **`backend/`**: Python 3.13 + FastAPI modular analysis (`tree-sitter` / `tree-sitter-cpp` C++ AST rules, Option C transient inspection, recurrence state machine), ingestion, and auth service (`uv`, Ruff, Pytest).
+- **`frontend/`**: Next.js 15 + TypeScript web application (`npm`, Tailwind v4, customized UI primitives, Motion, Phosphor Icons, Geist / Geist Mono), including the accessible native `<dialog>` AI Mentor Drawer on `/problems/[id]` and `/submissions/[id]`.
+- **`backend/`**: Python 3.13 + FastAPI modular analysis (`tree-sitter-cpp` AST rules, Option C transient inspection), deterministic mastery/workout engine, `768d` Gemini embedding indexer, Hybrid RAG RRF retriever, and progressive Level `1–5` AI Mentor guardrails (`uv`, Ruff, Pytest).
 - **`extension/`**: Chrome Manifest V3 side-panel client (`npm`, TypeScript/React) — planned for Sprint 6 (currently contains [extension/AGENTS.md](./extension/AGENTS.md) only).
-- **`supabase/`**: PostgreSQL schema, Row-Level Security (RLS), and Auth (`supabase/migrations/0001_profiles_and_auth.sql`–`0005_analyses_and_mistakes.sql`, plus pgTAP tests `0001_rls_isolation.sql` & `0002_sprint2_rls_isolation.sql`); `pgvector` retrieval storage is planned for Sprint 4 and is not currently enabled.
+- **`supabase/`**: PostgreSQL schema, Row-Level Security (RLS), `pgvector` (`VECTOR(768)` + HNSW + GIN FTS + Hybrid RRF RPC), and Auth (`supabase/migrations/0001_profiles_and_auth.sql`–`0009_mentor_sessions.sql`, plus pgTAP tests `0001`–`0003`).
 
 ## Prerequisites
 
@@ -101,7 +101,9 @@ npm run dev
 
 ## Database Setup (Supabase Cloud vs. Local)
 
-- **Default architecture (Supabase Cloud):** Trackwise uses Supabase PostgreSQL + Auth + RLS (`supabase/migrations/0001_profiles_and_auth.sql` through `0006_mastery_and_recommendations.sql`). `pgvector` is planned for Sprint 4 (`knowledge_chunks` in [docs/implementation.md](./docs/implementation.md)) and is not currently enabled. Running against your configured Supabase Cloud project in `.env` keeps auth, JWT validation, and RLS identical to production without duplicating PostgreSQL, GoTrue, PostgREST, and Kong containers inside `docker-compose.yml`.
+- **Default architecture (Supabase Cloud):** Trackwise uses Supabase PostgreSQL + Auth + RLS + `pgvector` (`supabase/migrations/0001_profiles_and_auth.sql` through `0009_mentor_sessions.sql`). Running against your configured Supabase Cloud project in `.env` keeps auth, JWT validation, `pgvector` retrieval, and RLS identical to production without duplicating PostgreSQL, GoTrue, PostgREST, and Kong containers inside `docker-compose.yml`. Optional live Cloud verification flags in `backend/tests/test_rls_cloud_sprint5.py`:
+  - `TRACKWISE_RUN_CLOUD_READONLY_TESTS=1 uv run pytest -v tests/test_rls_cloud_sprint5.py -k readonly` (zero writes; checks anon denial + curated `hybrid_search_knowledge_chunks`)
+  - `TRACKWISE_RUN_CLOUD_DB_TESTS=1 uv run pytest -v tests/test_rls_cloud_sprint5.py` (creates & cleans up ephemeral test users in `finally` to test live Cloud RLS, concurrency, idempotency, and quotas)
 - **Reproducible local database & RLS testing (`Supabase CLI`):** Local CLI config is initialized in [supabase/config.jsonc](./supabase/config.jsonc) (do not re-run `supabase init --force` or overwrite committed migrations in `supabase/migrations/`):
   ```bash
   # Start local Supabase stack (applies migrations 0001-0006 cleanly)

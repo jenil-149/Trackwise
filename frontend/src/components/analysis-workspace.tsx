@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { useId, useState } from "react";
 import { LlmFeedbackPanel } from "@/components/llm-feedback-panel";
+import { MentorDrawer } from "@/components/mentor-drawer";
 import { MistakeStatusBadge, OutcomeBadge, SeverityBadge } from "@/components/status-badge";
 import { apiFetch } from "@/lib/api";
 import type {
@@ -220,7 +221,17 @@ export function AnalysisWorkspace({
               mistakes.
             </p>
           </div>
-          <OutcomeBadge outcome={initialData.submission.outcome} />
+          <div className="flex flex-wrap items-center gap-2">
+            <OutcomeBadge outcome={initialData.submission.outcome} />
+            <MentorDrawer
+              accessToken={accessToken}
+              problemId={initialData.submission.problem_id}
+              submissionId={initialData.submission.id}
+              initialSourceCode={sourceCode}
+              initialLanguage={language}
+              triggerLabel="AI Mentor"
+            />
+          </div>
         </div>
 
         <div

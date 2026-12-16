@@ -119,10 +119,10 @@ def run_transient_analysis(*, language: str, source_code: str, max_bytes: int) -
 
 ---
 
-### Sprint 4 — Knowledge Chunks, Gemini Embeddings (`768d`) & pgvector *(Implemented — `feature/sprint-4-knowledge-chunks-pgvector`)*
+### Sprint 4 — Knowledge Chunks, Gemini Embeddings (`768d`) & pgvector *(Merged to `main`)*
 **PRD Refs:** Phase 4 (Data/Indexing), Section 9  
 **Delivered:**
-- **Database ([`0007_knowledge_chunks_pgvector.sql`](../supabase/migrations/0007_knowledge_chunks_pgvector.sql)):** Enables `pgvector`, creates `knowledge_chunks` with `VECTOR(768)`, generated `fts` `TSVECTOR`, `knowledge_chunks_dedup_idx`, `GIN (fts)` & `hnsw (embedding vector_cosine_ops)` indexes, strict owner-scoped RLS, and transactional `upsert_user_knowledge_chunks` / service-role `upsert_curated_knowledge_chunks` RPCs.
+- **Database ([`0007_knowledge_chunks_pgvector.sql`](../supabase/migrations/0007_knowledge_chunks_pgvector.sql), [`0008_fix_vector_search_path.sql`](../supabase/migrations/0008_fix_vector_search_path.sql)):** Enables `pgvector`, creates `knowledge_chunks` with `VECTOR(768)`, generated `fts` `TSVECTOR`, `knowledge_chunks_dedup_idx`, `GIN (fts)` & `hnsw (embedding vector_cosine_ops)` indexes, strict owner-scoped RLS, transactional `upsert_user_knowledge_chunks` / service-role `upsert_curated_knowledge_chunks` RPCs, and unquoted `search_path = public, extensions`.
 - **Backend ([`backend/app/rag/`](../backend/app/rag/)):**
   - `chunker.py`: Structured, semantic, error-aware, AST-assisted atomic insight chunks from curated DSA/rubric seed docs, verified AST findings, and aggregated recurring mistakes (zero raw source code persisted).
   - `embeddings.py`: `EmbeddingProvider` + lazy `GeminiEmbeddingProvider` (`gemini-embedding-001`, explicit `768d` + finite + non-zero validation, exponential backoff retries).
@@ -130,24 +130,27 @@ def run_transient_analysis(*, language: str, source_code: str, max_bytes: int) -
 
 ---
 
-### Sprint 5 — Hybrid RAG Retrieval, Personalised AI Mentor & Guardrails *(MVP Gate)*
+### Sprint 5 — Hybrid RAG Retrieval, Personalised AI Mentor & Guardrails *(MVP Gate Verified on Supabase Cloud — `feature/sprint-5-hybrid-rag-mentor`)*
 **PRD Refs:** Phase 4 (Mentor), `FR-090`–`FR-095`, Sections 15 & 27  
-**Deliverables:**
-- **Database (`0008_mentor_sessions.sql`):** `mentor_sessions` (`current_hint_level` `1..5`), `mentor_messages` (structured JSON summaries + model/prompt version, retention policy).
-- **Backend (`backend/app/mentor/`):**
-  - Hybrid retriever combining `pgvector` cosine similarity + Postgres FTS + mandatory `user_id` pre-filter (plus `is_verified = true` for public docs).
-  - Prompt-injection boundary: untrusted findings/retrieved chunks isolated in data blocks, never instructions.
-  - Server-enforced progressive hint policy (`1–5`), Pydantic output validation, deterministic hint-leakage filter blocking/retrying lower-level algorithm leaks.
-  - Endpoints: `POST /api/v1/mentor/hint`, `POST /api/v1/mentor/review`.
-- **Frontend:** Mentor side-drawer/panel with backend-gated hint levels (`1–5`), source citations, and explicit uncertainty markers.
-- **MVP Gate:** Verify all items in [Trackwise_PRD.md](./Trackwise_PRD.md) Section 27 before starting extension work.
+**Architecture Review:** [sprint-5-architecture-review.md](./sprint-5-architecture-review.md)  
+**Delivered:**
+- **Database ([`0009_mentor_sessions.sql`](../supabase/migrations/0009_mentor_sessions.sql)):** Applied to Supabase Cloud (`pboswzutagzaxtqbbgvs`, `0001`–`0009` in sync). Creates `mentor_sessions` (`current_hint_level` `1..5`, partial unique active session per problem, `UNIQUE (id, user_id)`, covering `problem_id`/`submission_id` FK indexes), `mentor_messages` (composite owner FK, `idempotency_key`, structured JSON summaries + model/prompt version, Option C zero raw code persistence), owner-scoped `TO authenticated` RLS, `SECURITY INVOKER` `hybrid_search_knowledge_chunks` (`vector(768)` with `k=60` RRF, top 25 dense + 25 sparse candidates, ownership inside CTEs, `p_query_embedding IS NULL` sparse fallback), plus atomic `get_or_create_mentor_session` & `append_mentor_turn`.
+- **Backend ([`backend/app/rag/retriever.py`](../backend/app/rag/retriever.py), [`backend/app/mentor/`](../backend/app/mentor/), [`backend/app/storage.py`](../backend/app/storage.py), [`backend/app/main.py`](../backend/app/main.py)):**
+  - `HybridRetriever` with single-call `768d` Gemini query embedding, automatic sparse-only ` OR `-keyword FTS fallback, defense-in-depth ownership/dedup validation, and metadata-aware reranking (`concept_keys`, `active/reopened mistake_patterns`, `problem_id`).
+  - `MentorService`, `GeminiMentorProvider` (lazy `google-genai`), and `policy.py`: per-request nonced prompt-injection delimiters (`[ESCAPED_DELIMITER]`), server-locked `1..5` progression (`+1` or `clarify`), multi-layer solution-leakage detection (Tree-sitter C++ AST + Python/JS/recursive/DP heuristics + false-positive guards, retry once -> deterministic curated fallback), exact request `allowed_chunk_ids` citation allowlist, Option C transient raw-code `bytearray` wiping & redaction, `MENTOR_DAILY_QUOTA_PER_USER=30`, and `COMBINED_AI_DAILY_QUOTA_PER_USER=45` with shared per-minute limiter.
+  - Endpoints: `POST /api/v1/mentor/hint`, `POST /api/v1/mentor/review`, `GET /api/v1/mentor/sessions`, `GET /api/v1/mentor/sessions/{session_id}`, `PATCH /api/v1/mentor/sessions/{session_id}`.
+- **Frontend ([`mentor-drawer.tsx`](../frontend/src/components/mentor-drawer.tsx)):** Accessible native `<dialog>` slide-over Mentor Drawer integrated into `/problems/[id]` and `/submissions/[id]` (`AnalysisWorkspace`), with session restoration, server-gated `Level 1–5` progression, `Clarify`, `New`/`Complete`/`Abandon`, separated evidence vs uncertainty callouts, explicit Option C transient code review consent, and inline `429`/`503`/`409` handling.
+- **Verification & Honest Limitations:**
+  - Unit/API/Eval tests pass cleanly (`86 passed, 3 skipped` default pytest; live Supabase Cloud suite `test_rls_cloud_sprint5.py` `2 passed in 7.38s`; frontend `lint`, `tsc --noEmit`, `40 passed` vitest, `next build` 14/14 routes).
+  - Baseline 10-query RAG eval (`test_rag_evaluation.py`): `hybrid_rerank Recall@5=1.000, Precision@5=0.220, MRR@8=0.950` vs `sparse_only Recall@5=0.900, Precision@5=0.448, MRR@8=0.900` (local in-process latency `~0.9ms` vs measured Cloud RPC `151–234ms` + Gemini embedding `434–470ms`).
+  - Remaining non-blocking notes: `chrome_devtools` MCP could not attach to a running Chrome `DevToolsActivePort` (browser UI tested via Vitest + SSR build while FastAPI E2E ran against Docker backend + Cloud DB); heuristic leakage detection and `bytearray` wiping are best-effort defenses rather than formal proofs; non-blocking Cloud `INFO` advisor notes `mentor_messages_session_owner_fk` composite index.
 
 ---
 
 ### Sprint 6 — Browser Extension (Chrome MV3) & Interview Readiness
 **PRD Refs:** Phase 5 (`FR-100`–`FR-102`) & Phase 6 (Extension, Section 11)  
 **Deliverables:**
-- **Database (`0009_readiness_and_exports.sql`):** `readiness_assessments` covering the 8 PRD 7.11 dimensions (`approach_selection`, `correctness_reasoning`, `complexity_reasoning`, `edge_case_handling`, `code_readability`, `decomposition`, `independence`, `communication`) + `FR-004`/`FR-005` export & deletion endpoints.
+- **Database (`0010_readiness_and_exports.sql`):** `readiness_assessments` covering the 8 PRD 7.11 dimensions (`approach_selection`, `correctness_reasoning`, `complexity_reasoning`, `edge_case_handling`, `code_readability`, `decomposition`, `independence`, `communication`) + `FR-004`/`FR-005` export & deletion endpoints.
 - **Frontend:** Interview Readiness dimension rubric page & account data export/delete in Settings.
 - **Extension (`extension/`):**
   - Chrome MV3 + TypeScript/React + Vite (`package-lock.json`), zero secrets, `chrome.action.onClicked` -> `chrome.sidePanel.open`.
@@ -159,7 +162,7 @@ def run_transient_analysis(*, language: str, source_code: str, max_bytes: int) -
 ### Sprint 7 — Evaluation Harness, Offline ML Baseline & Production Deployment
 **PRD Refs:** Phase 5–6 (Sections 8.3–8.5, 16, 10.4)  
 **Deliverables:**
-- **Database (`0010_model_registry.sql`):** `model_versions` tracking offline `scikit-learn` models, dataset versions, and held-out chronological metrics.
+- **Database (`0011_model_registry.sql`):** `model_versions` tracking offline `scikit-learn` models, dataset versions, and held-out chronological metrics.
 - **Evaluation Harness (`backend/evals/`):** Versioned datasets (Code Analysis, Historical Retrieval, Learning Outcome) measuring per-category Precision/Recall/F1, Retrieval Precision@K/Recall@K/MRR, hint-leakage rate, prompt-injection resistance, and cross-user isolation.
 - **Offline ML & E2E:** `scikit-learn` baseline trained offline on consented chronological splits (must beat Stage 1 rules to activate); Playwright E2E critical-path suite; `deploy-staging.yml` and `deploy-production.yml` (Vercel + Render + Supabase).
 

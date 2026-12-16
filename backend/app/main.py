@@ -32,8 +32,10 @@ from app.learning.orchestrator import (
     recalculate_and_persist_mastery,
     sync_and_build_workout,
 )
+from app.mentor import MentorProvider, MentorService, build_optional_mentor_provider
 from app.rag.embeddings import EmbeddingProvider, GeminiEmbeddingProvider
 from app.rag.indexer import index_analysis_background, index_user_knowledge
+from app.rag.retriever import HybridRetriever, build_optional_embedding_provider
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import (
     AnalyseLlmRequest,
@@ -53,6 +55,14 @@ from app.schemas import (
     LearnerProfileResponse,
     LlmFeedbackResponse,
     MasteryState,
+    MentorHintRequest,
+    MentorReviewRequest,
+    MentorSessionDetailResponse,
+    MentorSessionListResponse,
+    MentorSessionResponse,
+    MentorSessionStatus,
+    MentorSessionUpdateRequest,
+    MentorTurnResponse,
     MistakeListResponse,
     PracticeEventCreate,
     PracticeEventListResponse,
@@ -291,6 +301,18 @@ def _build_embedding_provider(settings: Settings) -> EmbeddingProvider:
         timeout_seconds=settings.embedding_timeout_seconds,
         max_retries=settings.embedding_max_retries,
     )
+
+
+def get_mentor_provider(
+    settings: Settings = Depends(get_settings),  # noqa: B008
+) -> MentorProvider | None:
+    return build_optional_mentor_provider(settings)
+
+
+def get_mentor_embedding_provider(
+    settings: Settings = Depends(get_settings),  # noqa: B008
+) -> EmbeddingProvider | None:
+    return build_optional_embedding_provider(settings)
 
 
 @asynccontextmanager
@@ -1023,6 +1045,167 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 f"failed {summary.failed_count}."
             ),
         )
+
+    def _build_mentor_service(
+        *,
+        store: TrackwiseStore,
+        settings: Settings,
+        mentor_provider: MentorProvider | None,
+        embedding_provider: EmbeddingProvider | None,
+    ) -> MentorService:
+        retriever = HybridRetriever(
+            store,
+            settings=settings,
+            embedding_provider=embedding_provider,
+        )
+        return MentorService(
+            store,
+            settings=settings,
+            retriever=retriever,
+            mentor_provider=mentor_provider,
+            rate_limiter=llm_limiter,
+        )
+
+    @app.post(
+        "/api/v1/mentor/hint",
+        response_model=MentorTurnResponse,
+        tags=["mentor"],
+    )
+    async def request_mentor_hint(
+        payload: MentorHintRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        mentor_provider: Annotated[MentorProvider | None, Depends(get_mentor_provider)],
+        embedding_provider: Annotated[
+            EmbeddingProvider | None, Depends(get_mentor_embedding_provider)
+        ],
+    ) -> MentorTurnResponse:
+        service = _build_mentor_service(
+            store=store,
+            settings=settings,
+            mentor_provider=mentor_provider,
+            embedding_provider=embedding_provider,
+        )
+        return await service.request_hint(
+            user,
+            problem_id=payload.problem_id,
+            submission_id=payload.submission_id,
+            session_id=payload.session_id,
+            question=payload.question,
+            advance_level=payload.advance_level,
+            start_new_session=payload.start_new_session,
+            idempotency_key=payload.idempotency_key,
+        )
+
+    @app.post(
+        "/api/v1/mentor/review",
+        response_model=MentorTurnResponse,
+        tags=["mentor"],
+    )
+    async def request_mentor_review(
+        payload: MentorReviewRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        mentor_provider: Annotated[MentorProvider | None, Depends(get_mentor_provider)],
+        embedding_provider: Annotated[
+            EmbeddingProvider | None, Depends(get_mentor_embedding_provider)
+        ],
+    ) -> MentorTurnResponse:
+        service = _build_mentor_service(
+            store=store,
+            settings=settings,
+            mentor_provider=mentor_provider,
+            embedding_provider=embedding_provider,
+        )
+        return await service.review_code(
+            user,
+            problem_id=payload.problem_id,
+            source_code=payload.source_code,
+            language=payload.language,
+            submission_id=payload.submission_id,
+            session_id=payload.session_id,
+            question=payload.question,
+            consent_confirmed=payload.consent_confirmed,
+            advance_level=payload.advance_level,
+            start_new_session=payload.start_new_session,
+            idempotency_key=payload.idempotency_key,
+        )
+
+    @app.get(
+        "/api/v1/mentor/sessions",
+        response_model=MentorSessionListResponse,
+        tags=["mentor"],
+    )
+    async def list_mentor_sessions(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        problem_id: UUID | None = None,
+        status_filter: Annotated[MentorSessionStatus | None, Query(alias="status")] = None,
+        limit: int = Query(default=20, ge=1, le=100),
+    ) -> MentorSessionListResponse:
+        items, total = await store.list_mentor_sessions(
+            user,
+            problem_id=problem_id,
+            status_value=status_filter,
+            limit=limit,
+        )
+        return MentorSessionListResponse(items=items, total=total)
+
+    @app.get(
+        "/api/v1/mentor/sessions/{session_id}",
+        response_model=MentorSessionDetailResponse,
+        tags=["mentor"],
+    )
+    async def get_mentor_session_detail(
+        session_id: UUID,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> MentorSessionDetailResponse:
+        session = await store.get_mentor_session(user, session_id)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Mentor session not found.",
+            )
+        messages = await store.list_mentor_messages(user, session_id=session.id)
+        cited_ids: list[UUID] = []
+        seen_cids: set[UUID] = set()
+        for msg in messages:
+            for cid in msg.cited_chunk_ids:
+                if cid not in seen_cids:
+                    seen_cids.add(cid)
+                    cited_ids.append(cid)
+        citations = await store.list_knowledge_chunks_by_ids(user, cited_ids)
+        return MentorSessionDetailResponse(
+            session=session,
+            messages=messages,
+            citations=citations,
+        )
+
+    @app.patch(
+        "/api/v1/mentor/sessions/{session_id}",
+        response_model=MentorSessionResponse,
+        tags=["mentor"],
+    )
+    async def update_mentor_session(
+        session_id: UUID,
+        payload: MentorSessionUpdateRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> MentorSessionResponse:
+        updated = await store.update_mentor_session_status(
+            user,
+            session_id=session_id,
+            status_value=payload.status,
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Mentor session not found.",
+            )
+        return updated
 
     return app
 

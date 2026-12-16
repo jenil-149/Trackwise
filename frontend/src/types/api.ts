@@ -411,3 +411,110 @@ export interface AnalyticsResponse {
   recommendation_outcomes: Record<string, number>;
   daily_series: AnalyticsDailyPoint[];
 }
+
+export type MentorSessionStatus = "active" | "completed" | "abandoned";
+export type MentorMessageRole = "user" | "mentor";
+export type MentorEvidenceSourceType =
+  | "knowledge_chunk"
+  | "submission_analysis"
+  | "mistake_pattern"
+  | "concept_mastery";
+
+export interface MentorEvidenceItem {
+  source_type: MentorEvidenceSourceType;
+  source_id: string;
+  label: string;
+  excerpt: string;
+}
+
+export interface MentorGuardrailFlags {
+  leakage_blocked_and_rewritten: boolean;
+  sparse_only_retrieval: boolean;
+  degraded_fallback: boolean;
+  unverified_citations_stripped: boolean;
+}
+
+export interface MentorTurnResponse {
+  session_id: string;
+  message_id: string;
+  problem_id: string;
+  submission_id?: string | null;
+  hint_level: number;
+  max_hint_level: number;
+  summary: string;
+  hint: string;
+  evidence: MentorEvidenceItem[];
+  uncertainties: string[];
+  next_step_question: string;
+  solution_revealed: boolean;
+  guardrail_flags: MentorGuardrailFlags;
+  model_version: string;
+  prompt_version: string;
+  latency_ms: number;
+  idempotent_replay: boolean;
+}
+
+export interface MentorSessionResponse {
+  id: string;
+  user_id: string;
+  problem_id: string;
+  submission_id?: string | null;
+  current_hint_level: number;
+  status: MentorSessionStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MentorMessagePayload {
+  summary?: string;
+  hint?: string;
+  evidence?: MentorEvidenceItem[];
+  uncertainties?: string[];
+  next_step_question?: string;
+  solution_revealed?: boolean;
+  guardrail_flags?: Partial<MentorGuardrailFlags>;
+}
+
+export interface MentorMessageResponse {
+  id: string;
+  session_id: string;
+  user_id: string;
+  role: MentorMessageRole;
+  hint_level: number;
+  question_preview?: string | null;
+  response_payload: MentorMessagePayload;
+  cited_chunk_ids: string[];
+  idempotency_key?: string | null;
+  model_version?: string | null;
+  prompt_version?: string | null;
+  latency_ms?: number | null;
+  created_at: string;
+}
+
+export interface MentorSessionListResponse {
+  items: MentorSessionResponse[];
+  total: number;
+}
+
+export interface KnowledgeChunkResponse {
+  id: string;
+  user_id?: string | null;
+  source_type: "dsa_curated" | "interview_rubric" | "verified_finding" | "aggregated_mistake";
+  source_id?: string | null;
+  category: string;
+  title?: string | null;
+  content: string;
+  content_hash: string;
+  metadata: Record<string, unknown>;
+  embedding_model: string;
+  embedding_version: string;
+  is_verified: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MentorSessionDetailResponse {
+  session: MentorSessionResponse;
+  messages: MentorMessageResponse[];
+  citations: KnowledgeChunkResponse[];
+}

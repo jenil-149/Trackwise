@@ -656,4 +656,152 @@ class KnowledgeIndexResponse(BaseModel):
     message: str
 
 
+class MentorSessionStatus(StrEnum):
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    ABANDONED = "abandoned"
+
+
+class MentorMessageRole(StrEnum):
+    USER = "user"
+    MENTOR = "mentor"
+
+
+class MentorEvidenceSourceType(StrEnum):
+    KNOWLEDGE_CHUNK = "knowledge_chunk"
+    SUBMISSION_ANALYSIS = "submission_analysis"
+    MISTAKE_PATTERN = "mistake_pattern"
+    CONCEPT_MASTERY = "concept_mastery"
+
+
+class MentorEvidenceItem(BaseModel):
+    source_type: MentorEvidenceSourceType
+    source_id: str
+    label: str = Field(min_length=1, max_length=240)
+    excerpt: str = Field(min_length=1, max_length=600)
+
+
+class MentorGuardrailFlags(BaseModel):
+    leakage_blocked_and_rewritten: bool = False
+    sparse_only_retrieval: bool = False
+    degraded_fallback: bool = False
+    unverified_citations_stripped: bool = False
+
+
+class HybridRetrievedChunk(BaseModel):
+    chunk_id: UUID
+    user_id: UUID | None = None
+    source_type: KnowledgeSourceType
+    source_id: str | None = None
+    category: str
+    title: str | None = None
+    content: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    is_verified: bool
+    dense_rank: int | None = None
+    sparse_rank: int | None = None
+    rrf_score: float
+    rerank_score: float = 0.0
+    updated_at: datetime
+
+
+class MentorSessionResponse(BaseModel):
+    id: UUID
+    user_id: UUID
+    problem_id: UUID
+    submission_id: UUID | None = None
+    current_hint_level: int = Field(ge=1, le=5)
+    status: MentorSessionStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class MentorMessageResponse(BaseModel):
+    id: UUID
+    session_id: UUID
+    user_id: UUID
+    role: MentorMessageRole
+    hint_level: int = Field(ge=1, le=5)
+    question_preview: str | None = None
+    response_payload: dict[str, Any] = Field(default_factory=dict)
+    cited_chunk_ids: list[UUID] = Field(default_factory=list)
+    idempotency_key: UUID | None = None
+    model_version: str | None = None
+    prompt_version: str | None = None
+    latency_ms: int | None = None
+    created_at: datetime
+
+
+class MentorTurnResult(BaseModel):
+    session: MentorSessionResponse
+    mentor_message: MentorMessageResponse
+    idempotent_replay: bool = False
+
+
+class MentorTurnResponse(BaseModel):
+    """Canonical Mentor turn response returned by /api/v1/mentor/hint and /review."""
+
+    session_id: UUID
+    message_id: UUID
+    problem_id: UUID
+    submission_id: UUID | None = None
+    hint_level: int = Field(ge=1, le=5)
+    max_hint_level: int = 5
+    summary: str
+    hint: str
+    evidence: list[MentorEvidenceItem] = Field(default_factory=list)
+    uncertainties: list[str] = Field(default_factory=list)
+    next_step_question: str
+    solution_revealed: bool = False
+    guardrail_flags: MentorGuardrailFlags = Field(default_factory=MentorGuardrailFlags)
+    model_version: str
+    prompt_version: str = "mentor-v1"
+    latency_ms: int = 0
+    idempotent_replay: bool = False
+
+
+class MentorHintRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    problem_id: UUID
+    submission_id: UUID | None = None
+    session_id: UUID | None = None
+    question: str | None = Field(default=None, max_length=1000)
+    advance_level: bool = True
+    start_new_session: bool = False
+    idempotency_key: UUID | None = None
+
+
+class MentorReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    problem_id: UUID
+    submission_id: UUID | None = None
+    session_id: UUID | None = None
+    source_code: str = Field(min_length=1, max_length=65_536)
+    language: str = Field(default="cpp", min_length=1, max_length=32)
+    question: str | None = Field(default=None, max_length=1000)
+    consent_confirmed: Literal[True]
+    advance_level: bool = True
+    start_new_session: bool = False
+    idempotency_key: UUID | None = None
+
+
+class MentorSessionUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal[MentorSessionStatus.COMPLETED, MentorSessionStatus.ABANDONED]
+
+
+class MentorSessionListResponse(BaseModel):
+    items: list[MentorSessionResponse]
+    total: int
+
+
+class MentorSessionDetailResponse(BaseModel):
+    session: MentorSessionResponse
+    messages: list[MentorMessageResponse]
+    citations: list[KnowledgeChunkResponse] = Field(default_factory=list)
+
+
 SubmissionAnalysisHistoryResponse.model_rebuild()

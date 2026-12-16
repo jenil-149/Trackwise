@@ -36,6 +36,14 @@ def is_llm_configured(settings: "Settings") -> bool:
     )
 
 
+def is_embedding_configured(settings: "Settings") -> bool:
+    """Return True when Gemini embeddings are enabled and configured."""
+    return settings.embedding_provider.strip().lower() in {
+        "google",
+        "gemini",
+    } and is_configured(settings.gemini_api_key)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=_DEFAULT_ENV_FILES,
@@ -66,6 +74,16 @@ class Settings(BaseSettings):
     llm_rate_limit_per_minute: int = 5
     llm_daily_quota_per_user: int = 20
     leetcode_tag_enrichment_max_per_sync: int = 10
+
+    # Sprint 4 Knowledge Chunks & Gemini Embeddings (768d)
+    embedding_provider: str = "google"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimension: int = 768
+    embedding_version: str = "emb-v1"
+    embedding_timeout_seconds: float = 12.0
+    embedding_batch_size: int = 20
+    embedding_max_retries: int = 3
+    embedding_rate_limit_per_minute: int = 6
 
     @property
     def cors_origins(self) -> list[str]:

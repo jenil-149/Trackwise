@@ -119,42 +119,14 @@ def run_transient_analysis(*, language: str, source_code: str, max_bytes: int) -
 
 ---
 
-### Sprint 4 — Knowledge Chunks, Gemini Embeddings (`768d`) & pgvector
+### Sprint 4 — Knowledge Chunks, Gemini Embeddings (`768d`) & pgvector *(Implemented — `feature/sprint-4-knowledge-chunks-pgvector`)*
 **PRD Refs:** Phase 4 (Data/Indexing), Section 9  
-**Deliverables:**
-- **Database (`0007_knowledge_chunks_pgvector.sql`):**
-  ```sql
-  CREATE EXTENSION IF NOT EXISTS vector;
-
-  CREATE TABLE knowledge_chunks (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
-      source_type TEXT NOT NULL, -- 'dsa_curated' | 'interview_rubric' | 'aggregated_mistake' | 'verified_finding'
-      source_id TEXT,
-      category TEXT NOT NULL,
-      title TEXT,
-      content TEXT NOT NULL,
-      content_hash TEXT NOT NULL,
-      embedding VECTOR(768) NOT NULL,
-      fts TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || content)) STORED,
-      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-      embedding_model TEXT NOT NULL,
-      embedding_version TEXT NOT NULL,
-      is_verified BOOLEAN NOT NULL DEFAULT FALSE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  );
-
-  CREATE UNIQUE INDEX knowledge_chunks_dedup_idx
-      ON knowledge_chunks (coalesce(user_id, '00000000-0000-0000-0000-000000000000'::uuid), source_type, content_hash);
-  CREATE INDEX knowledge_chunks_user_cat_idx ON knowledge_chunks (user_id, category);
-  CREATE INDEX knowledge_chunks_fts_idx ON knowledge_chunks USING GIN (fts);
-  CREATE INDEX knowledge_chunks_embedding_idx ON knowledge_chunks USING hnsw (embedding vector_cosine_ops);
-  ```
-  - Strict RLS: `SELECT` allows `(user_id IS NULL AND is_verified = true) OR ((select auth.uid()) = user_id)`; mutations strictly owner-scoped.
-- **Backend (`backend/app/rag/`):**
-  - `EmbeddingProvider` adapter using `gemini-embedding-001` requesting `output_dimensionality=768`, asserting `len(vector) == 768` before persistence.
-  - Async background task generating chunks exclusively from **curated DSA/interview docs**, **structured findings**, and **aggregated recurring mistake summaries** (deduplicated via `content_hash` + aggregation logic; never raw code, never raw chat; re-embed CLI command for model upgrades).
+**Delivered:**
+- **Database ([`0007_knowledge_chunks_pgvector.sql`](../supabase/migrations/0007_knowledge_chunks_pgvector.sql)):** Enables `pgvector`, creates `knowledge_chunks` with `VECTOR(768)`, generated `fts` `TSVECTOR`, `knowledge_chunks_dedup_idx`, `GIN (fts)` & `hnsw (embedding vector_cosine_ops)` indexes, strict owner-scoped RLS, and transactional `upsert_user_knowledge_chunks` / service-role `upsert_curated_knowledge_chunks` RPCs.
+- **Backend ([`backend/app/rag/`](../backend/app/rag/)):**
+  - `chunker.py`: Structured, semantic, error-aware, AST-assisted atomic insight chunks from curated DSA/rubric seed docs, verified AST findings, and aggregated recurring mistakes (zero raw source code persisted).
+  - `embeddings.py`: `EmbeddingProvider` + lazy `GeminiEmbeddingProvider` (`gemini-embedding-001`, explicit `768d` + finite + non-zero validation, exponential backoff retries).
+  - `indexer.py` & `reindex.py`: `content_hash` + model/version deduplication, `BackgroundTasks` async hook on `POST /api/v1/submissions/{id}/analyse`, user-scoped `GET /api/v1/knowledge/chunks` & `POST /api/v1/knowledge/index`, and CLI seed/re-embed (`uv run python -m app.rag.reindex --curated-only`).
 
 ---
 

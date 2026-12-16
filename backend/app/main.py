@@ -12,7 +12,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -22,15 +22,18 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.analysis import apply_mistake_recurrence, run_transient_analysis
 from app.analysis.pipeline import canonicalize_source_code, utc_now
 from app.analysis.providers.base import LLMProvider
+from app.analysis.providers.llm_gemini import is_gemini_sdk_available
 from app.analysis.types import MistakeStatus
 from app.auth import AuthenticatedUser, get_current_user
-from app.config import Settings, get_settings, is_llm_configured
+from app.config import Settings, get_settings, is_embedding_configured, is_llm_configured
 from app.ingestion import ingest_json_batch, ingest_manual_submission, run_provider_sync
 from app.learning.orchestrator import (
     pull_additional_workout_tasks,
     recalculate_and_persist_mastery,
     sync_and_build_workout,
 )
+from app.rag.embeddings import EmbeddingProvider, GeminiEmbeddingProvider
+from app.rag.indexer import index_analysis_background, index_user_knowledge
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import (
     AnalyseLlmRequest,
@@ -43,6 +46,10 @@ from app.schemas import (
     FeedbackResponse,
     JsonImportRequest,
     JsonImportResponse,
+    KnowledgeChunkListResponse,
+    KnowledgeIndexRequest,
+    KnowledgeIndexResponse,
+    KnowledgeSourceType,
     LearnerProfileResponse,
     LlmFeedbackResponse,
     MasteryState,
@@ -256,6 +263,36 @@ def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider 
     )
 
 
+def _build_embedding_provider(settings: Settings) -> EmbeddingProvider:
+    if not is_embedding_configured(settings):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "message": (
+                    "Optional Gemini embedding provider is disabled or GEMINI_API_KEY "
+                    "is not configured."
+                ),
+                "error_code": "embedding_not_configured",
+            },
+        )
+    if not is_gemini_sdk_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "message": "Optional google-genai SDK is not installed on the backend.",
+                "error_code": "embedding_sdk_unavailable",
+            },
+        )
+    return GeminiEmbeddingProvider(
+        api_key=settings.gemini_api_key,
+        model_version=settings.embedding_model,
+        embedding_version=settings.embedding_version,
+        dimension=settings.embedding_dimension,
+        timeout_seconds=settings.embedding_timeout_seconds,
+        max_retries=settings.embedding_max_retries,
+    )
+
+
 @asynccontextmanager
 async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with httpx.AsyncClient(
@@ -290,6 +327,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     llm_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.llm_rate_limit_per_minute,
+        window_seconds=60,
+    )
+    embedding_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.embedding_rate_limit_per_minute,
         window_seconds=60,
     )
     enrichment_limit = 0 if cfg.backend_env == "test" else cfg.leetcode_tag_enrichment_max_per_sync
@@ -466,6 +507,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def analyse_submission(
         submission_id: UUID,
         payload: AnalyseSubmissionRequest,
+        background_tasks: BackgroundTasks,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> SubmissionAnalysisResponse:
@@ -514,6 +556,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             trigger_source_type="analysis",
             trigger_source_id=created.id,
         )
+
+        if (
+            cfg.backend_env != "test"
+            and is_embedding_configured(cfg)
+            and is_gemini_sdk_available()
+            and artifact.findings
+        ):
+            background_tasks.add_task(
+                index_analysis_background,
+                store=store,
+                provider=_build_embedding_provider(cfg),
+                user=user,
+                analysis=created.model_copy(update={"submission_outcome": submission.outcome}),
+                problem_title=problem.title,
+                concept_keys=[c.key for c in problem.concepts],
+                batch_size=cfg.embedding_batch_size,
+            )
 
         return created.model_copy(
             update={
@@ -905,6 +964,65 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif payload.target_type == "llm_feedback":
             await store.get_llm_feedback(user, payload.target_id)
         return await store.upsert_feedback_label(user, payload)
+
+    @app.get(
+        "/api/v1/knowledge/chunks",
+        response_model=KnowledgeChunkListResponse,
+        tags=["knowledge"],
+    )
+    async def list_knowledge_chunks(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        category: str | None = None,
+        source_type: KnowledgeSourceType | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> KnowledgeChunkListResponse:
+        items, total = await store.list_knowledge_chunks(
+            user,
+            category=category,
+            source_type=source_type,
+            limit=limit,
+            offset=offset,
+        )
+        return KnowledgeChunkListResponse(items=items, total=total, limit=limit, offset=offset)
+
+    @app.post(
+        "/api/v1/knowledge/index",
+        response_model=KnowledgeIndexResponse,
+        tags=["knowledge"],
+    )
+    async def index_knowledge(
+        payload: KnowledgeIndexRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> KnowledgeIndexResponse:
+        embedding_limiter.check_and_record(user.user_id)
+        if payload.submission_id is not None:
+            await store.get_submission(user, payload.submission_id)
+        provider = _build_embedding_provider(cfg)
+        summary = await index_user_knowledge(
+            store=store,
+            provider=provider,
+            user=user,
+            include_analyses=payload.include_analyses,
+            include_mistakes=payload.include_mistakes,
+            submission_id=payload.submission_id,
+            batch_size=cfg.embedding_batch_size,
+        )
+        return KnowledgeIndexResponse(
+            status="completed" if summary.failed_count == 0 else "partial_failure",
+            indexed_count=summary.indexed_count,
+            skipped_existing_count=summary.skipped_existing_count,
+            failed_count=summary.failed_count,
+            embedding_model=provider.model_version,
+            embedding_dimension=provider.dimension,
+            message=(
+                f"Indexed {summary.indexed_count} chunk(s), "
+                f"skipped {summary.skipped_existing_count} unchanged, "
+                f"failed {summary.failed_count}."
+            ),
+        )
 
     return app
 

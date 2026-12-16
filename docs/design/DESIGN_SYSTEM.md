@@ -10,51 +10,59 @@ Trackwise is an adaptive coding intelligence workspace. Its visual language is b
 
 1. **Tonal Surface Layering (No Heavy Shadows):** Depth comes from subtle tonal steps between canvas (`--bg`), primary surface (`--surface`), and recessed/code surfaces (`--surface-muted`), framed by crisp `1px` hairline borders (`--border`).
 2. **Hairline Structural Rhythm:** Use `border-t`, `divide-y`, and `1px` architectural grid lines to organize metrics, submission tables, and bento feature grids instead of wrapping every individual stat in shadowed cards.
-3. **One Desaturated Precision Accent:** Pair cool obsidian/alabaster neutrals with a single greenish cyan (mineral teal) accent (`#0f766e` in light mode, `#2dd4bf` in dark mode). Never introduce AI-purple gradients, fluorescent glow blurs, or multi-accent clutter.
-4. **Evidence-First Semantics:** Every score, status, and AI suggestion separates observed facts from hypotheses and pairs colour with an explicit text label and `@phosphor-icons/react` glyph.
+3. **Balanced Multi-Tone Developer Palette:** Anchor crisp neutral surfaces (`#FFFFFF` / `#F8FAFC` light; `#131926` / `#0B0F17` dark) with **Ink Slate** (`#0F172A`), **Burnt Orange** primary CTAs (`#EA580C` / `#FB923C`), **Emerald** mastery indicators (`#047857` / `#34D399`), and **Cobalt** diagnostic hints (`#1D4ED8` / `#60A5FA`). Avoid noisy full-page color gradients.
+4. **Evidence-First Semantics:** Every score, status, and suggestion separates observed facts from potential risks and pairs colour with an explicit text label and `@phosphor-icons/react` glyph.
 5. **Dual-Mode Parity:** Support `color-scheme: light dark` natively on `:root` using `light-dark()` tokens with automatic OS matching and an explicit `System / Light / Dark` override in Settings. Never invert themes mid-page.
 
 ---
 
 ## 2. Color Palette & WCAG 2.1 AA Contrast Matrix
 
-All primary foreground/background pairs exceed WCAG 2.1 AA (`>= 4.5:1` for normal text, `>= 3.0:1` for large text and UI borders).
+All foreground/background pairs exceed WCAG 2.1 AA (`>= 4.5:1` for normal text, `>= 3.0:1` for large text and UI borders).
 
-### Light Mode (`Alabaster Slate` + `Greenish Cyan`)
+### Light Mode (Crisp Slate + Multi-Tone Semantic Accents)
 
-| Token | Hex / Value | Role | Verified Contrast |
-|---|---|---|---|
-| `--bg` | `#f8fafc` | Page canvas | — |
-| `--surface` | `#ffffff` | Panels, tables, forms | — |
-| `--surface-muted` | `#f1f5f9` | Code blocks, table headers, recessed wells | — |
-| `--border` | `#e2e8f0` | `1px` hairline dividers | — |
-| `--border-strong` | `#cbd5e1` | Interactive control borders & focus frames | — |
-| `--text` | `#0c0f14` | Primary headings & body copy | `18.35:1` on `--bg`, `19.19:1` on `--surface` |
-| `--text-muted` | `#475569` | Secondary labels, timestamps, helper copy | `7.24:1` on `--bg`, `7.58:1` on `--surface` |
-| `--accent` | `#0f766e` | Primary CTAs, active nav, links, focus ring | `5.47:1` text on `--surface` |
-| `--accent-fg` | `#ffffff` | Text/icons inside `--accent` buttons | `5.47:1` on `--accent` |
-| `--accent-soft` | `rgba(15, 118, 110, 0.08)` | Subtle active row / focal cell wash | — |
-| `--ok` | `#047857` | `Mastered`, `Accepted`, `Strong` | `5.48:1` on `--surface` |
-| `--warn` | `#92400e` | `Attempted`, `Developing`, `TLE`, `Uncertain` | `7.09:1` on `--surface` |
-| `--danger` | `#b91c1c` | `Weak`, `Wrong Answer`, validation errors | `6.47:1` on `--surface` |
+| Token | Hex / Value | Role |
+|---|---|---|
+| `--bg` | `#f8fafc` | Flat crisp page canvas |
+| `--sidebar` | `#f1f5f9` | Left workspace navigation rail |
+| `--surface` | `#ffffff` | Panels, tables, forms |
+| `--surface-elevated` | `#ffffff` | Raised popovers & dialogs |
+| `--surface-muted` | `#f1f5f9` | Code blocks, table headers, recessed wells |
+| `--border` | `#e2e8f0` | `1px` hairline dividers |
+| `--border-strong` | `#cbd5e1` | Interactive control borders & focus frames |
+| `--text` | `#0f172a` | Primary headings & body copy |
+| `--text-secondary` | `#334155` | Body copy & table metadata |
+| `--text-muted` | `#64748b` | Secondary labels, timestamps, helper copy |
+| `--accent` | `#ea580c` | Primary CTAs, active focus |
+| `--accent-hover` | `#c2410c` | Primary CTA hover |
+| `--accent-fg` | `#ffffff` | Text/icons inside `--accent` buttons |
+| `--info` | `#1d4ed8` | Diagnostic notes & interactive links |
+| `--ok` | `#047857` | `Mastered`, `Accepted`, `Strong` |
+| `--warn` | `#b45309` | `Attempted`, `Developing`, `TLE` |
+| `--danger` | `#dc2626` | `Weak`, `Wrong Answer`, validation errors |
 
-### Dark Mode (`Obsidian Slate` + `Greenish Cyan`)
+### Dark Mode (Obsidian Slate + Balanced Semantic Accents)
 
-| Token | Hex / Value | Role | Verified Contrast |
-|---|---|---|---|
-| `--bg` | `#090b10` | Deep obsidian-slate canvas (never harsh `#000000`) | — |
-| `--surface` | `#10141d` | Elevated panels, tables, forms | — |
-| `--surface-muted` | `#171d29` | Code/AST panels, recessed wells, table headers | — |
-| `--border` | `#1f2636` | `1px` hairline dividers | — |
-| `--border-strong` | `#2d374c` | Interactive control borders & hover frames | — |
-| `--text` | `#f1f5f9` | Primary headings & body copy | `17.97:1` on `--bg`, `16.82:1` on `--surface` |
-| `--text-muted` | `#94a3b8` | Secondary labels, metadata, helper copy | `7.68:1` on `--bg`, `7.19:1` on `--surface` |
-| `--accent` | `#2dd4bf` | Primary CTAs, active focus, interactive highlights | `9.90:1` text on `--surface` |
-| `--accent-fg` | `#04231f` | Text/icons inside `--accent` buttons | `8.92:1` on `--accent` |
-| `--accent-soft` | `rgba(45, 212, 191, 0.12)` | Subtle active row / focal cell wash | — |
-| `--ok` | `#6ee7b7` | `Mastered`, `Accepted`, `Strong` | `12.09:1` on `--surface` |
-| `--warn` | `#fcd34d` | `Attempted`, `Developing`, `TLE`, `Uncertain` | `12.78:1` on `--surface` |
-| `--danger` | `#fca5a5` | `Weak`, `Wrong Answer`, validation errors | `9.71:1` on `--surface` |
+| Token | Hex / Value | Role |
+|---|---|---|
+| `--bg` | `#0b0f17` | Clean obsidian canvas |
+| `--sidebar` | `#0f141f` | Left workspace navigation rail |
+| `--surface` | `#131926` | Panels, tables, forms |
+| `--surface-elevated` | `#1a2233` | Elevated surfaces & dialogs |
+| `--surface-muted` | `#1a2233` | Code panels, recessed wells, table headers |
+| `--border` | `#232d42` | `1px` hairline dividers |
+| `--border-strong` | `#33415c` | Interactive control borders & hover frames |
+| `--text` | `#f8fafc` | Primary headings & body copy |
+| `--text-secondary` | `#cbd5e1` | Body copy & table metadata |
+| `--text-muted` | `#94a3b8` | Secondary labels, timestamps |
+| `--accent` | `#fb923c` | Primary CTAs, active highlights |
+| `--accent-hover` | `#f97316` | Primary CTA hover |
+| `--accent-fg` | `#180b03` | Text/icons inside `--accent` buttons |
+| `--info` | `#60a5fa` | Diagnostic notes & interactive links |
+| `--ok` | `#34d399` | `Mastered`, `Accepted`, `Strong` |
+| `--warn` | `#fbbf24` | `Attempted`, `Developing`, `TLE` |
+| `--danger` | `#f87171` | `Weak`, `Wrong Answer`, validation errors |
 
 > **Status Color Discipline:** Never convey status with red, amber, or green alone. Every status pill or row must include an explicit label and a `@phosphor-icons/react` icon (`Circle`, `CircleHalf`, `CheckCircle`, `SealCheck`, `WarningCircle`, `Clock`, `XCircle`).
 
@@ -64,19 +72,16 @@ All primary foreground/background pairs exceed WCAG 2.1 AA (`>= 4.5:1` for norma
 
 ### Font Pairing (`next/font/google`)
 - **UI & Headings:** `Geist` (`--font-geist-sans`)
-- **Code, AST Line Anchors, Complexity & Metrics:** `Geist Mono` (`--font-geist-mono`) with `.tabular-nums` (`font-variant-numeric: tabular-nums`) so numeric tables, confidence ratings, and counts align vertically without layout jitter.
+- **Code, Line Anchors & Metrics:** `Geist Mono` (`--font-geist-mono`) paired with `.tabular-nums`.
 
-### Type Hierarchy (One `h1` Per Page, Never Skip Levels)
-
-| Role | Size | Line Height | Tracking | Weight | Usage |
-|---|---|---|---|---|---|
-| Display | `3rem` (`48px`) | `1.06` | `-0.03em` | `600` | Landing hero headline (max 2 lines) |
-| `h1` | `1.5rem–2rem` | `1.12` | `-0.025em` | `600` | Page title (`Problem catalogue`, `Workout`) |
-| `h2` | `1.25rem` (`20px`) | `1.30` | `-0.015em` | `600` | Section titles |
-| `h3` | `1rem` (`16px`) | `1.40` | `-0.01em` | `600` | Subsection / panel headers |
-| Body | `0.9375rem` (`15px`) | `1.60` | `0` | `400` | Prose & descriptions (`max-w-[65ch]`) |
-| Small | `0.8125rem` (`13px`) | `1.50` | `0` | `400` | Table cells, helper descriptions |
-| Micro / Mono | `0.75rem` (`12px`) | `1.40` | `0.01em` | `500` | Badges, line numbers, timestamps, `tabular-nums` |
+### Type Hierarchy, Weights, Measure & Controls
+- **Display / Hero `h1`:** `2.5rem–3.125rem`, `line-height: 1.06`, `letter-spacing: -0.03em`, `font-weight: 700`
+- **Page `h1`:** `1.5rem–1.75rem`, `line-height: 1.18`, `letter-spacing: -0.025em`, `font-weight: 700`
+- **Section `h2`:** `1.25rem–1.5rem`, `line-height: 1.25`, `letter-spacing: -0.02em`, `font-weight: 600`
+- **Subsection `h3`:** `1.0625rem`, `line-height: 1.38`, `letter-spacing: -0.01em`, `font-weight: 600`
+- **Body copy:** `0.9375rem–1rem`, `line-height: 1.62`, constrained to `--measure-prose: 60ch`
+- **Buttons:** `font-weight: 600` (primary) / `500` (secondary), `line-height: 1`, `letter-spacing: -0.005em`, `white-space: nowrap`
+- **Numbers:** Apply `.tabular-nums` (`font-variant-numeric: tabular-nums`) on all metrics, percentages, counts, and timestamps.
 
 ### Spacing, Radii & Breakpoints
 - **Spacing scale:** Strict `0.25rem` (`4px`) increments (`4px`, `8px`, `12px`, `16px`, `24px`, `32px`, `48px`, `64px`).
@@ -126,3 +131,14 @@ Every new component or route must implement all five states before PR review:
 **Motion rules:** Animate only `transform` and `opacity` inside `'use client'` leaf components using `motion/react` wrapped with `useReducedMotion()`. Never attach `window.addEventListener("scroll", ...)`.
 
 **Live Specimen:** Preview all tokens, contrast ratios, typography, hairline bento cells, badges, and interactive states locally at `/design-system` ([frontend/src/app/design-system/page.tsx](../../frontend/src/app/design-system/page.tsx)).
+
+---
+
+## 6. Open-Source Reference Research & Adopted Patterns
+
+| Repository | Patterns Adopted | Applied Pages / Components | Excluded / Not Copied |
+|---|---|---|---|
+| `ln-dev7/circle` | Grouped left sidebar rail (`Workspace` vs `Review`), compact single-line `PageHeader`, dense hairline lists and tables | `AppShell`, `PageHeader`, `/problems`, `/workout`, `/mistakes` | Multi-team workspace switchers and Kanban drag state |
+| `zerostaticthemes/square-ui` | Compact activity intensity heatmap & real-data trend strips without metric card bloat | `/analytics`, `/dashboard` | Decorative placeholder stats or mock charts |
+| `cosscom/ui` | CSS-variable-driven tokenized primitives, consistent control heights (`36px`/`44px`), accessible focus rings | `ui/primitives.tsx`, `SettingsForm`, native `<dialog>` | Additional runtime primitive packages (`@base-ui`) |
+| `vercel/chatbot` | Progressive streaming/error states, contextual evidence citations, clear message boundaries | Reserved for Sprint 5 AI Mentor drawer (`DESIGN_SYSTEM.md`) | Unimplemented chatbot screens or generic chat bubbles |

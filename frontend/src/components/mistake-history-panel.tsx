@@ -3,6 +3,7 @@
 import { Eye, WarningOctagon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useState } from "react";
+import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { MistakeStatusBadge } from "@/components/status-badge";
 import type { DetectedMistake, MistakeListResponse, MistakeStatus } from "@/types/api";
 
@@ -68,7 +69,7 @@ function MistakeCard({ mistake }: { mistake: DetectedMistake }) {
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3 text-xs">
         <span className="font-mono tabular-nums text-[var(--text-muted)]">
-          Last seen {new Date(mistake.last_detected_at).toLocaleDateString()}
+          Last seen <FormattedTimestamp iso={mistake.last_detected_at} mode="date" />
         </span>
         <Link
           href={`/submissions/${mistake.latest_submission_id}`}
@@ -134,8 +135,8 @@ export function MistakeHistoryPanel({ initialData }: { initialData: MistakeListR
             />
             <p className="mt-2 text-sm font-medium">No recurring mistake patterns in this state</p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Patterns only become recurring when deterministic rules observe repeated evidence
-              across at least 2 distinct submissions.
+              Patterns only become recurring when repeated evidence appears across at least 2
+              distinct submissions.
             </p>
           </div>
         ) : (

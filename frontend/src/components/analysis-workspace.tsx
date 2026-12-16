@@ -155,9 +155,7 @@ export function AnalysisWorkspace({
       setLatest(created);
       setHistory((prev) => [created, ...prev]);
       setActiveTab("findings");
-      setStatusMessage(
-        "Deterministic AST analysis complete. Raw code was processed in memory and discarded.",
-      );
+      setStatusMessage("Code check complete. Source code was inspected in memory and discarded.");
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Unable to analyse submission.");
     } finally {
@@ -215,10 +213,11 @@ export function AnalysisWorkspace({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 id={formHeadingId} className="text-base font-semibold">
-              Transient code inspector
+              Code inspector
             </h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Explicitly run deterministic Tree-sitter analysis on this attempt.
+              Check your solution structure for boundary risks, complexity hints, and recurring
+              mistakes.
             </p>
           </div>
           <OutcomeBadge outcome={initialData.submission.outcome} />
@@ -226,7 +225,7 @@ export function AnalysisWorkspace({
 
         <div
           id={privacyNoticeId}
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-600/30 bg-emerald-500/10 p-3 text-xs text-[var(--text)]"
+          className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-[var(--ok-border)] bg-[var(--ok-soft)] p-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--text)]"
         >
           <ShieldCheck
             size={16}
@@ -235,8 +234,8 @@ export function AnalysisWorkspace({
             aria-hidden="true"
           />
           <span>
-            Option C privacy: Your code is parsed in memory for AST structure and discarded after
-            analysis. Only hashes, line counts, and findings are saved.
+            Privacy notice: Your code is checked in memory and discarded right after analysis. Only
+            line counts and findings are saved.
           </span>
         </div>
 
@@ -244,7 +243,7 @@ export function AnalysisWorkspace({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="analysis-language" className="mb-1 block text-xs font-medium">
-                Language adapter
+                Language
               </label>
               <select
                 id="analysis-language"
@@ -253,10 +252,10 @@ export function AnalysisWorkspace({
                 onChange={(e) => setLanguage(e.target.value)}
                 className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 font-mono text-xs text-[var(--text)]"
               >
-                <option value="cpp">cpp (Tree-sitter AST)</option>
-                <option value="python">python (metadata only)</option>
-                <option value="java">java (metadata only)</option>
-                <option value="typescript">typescript (metadata only)</option>
+                <option value="cpp">C++ (full code checks)</option>
+                <option value="python">Python (metrics only)</option>
+                <option value="java">Java (metrics only)</option>
+                <option value="typescript">TypeScript (metrics only)</option>
               </select>
             </div>
 
@@ -308,7 +307,7 @@ export function AnalysisWorkspace({
             className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
           >
             <Play size={16} weight="bold" aria-hidden="true" />
-            <span>{busyAnalysis ? "Analysing AST..." : "Run deterministic analysis"}</span>
+            <span>{busyAnalysis ? "Checking code..." : "Run code analysis"}</span>
           </button>
 
           {statusMessage ? (
@@ -327,16 +326,15 @@ export function AnalysisWorkspace({
       <div className="space-y-6 lg:col-span-7">
         <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-muted)]">
-          Verdict outcome ({initialData.submission.outcome}) is classified separately from AST
-          structural observations. Static rules report risks and uncertainty, never proof of test
-          correctness.
+          Submission verdict ({initialData.submission.outcome}) is tracked separately from code
+          structure findings. Static checks highlight potential risks without executing tests.
         </div>
 
         {busyAnalysis ? (
           <div className="space-y-2 rounded-xl border border-[var(--border)] p-6 text-center">
-            <progress className="h-2 w-48" aria-label="Running deterministic AST analysis" />
+            <progress className="h-2 w-48" aria-label="Running code analysis" />
             <p className="text-xs text-[var(--text-muted)]">
-              Extracting AST metrics and evaluating deterministic rules...
+              Inspecting code metrics and checking structural patterns...
             </p>
           </div>
         ) : null}
@@ -346,8 +344,8 @@ export function AnalysisWorkspace({
             <FileCode size={28} className="text-[var(--text-muted)]" aria-hidden="true" />
             <p className="mt-3 text-sm font-medium">No analysis run yet for this submission</p>
             <p className="mt-1 max-w-md text-xs text-[var(--text-muted)]">
-              Paste or load your solution code on the left and click Run deterministic analysis to
-              inspect AST features, boundary risks, and historical patterns.
+              Paste or load your solution code on the left and click Run code analysis to inspect
+              metrics, boundary risks, and related mistake history.
             </p>
           </div>
         ) : null}
@@ -376,7 +374,7 @@ export function AnalysisWorkspace({
             {latest.parse_status !== "parsed" ? (
               <div
                 role="status"
-                className="flex items-start gap-2 rounded-lg border border-amber-600/30 bg-amber-500/10 p-3 text-xs text-[var(--text)]"
+                className="flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--warn-border)] bg-[var(--warn-soft)] p-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--text)]"
               >
                 <WarningCircle
                   size={16}
@@ -467,8 +465,8 @@ export function AnalysisWorkspace({
             >
               {latest.findings.length === 0 ? (
                 <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4 text-xs text-[var(--text-muted)]">
-                  No deterministic risk flags triggered for this code snippet. Note that static AST
-                  checks cannot verify runtime outputs or hidden edge cases.
+                  No structural risk flags triggered for this code snippet. Static checks cannot
+                  verify runtime outputs or unseen test cases.
                 </div>
               ) : (
                 latest.findings.map((finding: AnalysisFinding) => (

@@ -14,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Trackwise | Adaptive Coding Intelligence",
+  title: "Trackwise | Adaptive Coding Practice",
   description:
-    "Evidence-based DSA practice tracker that separates completion from mastery and guides independent problem solving.",
+    "Track problem history, inspect code patterns, and focus your practice on verified concept gaps.",
 };
 
 const themeInitScript = `try{var v=localStorage.getItem("color-scheme");if(v==="light"||v==="dark"){document.querySelector('meta[name="color-scheme"]').content=v;}}catch(e){}`;
@@ -27,13 +27,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         <meta name="color-scheme" content="light dark" />
       </head>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} min-h-[100dvh] antialiased`}
-      >
+      <body className={`${geistSans.className} min-h-[100dvh] antialiased`}>
         <Script id="theme-init" strategy="beforeInteractive">
           {themeInitScript}
         </Script>

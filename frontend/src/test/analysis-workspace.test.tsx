@@ -73,7 +73,7 @@ const CREATED_ANALYSIS: SubmissionAnalysis = {
 };
 
 describe("AnalysisWorkspace", () => {
-  it("shows Option C privacy disclosure, runs analysis explicitly, and submits feedback", async () => {
+  it("shows privacy disclosure, runs code analysis explicitly, and submits feedback", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
@@ -98,13 +98,13 @@ describe("AnalysisWorkspace", () => {
 
     render(<AnalysisWorkspace accessToken="tok-1" initialData={BASE_HISTORY} />);
 
-    expect(screen.getByText(/Option C privacy: Your code is parsed in memory/i)).toBeInTheDocument();
+    expect(screen.getByText(/Privacy notice: Your code is checked in memory/i)).toBeInTheDocument();
     expect(screen.getByText("No analysis run yet for this submission")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Source code"), {
       target: { value: "int f(vector<int>& nums) { for (int i=0; i<=nums.size(); ++i) {} return 0; }" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Run deterministic analysis" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run code analysis" }));
 
     expect(
       await screen.findByText("Lines 3-5: for-loop condition uses '<=' with '.size()'."),

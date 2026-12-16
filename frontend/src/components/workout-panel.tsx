@@ -14,6 +14,7 @@ import {
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { WorkoutActionBadge } from "@/components/status-badge";
+import { EmptyState, MetricStrip } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import type { RecommendationItem, WorkoutResponse } from "@/types/api";
 
@@ -54,10 +55,7 @@ export function WorkoutPanel({
     setWorkout(fresh);
   }
 
-  async function handleAction(
-    rec: RecommendationItem,
-    action: "start" | "complete" | "skip",
-  ) {
+  async function handleAction(rec: RecommendationItem, action: "start" | "complete" | "skip") {
     setBusyId(rec.id);
     setErrorMessage(null);
     setStatusMessage(null);
@@ -69,9 +67,9 @@ export function WorkoutPanel({
       await refreshWorkout();
       setStatusMessage(
         action === "start"
-          ? "Task marked in progress."
+          ? "Task started."
           : action === "complete"
-            ? "Task completed and recorded."
+            ? "Task completed."
             : "Task skipped.",
       );
     } catch (err) {
@@ -113,7 +111,7 @@ export function WorkoutPanel({
       );
       closeDeferDialog();
       await refreshWorkout();
-      setStatusMessage(`Task deferred until ${deferDate}. Original due timestamp preserved.`);
+      setStatusMessage(`Deferred until ${deferDate}.`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to defer task.");
     } finally {
@@ -135,7 +133,7 @@ export function WorkoutPanel({
         },
       );
       setWorkout(updated);
-      setStatusMessage("Pulled next backlog item into today's workout.");
+      setStatusMessage("Pulled task into today's queue.");
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to pull extra task.");
     } finally {
@@ -143,37 +141,32 @@ export function WorkoutPanel({
     }
   }
 
-  function renderTaskCard(rec: RecommendationItem, isBacklog: boolean) {
+  function renderTaskRow(rec: RecommendationItem, isBacklog: boolean) {
     const busy = busyId === rec.id;
     return (
-      <article
+      <div
         key={rec.id}
-        className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        className="flex flex-col justify-between gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-3)] transition hover:bg-[var(--surface-muted)] md:flex-row md:items-center"
       >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <WorkoutActionBadge action={rec.action_type} />
-              <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-                Tier {rec.priority_tier}
-              </span>
-              {rec.is_exploratory ? (
-                <span className="rounded border border-amber-600/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-[var(--warn)]">
-                  Exploratory
-                </span>
-              ) : null}
-              {rec.manual_pulled ? (
-                <span className="rounded border border-teal-600/30 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                  Manual pull
-                </span>
-              ) : null}
-              {rec.status === "in_progress" ? (
-                <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                  In progress
-                </span>
-              ) : null}
-            </div>
-            <h3 className="text-base font-semibold">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+            <WorkoutActionBadge action={rec.action_type} />
+            <span className="font-mono text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              Tier {rec.priority_tier}
+            </span>
+            {rec.is_exploratory ? (
+              <span className="font-mono text-[length:var(--text-xs)] text-[var(--warn)]">Exploratory</span>
+            ) : null}
+            {rec.manual_pulled ? (
+              <span className="font-mono text-[length:var(--text-xs)] text-[var(--accent)]">Pulled</span>
+            ) : null}
+            {rec.status === "in_progress" ? (
+              <span className="font-mono text-[length:var(--text-xs)] text-[var(--accent)]">In progress</span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-baseline gap-[var(--space-2)]">
+            <h3 className="text-[length:var(--text-sm)] font-semibold text-[var(--text)]">
               {rec.problem_id ? (
                 <Link
                   href={`/problems/${rec.problem_id}`}
@@ -185,111 +178,88 @@ export function WorkoutPanel({
                 rec.concept_name ?? "Concept practice"
               )}
             </h3>
-            <p className="font-mono text-xs text-[var(--text-muted)]">
-              {rec.concept_name ? `${rec.concept_name} · ` : ""}
-              {rec.problem_difficulty ? `${rec.problem_difficulty} · ` : ""}
-              Scheduled {rec.scheduled_for_date}
-            </p>
+            <span className="font-mono text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              {[rec.concept_name, rec.problem_difficulty, rec.scheduled_for_date]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
           </div>
 
-          {rec.problem_id ? (
-            <Link
-              href={`/problems/${rec.problem_id}`}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
-            >
-              <span>Open problem</span>
-              <ArrowRight size={13} aria-hidden="true" />
-            </Link>
-          ) : null}
+          <p className="text-[length:var(--text-xs)] text-[var(--text-secondary)]">
+            {rec.reason}
+          </p>
         </div>
 
-        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs">
-          <p className="font-medium text-[var(--text)]">Why recommended</p>
-          <p className="mt-0.5 text-[var(--text-muted)]">{rec.reason}</p>
-          {rec.evidence_refs.length > 0 ? (
-            <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-              Evidence: {rec.evidence_refs.slice(0, 3).join(", ")}
-            </p>
-          ) : null}
-        </div>
-
-        {!isBacklog ? (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {rec.status !== "in_progress" ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {!isBacklog ? (
+            <>
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => handleAction(rec, "start")}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:opacity-90 disabled:opacity-50"
+                onClick={() => handleAction(rec, "complete")}
+                className="inline-flex min-h-[var(--control-sm)] items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--accent)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
-                <Play size={13} aria-hidden="true" />
-                <span>Start</span>
+                <CheckCircle size={12} aria-hidden="true" />
+                <span>Complete</span>
               </button>
-            ) : null}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleAction(rec, "complete")}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50"
+              {rec.status !== "in_progress" ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleAction(rec, "start")}
+                  className="inline-flex min-h-[var(--control-sm)] items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+                >
+                  <Play size={12} aria-hidden="true" />
+                  <span>Start</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openDeferDialog(rec)}
+                className="inline-flex min-h-[var(--control-sm)] items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)] disabled:opacity-50"
+              >
+                <CalendarBlank size={12} aria-hidden="true" />
+                <span>Defer</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleAction(rec, "skip")}
+                className="inline-flex min-h-[var(--control-sm)] items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
+              >
+                <SkipForward size={12} aria-hidden="true" />
+                <span>Skip</span>
+              </button>
+            </>
+          ) : rec.problem_id ? (
+            <Link
+              href={`/problems/${rec.problem_id}`}
+              className="inline-flex min-h-[var(--control-sm)] items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
             >
-              <CheckCircle size={13} aria-hidden="true" />
-              <span>Complete</span>
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => openDeferDialog(rec)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50"
-            >
-              <CalendarBlank size={13} aria-hidden="true" />
-              <span>Defer</span>
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleAction(rec, "skip")}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--danger)] disabled:opacity-50"
-            >
-              <SkipForward size={13} aria-hidden="true" />
-              <span>Skip</span>
-            </button>
-          </div>
-        ) : null}
-      </article>
+              <span>Open</span>
+              <ArrowRight size={12} aria-hidden="true" />
+            </Link>
+          ) : null}
+        </div>
+      </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <section
-        aria-label="Daily workload metrics"
-        className="grid grid-cols-2 gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-4"
-      >
-        <div>
-          <p className="text-xs text-[var(--text-muted)]">Due today</p>
-          <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
-            {workout.due_today_count}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[var(--text-muted)]">Completed today</p>
-          <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[var(--ok)]">
-            {workout.completed_today_count}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[var(--text-muted)]">Daily workload limit</p>
-          <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
-            {workout.daily_workload_limit}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[var(--text-muted)]">Overdue backlog</p>
-          <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[var(--warn)]">
-            {workout.overdue_count}
-          </p>
-        </div>
-      </section>
+      <MetricStrip
+        items={[
+          { label: "Due today", value: workout.due_today_count, tone: "accent" },
+          { label: "Completed today", value: workout.completed_today_count, tone: "ok" },
+          { label: "Daily limit", value: workout.daily_workload_limit, tone: "default" },
+          {
+            label: "Overdue backlog",
+            value: workout.overdue_count,
+            tone: workout.overdue_count > 0 ? "warn" : "default",
+          },
+        ]}
+      />
 
       {statusMessage ? (
         <p role="status" className="text-xs font-medium text-[var(--ok)]">
@@ -303,52 +273,43 @@ export function WorkoutPanel({
       ) : null}
 
       <section aria-labelledby="due-today-heading" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="due-today-heading" className="text-lg font-semibold">
-            Today&apos;s adaptive queue
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="due-today-heading" className="text-sm font-semibold text-[var(--text)]">
+            Today&apos;s queue
           </h2>
-          <span className="font-mono text-xs text-[var(--text-muted)]">
-            Timezone: {workout.timezone}
-          </span>
+          <span className="font-mono text-[11px] text-[var(--text-muted)]">{workout.timezone}</span>
         </div>
 
         {workout.due_today.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-            <ClockCountdown size={28} className="mx-auto text-[var(--text-muted)]" aria-hidden="true" />
-            <p className="mt-2 text-sm font-medium">Today&apos;s active queue is clear</p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              {workout.empty_state_message ??
-                "All scheduled workload tasks for today are handled."}
-            </p>
-          </div>
+          <EmptyState
+            icon={<ClockCountdown size={24} aria-hidden="true" />}
+            title={workout.empty_state_message ?? "Today's active queue is clear."}
+          />
         ) : (
-          <div className="space-y-3">
-            {workout.due_today.map((rec) => renderTaskCard(rec, false))}
+          <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+            {workout.due_today.map((rec) => renderTaskRow(rec, false))}
           </div>
         )}
       </section>
 
-      <section aria-labelledby="backlog-heading" className="space-y-3 border-t border-[var(--border)] pt-6">
+      <section aria-labelledby="backlog-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 id="backlog-heading" className="flex items-center gap-2 text-lg font-semibold">
-              <FastForward size={18} className="text-[var(--warn)]" aria-hidden="true" />
-              <span>Overdue backlog ({workout.overdue_count})</span>
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Tasks beyond your daily workload limit stay visible here so overdue reviews are never
-              silently dropped.
-            </p>
-          </div>
+          <h2
+            id="backlog-heading"
+            className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]"
+          >
+            <FastForward size={15} className="text-[var(--warn)]" aria-hidden="true" />
+            <span>Overdue backlog ({workout.overdue_count})</span>
+          </h2>
 
           {workout.overdue_count > 0 ? (
             <button
               type="button"
               disabled={pullBusy}
               onClick={handlePullExtra}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
             >
-              <Plus size={14} aria-hidden="true" />
+              <Plus size={13} aria-hidden="true" />
               <span>{pullBusy ? "Pulling..." : "Pull 1 task into today"}</span>
             </button>
           ) : null}
@@ -357,8 +318,8 @@ export function WorkoutPanel({
         {workout.overdue_backlog.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)]">No overflow tasks in your backlog.</p>
         ) : (
-          <div className="space-y-3">
-            {workout.overdue_backlog.map((rec) => renderTaskCard(rec, true))}
+          <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+            {workout.overdue_backlog.map((rec) => renderTaskRow(rec, true))}
           </div>
         )}
       </section>
@@ -366,7 +327,7 @@ export function WorkoutPanel({
       <dialog
         ref={dialogRef}
         aria-labelledby={deferHeadingId}
-        className="m-auto w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 text-[var(--text)] shadow-xl backdrop:bg-black/60"
+        className="m-auto w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-5 text-[var(--text)] shadow-xl backdrop:bg-black/60"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id={deferHeadingId} className="text-base font-semibold">
@@ -384,8 +345,7 @@ export function WorkoutPanel({
 
         <form onSubmit={submitDefer} className="mt-4 space-y-4">
           <p className="text-xs text-[var(--text-muted)]">
-            Shifts the scheduled workout date only. Your original due timestamp stays preserved for
-            spaced-repetition tracking.
+            Updates scheduled date only; original due timestamp stays preserved.
           </p>
 
           <div className="space-y-1.5">
@@ -413,7 +373,6 @@ export function WorkoutPanel({
               maxLength={300}
               value={deferNotes}
               onChange={(e) => setDeferNotes(e.target.value)}
-              placeholder="Busy with interviews until Friday"
               className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-1.5 text-xs text-[var(--text)]"
             />
           </div>
@@ -422,14 +381,14 @@ export function WorkoutPanel({
             <button
               type="button"
               onClick={closeDeferDialog}
-              className="min-h-[38px] rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+              className="min-h-[36px] rounded-md border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busyId !== null}
-              className="min-h-[38px] rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50"
+              className="min-h-[36px] rounded-md bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50"
             >
               Confirm defer
             </button>

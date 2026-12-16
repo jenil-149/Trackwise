@@ -2,7 +2,8 @@ import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AnalysisWorkspace } from "@/components/analysis-workspace";
-import { AppNav } from "@/components/app-nav";
+import { AppShell } from "@/components/ui/app-shell";
+import { PageHeader } from "@/components/ui/primitives";
 import { ApiError, apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
@@ -44,35 +45,34 @@ export default async function SubmissionAnalysisPage({
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+        <Link
+          href="/submissions"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>Submissions</span>
+        </Link>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <Link
-              href="/submissions"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-            >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span>Back to submissions</span>
-            </Link>
-            <h1 className="text-2xl font-semibold tracking-tight">Submission code analysis</h1>
-          </div>
-          {data ? (
-            <Link
-              href={`/problems/${data.submission.problem_id}`}
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
-            >
-              Open problem &amp; reflection
-            </Link>
-          ) : null}
-        </div>
+        <PageHeader
+          title="Code analysis"
+          actions={
+            data ? (
+              <Link
+                href={`/problems/${data.submission.problem_id}`}
+                className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+              >
+                Problem &amp; reflection
+              </Link>
+            ) : undefined
+          }
+        />
 
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-[var(--danger)]"
+            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {error}
           </div>
@@ -80,6 +80,6 @@ export default async function SubmissionAnalysisPage({
 
         {data ? <AnalysisWorkspace accessToken={session.access_token} initialData={data} /> : null}
       </main>
-    </div>
+    </AppShell>
   );
 }

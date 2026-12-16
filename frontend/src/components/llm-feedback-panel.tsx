@@ -59,7 +59,7 @@ export function LlmFeedbackPanel({
 
   async function handleRequestLlm(forceRefresh = false) {
     if (!latestAnalysis) {
-      setError("Run deterministic local AST analysis first.");
+      setError("Run code analysis first.");
       return;
     }
     if (!sourceCode.trim()) {
@@ -92,8 +92,8 @@ export function LlmFeedbackPanel({
       setItems((prev) => [created, ...prev.filter((row) => row.id !== created.id)]);
       setNotice(
         created.cached
-          ? "Loaded matching qualitative review for this exact code hash."
-          : "Gemini qualitative review completed. Deterministic mastery remains separate.",
+          ? "Loaded saved qualitative review for this exact code version."
+          : "Gemini qualitative review completed. Concept mastery scores remain separate.",
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -128,16 +128,16 @@ export function LlmFeedbackPanel({
 
       {!llmEnabled ? (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-muted)]">
-          External LLM feedback is optional and currently unconfigured on the backend. Deterministic
-          local Tree-sitter analysis continues to work normally.
+          Optional AI feedback is not enabled on this server. Local code analysis continues to work
+          normally.
         </div>
       ) : (
         <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
           <div className="flex items-start gap-2.5 text-xs text-[var(--text-muted)]">
             <LockKey size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <p>
-              External transmission disclosure: only the code in your inspector, problem title,
-              reported outcome, and AST pattern summary are sent to Gemini on explicit request.
+              External notice: only the code in your inspector, problem title, verdict, and structural
+              summary are sent to Gemini when you click Request review.
               Trackwise never persists raw source code.
             </p>
           </div>
@@ -183,12 +183,12 @@ export function LlmFeedbackPanel({
       {conflictMismatch ? (
         <div
           role="alert"
-          className="rounded-lg border border-amber-600/30 bg-amber-500/10 p-3 text-xs text-[var(--warn)]"
+          className="rounded-[var(--radius-md)] border border-[var(--warn-border)] bg-[var(--warn-soft)] p-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--warn)]"
         >
           <p className="font-semibold">Code changed since last local analysis (409)</p>
           <p className="mt-1">
-            Click &ldquo;Run deterministic analysis&rdquo; first so your latest code SHA-256 matches
-            before requesting Gemini review.
+            Click &ldquo;Run code analysis&rdquo; first so your latest code snapshot matches before
+            requesting AI review.
           </p>
         </div>
       ) : null}

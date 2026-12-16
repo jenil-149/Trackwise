@@ -1,6 +1,6 @@
 "use client";
 
-import { Code, Eye, EyeSlash } from "@phosphor-icons/react";
+import { Code, Eye, EyeSlash, ShieldCheck } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -33,7 +33,7 @@ export default function LoginPage() {
           password,
         });
         if (signInErr) throw signInErr;
-        router.push("/problems");
+        router.push("/dashboard");
         router.refresh();
       } else if (mode === "signup") {
         const { data, error: signUpErr } = await supabase.auth.signUp({
@@ -45,7 +45,7 @@ export default function LoginPage() {
         });
         if (signUpErr) throw signUpErr;
         if (data.session) {
-          router.push("/problems");
+          router.push("/dashboard");
           router.refresh();
         } else if (data.user && (!data.user.identities || data.user.identities.length === 0)) {
           setError("An account with this email already exists. Switch to Sign in or reset your password.");
@@ -67,159 +67,257 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-[100dvh] flex-col justify-center bg-[var(--bg)] px-4 py-12 text-[var(--text)]">
-      <div className="mx-auto w-full max-w-md space-y-6 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8">
-        <div className="space-y-2">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm font-semibold">
-            <Code size={18} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-            <span>Trackwise</span>
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {mode === "signin"
-              ? "Sign in to Trackwise"
-              : mode === "signup"
-                ? "Create your Trackwise account"
-                : "Reset your password"}
-          </h1>
-          <p className="text-xs text-[var(--text-muted)]">
-            Your problem history and practice reflections stay isolated to your account.
-          </p>
+    <div className="min-h-[100dvh] text-[var(--text)] lg:grid lg:grid-cols-12">
+      {/* Left context panel on subtle hairline grid */}
+      <aside className="bg-hero-gradient flex flex-col justify-between border-b border-[var(--border)] px-6 py-8 lg:col-span-6 lg:border-b-0 lg:border-r lg:px-14 lg:py-12">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-[length:var(--text-lg)] font-bold tracking-tight text-[var(--text)]"
+        >
+          <Code size={22} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
+          <span>Trackwise</span>
+        </Link>
+
+        <div className="my-10 max-w-md space-y-6">
+          <div className="space-y-2">
+            <h1 className="text-3xl font-bold tracking-tight leading-tight sm:text-4xl">
+              Continue your coding practice
+            </h1>
+            <p className="text-[length:var(--text-base)] text-[var(--text-secondary)]">
+              Review concept mastery separately from solved counts, inspect code patterns, and
+              work through today&apos;s recommended queue.
+            </p>
+          </div>
+
+          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-sm">
+            <div className="h-1 w-full bg-[var(--accent)]" aria-hidden="true" />
+            <div className="space-y-2 p-5">
+              <p className="flex items-center gap-1.5 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--ok)]">
+                <ShieldCheck size={16} weight="bold" aria-hidden="true" />
+                <span>Private code analysis</span>
+              </p>
+              <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
+                Your code is checked in memory during analysis and never saved. All practice
+                records and reflections stay private to your account.
+              </p>
+            </div>
+          </div>
         </div>
 
-        {!isConfigured ? (
-          <div
-            role="alert"
-            className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300"
-          >
-            Supabase environment variables are not configured in{" "}
-            <code className="font-mono">.env</code> (Docker) or{" "}
-            <code className="font-mono">frontend/.env.local</code> (host dev). Add{" "}
-            <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-            <code className="font-mono">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> and restart
-            the server.
-          </div>
-        ) : null}
+        <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+          Evidence-backed mastery tracking for coding interview preparation.
+        </p>
+      </aside>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <label htmlFor="auth-email" className="block text-sm font-medium">
-              Email address
-            </label>
-            <input
-              id="auth-email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
-            />
-          </div>
-
+      {/* Right auth card */}
+      <main className="flex items-center justify-center bg-[var(--surface)] px-4 py-12 sm:px-8 lg:col-span-6">
+        <div className="w-full max-w-md space-y-6 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)] sm:p-[var(--space-8)]">
           {mode !== "reset" ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label htmlFor="auth-password" className="block text-sm font-medium">
-                  Password
-                </label>
-                <button
-                  type="button"
-                  aria-pressed={showPassword}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
-                >
-                  {showPassword ? <EyeSlash size={15} /> : <Eye size={15} />}
-                  <span>{showPassword ? "Hide" : "Show"}</span>
-                </button>
-              </div>
-              <input
-                id="auth-password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                minLength={8}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
-              />
-              <p className="text-xs text-[var(--text-muted)]">Minimum 8 characters.</p>
+            <div
+              role="tablist"
+              aria-label="Authentication mode"
+              className="grid grid-cols-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "signin"}
+                onClick={() => {
+                  setMode("signin");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`min-h-[var(--control-sm)] rounded-[var(--radius-sm)] text-[length:var(--text-sm)] font-medium transition ${
+                  mode === "signin"
+                    ? "bg-[#0f172a] text-[#f8fafc] shadow-sm"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                }`}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "signup"}
+                onClick={() => {
+                  setMode("signup");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`min-h-[var(--control-sm)] rounded-[var(--radius-sm)] text-[length:var(--text-sm)] font-medium transition ${
+                  mode === "signup"
+                    ? "bg-[#0f172a] text-[#f8fafc] shadow-sm"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                }`}
+              >
+                Create account
+              </button>
             </div>
           ) : null}
 
-          {error ? (
-            <p role="alert" aria-live="polite" className="text-sm font-medium text-[var(--danger)]">
-              {error}
-            </p>
-          ) : null}
-          {notice ? (
-            <p role="status" aria-live="polite" className="text-sm font-medium text-[var(--ok)]">
-              {notice}
-            </p>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
-          >
-            {busy
-              ? "Working..."
-              : mode === "signin"
-                ? "Sign in"
+          <div className="space-y-1">
+            <h2 className="text-[length:var(--text-xl)] font-bold tracking-tight text-[var(--text)]">
+              {mode === "signin"
+                ? "Welcome back"
                 : mode === "signup"
-                  ? "Create account"
-                  : "Send reset link"}
-          </button>
-        </form>
+                  ? "Create your account"
+                  : "Reset your password"}
+            </h2>
+            <p className="text-[length:var(--text-sm)] text-[var(--text-muted)]">
+              {mode === "signin"
+                ? "Sign in to continue practising."
+                : mode === "signup"
+                  ? "Link your LeetCode ID and daily workload limit in Settings after joining."
+                  : "Enter your email address to receive a password reset link."}
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-4 border-t border-[var(--border)] pt-4 text-center text-xs text-[var(--text-muted)]">
-          {mode !== "signup" ? (
-            <button
-              type="button"
-              onClick={() => {
-                setMode("signup");
-                setError(null);
-                setNotice(null);
-              }}
-              className="font-medium text-[var(--text)] underline-offset-4 hover:underline"
+          {!isConfigured ? (
+            <div
+              role="alert"
+              className="rounded-[var(--radius-md)] border border-[var(--warn-border)] bg-[var(--warn-soft)] p-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--warn)]"
             >
-              Need an account? Create one
-            </button>
+              Authentication environment variables are missing. Check your local configuration and
+              restart the app.
+            </div>
           ) : null}
-          {mode !== "signin" ? (
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="auth-email"
+                className="block text-[length:var(--text-sm)] font-medium text-[var(--text)]"
+              >
+                Email
+              </label>
+              <input
+                id="auth-email"
+                name="email"
+                type="email"
+                placeholder="you@example.com"
+                autoComplete="email"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="min-h-[var(--control-lg)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-[var(--space-3)] py-2 text-[length:var(--text-sm)] text-[var(--text)]"
+              />
+            </div>
+
+            {mode !== "reset" ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="auth-password"
+                    className="block text-[length:var(--text-sm)] font-medium text-[var(--text)]"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("reset");
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className="text-[length:var(--text-xs)] font-medium text-[var(--info)] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                    minLength={8}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="min-h-[var(--control-lg)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] pl-[var(--space-3)] pr-10 py-2 text-[length:var(--text-sm)] text-[var(--text)]"
+                  />
+                  <button
+                    type="button"
+                    aria-pressed={showPassword}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text)]"
+                  >
+                    {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {error ? (
+              <p
+                role="alert"
+                aria-live="polite"
+                className="text-[length:var(--text-sm)] font-medium text-[var(--danger)]"
+              >
+                {error}
+              </p>
+            ) : null}
+            {notice ? (
+              <p
+                role="status"
+                aria-live="polite"
+                className="text-[length:var(--text-sm)] font-medium text-[var(--ok)]"
+              >
+                {notice}
+              </p>
+            ) : null}
+
             <button
-              type="button"
-              onClick={() => {
-                setMode("signin");
-                setError(null);
-                setNotice(null);
-              }}
-              className="font-medium text-[var(--text)] underline-offset-4 hover:underline"
+              type="submit"
+              disabled={busy}
+              className="inline-flex min-h-[var(--control-lg)] w-full items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] py-2.5 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98] disabled:opacity-50"
             >
-              Already have an account? Sign in
+              {busy
+                ? "Working..."
+                : mode === "signin"
+                  ? "Sign in"
+                  : mode === "signup"
+                    ? "Create account"
+                    : "Send reset link"}
             </button>
-          ) : null}
-          {mode !== "reset" ? (
-            <button
-              type="button"
-              onClick={() => {
-                setMode("reset");
-                setError(null);
-                setNotice(null);
-              }}
-              className="font-medium text-[var(--text)] underline-offset-4 hover:underline"
-            >
-              Forgot password?
-            </button>
-          ) : null}
+          </form>
+
+          <p className="border-t border-[var(--border)] pt-4 text-center text-[length:var(--text-xs)] text-[var(--text-muted)]">
+            {mode === "signin" ? (
+              <>
+                Don&apos;t have an account?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("signup");
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className="font-semibold text-[var(--info)] hover:underline"
+                >
+                  Create one
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("signin");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="font-semibold text-[var(--info)] hover:underline"
+              >
+                Back to Sign in
+              </button>
+            )}
+          </p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

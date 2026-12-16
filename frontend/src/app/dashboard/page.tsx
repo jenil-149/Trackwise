@@ -1,10 +1,12 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AppNav } from "@/components/app-nav";
 import { DashboardPanel } from "@/components/dashboard-panel";
+import { AppShell } from "@/components/ui/app-shell";
+import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-import type { LearnerProfileResponse } from "@/types/api";
+import type { LearnerProfileResponse, WorkoutResponse } from "@/types/api";
 
 export default async function DashboardPage() {
   if (!getSupabasePublicConfig()) {
@@ -20,40 +22,57 @@ export default async function DashboardPage() {
   }
 
   let profile: LearnerProfileResponse | null = null;
+  let workout: WorkoutResponse | null = null;
   let error: string | null = null;
 
   try {
-    profile = await apiFetch<LearnerProfileResponse>("/api/v1/learner-profile", session.access_token, {
-      cache: "no-store",
-    });
+    const [profileRes, workoutRes] = await Promise.all([
+      apiFetch<LearnerProfileResponse>("/api/v1/learner-profile", session.access_token, {
+        cache: "no-store",
+      }),
+      apiFetch<WorkoutResponse>("/api/v1/workout", session.access_token, {
+        cache: "no-store",
+      }).catch(() => null),
+    ]);
+    profile = profileRes;
+    workout = workoutRes;
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load learner profile.";
   }
 
-  return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
+  const greetingName = session.user.email?.split("@")[0] ?? "learner";
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Mastery dashboard</h1>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Deterministic concept mastery derived from verified practice, explanations, and mistake
-            progression.
-          </p>
-        </div>
+  return (
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6">
+        <PageHeader
+          title={`Welcome back, ${greetingName}`}
+          meta={
+            profile
+              ? `${profile.solved_problem_count} solved · ${profile.mastered_problem_count} mastered · ${profile.active_mistake_patterns.length} active mistake(s)`
+              : undefined
+          }
+          actions={
+            <Link
+              href="/workout"
+              className="inline-flex min-h-[var(--control-sm)] items-center rounded-[var(--radius-md)] bg-[var(--accent)] px-3.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
+            >
+              Start workout
+            </Link>
+          }
+        />
 
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-[var(--danger)]"
+            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {error}
           </div>
         ) : profile ? (
-          <DashboardPanel profile={profile} />
+          <DashboardPanel profile={profile} workout={workout} />
         ) : null}
       </main>
-    </div>
+    </AppShell>
   );
 }

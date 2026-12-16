@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { PublicSyncPanel } from "@/components/public-sync-panel";
 
@@ -7,7 +8,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("PublicSyncPanel", () => {
-  it("discloses GraphQL public metadata scope and submits username sync cleanly", async () => {
+  it("discloses public profile sync scope without GraphQL jargon and submits LeetCode ID cleanly", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -24,10 +25,11 @@ describe("PublicSyncPanel", () => {
     render(<PublicSyncPanel accessToken="token-abc" />);
 
     expect(
-      screen.getByText(/Fetches up to 20 recent public submissions via LeetCode GraphQL/i),
+      screen.getByText(/Connect your public LeetCode ID to import up to 20 recent submission outcomes/i),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/graphql/i)).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Public LeetCode username"), {
+    fireEvent.change(screen.getByLabelText("Public LeetCode ID"), {
       target: { value: "jenil_lc" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sync LeetCode submissions" }));
@@ -42,5 +44,33 @@ describe("PublicSyncPanel", () => {
     ).toBeInTheDocument();
 
     vi.unstubAllGlobals();
+  });
+
+  it("hydrates last_synced_at without SSR/client timezone mismatch warnings", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const element = (
+      <PublicSyncPanel
+        accessToken="token-abc"
+        initialState={{
+          provider: "leetcode_public",
+          status: "succeeded",
+          cursor: "jenil_lc:2026-12-14T18:25:19Z",
+          last_synced_at: "2026-12-14T18:25:19Z",
+        }}
+      />
+    );
+    const ssrHtml = renderToString(element);
+    expect(ssrHtml).toContain("UTC");
+
+    const container = document.createElement("div");
+    container.innerHTML = ssrHtml;
+    document.body.appendChild(container);
+
+    const { unmount } = render(element, { container, hydrate: true });
+
+    expect(consoleError).not.toHaveBeenCalled();
+    unmount();
+    container.remove();
+    consoleError.mockRestore();
   });
 });

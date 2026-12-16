@@ -1,7 +1,8 @@
 import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { AppNav } from "@/components/app-nav";
+import { AppShell } from "@/components/ui/app-shell";
+import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import {
   ConceptMasteryBadge,
   MistakeStatusBadge,
@@ -47,22 +48,20 @@ export default async function ConceptDetailPage({
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
-
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
         <Link
           href="/dashboard"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
         >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Back to dashboard</span>
+          <span>Dashboard</span>
         </Link>
 
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-[var(--danger)]"
+            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {error}
           </div>
@@ -104,7 +103,7 @@ export default async function ConceptDetailPage({
                             {h.previous_state ?? "uninitialized"} -&gt; {h.new_state}
                           </span>
                           <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                            {new Date(h.recorded_at).toLocaleString()}
+                            <FormattedTimestamp iso={h.recorded_at} mode="datetime" />
                           </span>
                         </div>
                         <p className="text-[var(--text-muted)]">{h.reason}</p>
@@ -123,7 +122,7 @@ export default async function ConceptDetailPage({
                 </h2>
                 {detail.recent_evidence.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)]">
-                    No submissions, reflections, or AST analyses recorded for this concept yet.
+                    No submissions, reflections, or code checks recorded for this concept yet.
                   </p>
                 ) : (
                   <ul className="divide-y divide-[var(--border)]">
@@ -137,7 +136,7 @@ export default async function ConceptDetailPage({
                             {ev.source_type}: {ev.signal_kind}
                           </p>
                           <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                            {new Date(ev.event_at).toLocaleString()}
+                            <FormattedTimestamp iso={ev.event_at} mode="datetime" />
                           </p>
                         </div>
                         <span className="font-mono tabular-nums text-[var(--text-muted)]">
@@ -212,6 +211,6 @@ export default async function ConceptDetailPage({
           </>
         ) : null}
       </main>
-    </div>
+    </AppShell>
   );
 }

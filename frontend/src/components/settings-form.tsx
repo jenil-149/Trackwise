@@ -99,7 +99,7 @@ export function SettingsForm({
           maxLength={100}
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
-          className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+          className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-[var(--space-3)] py-2 text-[length:var(--text-sm)] text-[var(--text)]"
         />
       </div>
 
@@ -115,7 +115,7 @@ export function SettingsForm({
             value={timezone}
             onChange={(e) => setTimezone(e.target.value)}
             placeholder="UTC or Asia/Kolkata"
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
+            className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-[var(--space-3)] py-2 font-mono text-[length:var(--text-sm)] text-[var(--text)]"
           />
           <datalist id="iana-timezone-list">
             {availableTimezones.map((tz) => (
@@ -135,7 +135,7 @@ export function SettingsForm({
             max={20}
             value={dailyLimit}
             onChange={(e) => setDailyLimit(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
+            className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-[var(--space-3)] py-2 font-mono text-[length:var(--text-sm)] text-[var(--text)]"
           />
         </div>
 
@@ -147,9 +147,9 @@ export function SettingsForm({
             id="pref-lang"
             value={preferredLanguage}
             onChange={(e) => setPreferredLanguage(e.target.value as PreferredLanguage)}
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+            className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-[var(--space-3)] py-2 text-[length:var(--text-sm)] text-[var(--text)]"
           >
-            <option value="cpp">C++ (Sprint 2 priority)</option>
+            <option value="cpp">C++</option>
             <option value="python">Python</option>
             <option value="typescript">TypeScript</option>
             <option value="java">Java</option>
@@ -172,7 +172,7 @@ export function SettingsForm({
       <button
         type="submit"
         disabled={saving}
-        className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-5 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+        className="inline-flex min-h-[var(--control-md)] items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] px-5 py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98] disabled:opacity-50"
       >
         {saving ? "Saving..." : "Save preferences"}
       </button>

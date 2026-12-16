@@ -6,16 +6,18 @@ import { OutcomeBadge, ProblemStatusBadge } from "@/components/status-badge";
 import { ThemeControl } from "@/components/theme-control";
 
 const TOKEN_SWATCHES = [
-  { name: "--bg", light: "#f8fafc", dark: "#090b10", role: "Canvas background" },
-  { name: "--surface", light: "#ffffff", dark: "#10141d", role: "Elevated surface" },
-  { name: "--surface-muted", light: "#f1f5f9", dark: "#171d29", role: "Code & recessed wells" },
-  { name: "--border", light: "#e2e8f0", dark: "#1f2636", role: "1px hairline dividers" },
-  { name: "--text", light: "#0c0f14", dark: "#f1f5f9", role: "Primary ink (>16:1)" },
-  { name: "--text-muted", light: "#475569", dark: "#94a3b8", role: "Secondary text (>7:1)" },
-  { name: "--accent", light: "#0f766e", dark: "#2dd4bf", role: "Greenish Cyan / Mineral Teal" },
-  { name: "--ok", light: "#047857", dark: "#6ee7b7", role: "Mastered / Accepted" },
-  { name: "--warn", light: "#92400e", dark: "#fcd34d", role: "Attempted / Uncertain" },
-  { name: "--danger", light: "#b91c1c", dark: "#fca5a5", role: "Weak / Wrong Answer" },
+  { name: "--bg", light: "#f8fafc", dark: "#0b0f17", role: "Main canvas" },
+  { name: "--sidebar", light: "#f1f5f9", dark: "#0f141f", role: "Sidebar rail" },
+  { name: "--surface", light: "#ffffff", dark: "#131926", role: "Primary surface" },
+  { name: "--surface-elevated", light: "#ffffff", dark: "#1a2233", role: "Elevated panels & dialogs" },
+  { name: "--surface-muted", light: "#f1f5f9", dark: "#1a2233", role: "Code & recessed wells" },
+  { name: "--border", light: "#e2e8f0", dark: "#232d42", role: "1px hairline dividers" },
+  { name: "--text", light: "#0f172a", dark: "#f8fafc", role: "Primary ink" },
+  { name: "--text-muted", light: "#526277", dark: "#94a3b8", role: "Secondary text" },
+  { name: "--accent", light: "#ea580c", dark: "#fb923c", role: "Primary CTA accent" },
+  { name: "--info", light: "#1d4ed8", dark: "#60a5fa", role: "Diagnostic note & link" },
+  { name: "--ok", light: "#047857", dark: "#34d399", role: "Mastered / Accepted" },
+  { name: "--danger", light: "#dc2626", dark: "#f87171", role: "Weak / Wrong Answer" },
 ];
 
 export function DesignSystemPreview() {
@@ -41,7 +43,7 @@ export function DesignSystemPreview() {
           </div>
           <button
             type="button"
-            className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98]"
+            className="inline-flex min-h-[var(--control-md)] items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98]"
           >
             Log attempt (CTA sample)
           </button>
@@ -75,7 +77,7 @@ export function DesignSystemPreview() {
           <div className="space-y-3 bg-[var(--surface)] p-6 lg:col-span-7">
             <div className="flex items-center gap-2 text-xs font-medium text-[var(--accent)]">
               <ShieldCheck size={16} weight="bold" aria-hidden="true" />
-              <span>Option C transient analysis</span>
+              <span>Transient code inspection</span>
             </div>
             <h3 className="text-base font-semibold">Observed AST evidence vs. inferred risk</h3>
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4 font-mono text-xs">

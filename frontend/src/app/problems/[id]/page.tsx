@@ -1,7 +1,8 @@
 import { ArrowLeft, ArrowSquareOut } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AppNav } from "@/components/app-nav";
+import { AppShell } from "@/components/ui/app-shell";
+import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { ManualSubmissionForm } from "@/components/manual-submission-form";
 import { ReflectionForm } from "@/components/reflection-form";
 import { OutcomeBadge, ProblemStatusBadge } from "@/components/status-badge";
@@ -61,10 +62,8 @@ export default async function ProblemDetailPage({
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
-
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
         <Link
           href="/problems"
           className="inline-flex items-center gap-1.5 text-sm text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -76,7 +75,7 @@ export default async function ProblemDetailPage({
         {loadError || !problem ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-5 text-sm text-[var(--danger)]"
+            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {loadError ?? "Problem not found."}
           </div>
@@ -147,7 +146,7 @@ export default async function ProblemDetailPage({
                           </div>
                           <div className="flex items-center gap-3">
                             <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-                              {new Date(sub.submitted_at).toLocaleDateString()}
+                              <FormattedTimestamp iso={sub.submitted_at} mode="date" />
                             </span>
                             <Link
                               href={`/submissions/${sub.id}`}
@@ -193,6 +192,6 @@ export default async function ProblemDetailPage({
           </>
         )}
       </main>
-    </div>
+    </AppShell>
   );
 }

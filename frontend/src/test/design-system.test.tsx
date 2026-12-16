@@ -4,12 +4,12 @@ import { DesignSystemPreview } from "@/components/design-system-preview";
 import { ThemeControl } from "@/components/theme-control";
 
 describe("DesignSystemPreview", () => {
-  it("renders finalized Greenish Cyan token swatches and preview lifecycle states", () => {
+  it("renders balanced slate & multi-tone token swatches and preview lifecycle states", () => {
     render(<DesignSystemPreview />);
 
     expect(screen.getByText("--accent")).toBeInTheDocument();
-    expect(screen.getByText("Greenish Cyan / Mineral Teal")).toBeInTheDocument();
-    expect(screen.getByText("L: #0f766e / D: #2dd4bf")).toBeInTheDocument();
+    expect(screen.getByText("Primary CTA accent")).toBeInTheDocument();
+    expect(screen.getByText("L: #ea580c / D: #fb923c")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "loading" }));
     expect(screen.getByRole("status", { name: "Loading preview" })).toBeInTheDocument();

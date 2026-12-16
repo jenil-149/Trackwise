@@ -10,7 +10,7 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 - **Component foundation:** Customized `shadcn/ui` (Radix primitives) — customize radii, tokens, and states to Trackwise's design system; never ship unstyled/default templates.
 - **Motion:** `motion/react` (isolated inside `'use client'` leaf components; always honor `useReducedMotion()`).
 - **Icons:** Phosphor Icons (`@phosphor-icons/react`) exclusively, with standardized `strokeWidth` / weight. Do not mix icon families, do not install `lucide-react`, and do not hand-roll SVG icons.
-- **Typography:** `Geist` (sans) + `Geist Mono` (code, complexity metrics, numeric data with `tabular-nums`) loaded via `next/font`. Do not default to `Inter` or unsolicited display serifs.
+- **Typography:** `Geist` (sans) + `Geist Mono` (code, line anchors, metrics with `tabular-nums`) loaded via `next/font`. Enforce tight heading hierarchy, `max-w-[60ch]` prose width, and crisp button typography; never use serif fonts for application UI.
 
 ## 2. Required Skills
 

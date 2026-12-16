@@ -1,7 +1,8 @@
 import { ArrowLeft, ArrowRight, ArrowSquareOut, MagnifyingGlass } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AppNav } from "@/components/app-nav";
+import { AppShell } from "@/components/ui/app-shell";
+import { PageHeader } from "@/components/ui/primitives";
 import { ProblemStatusBadge } from "@/components/status-badge";
 import { apiFetch } from "@/lib/api";
 import {
@@ -68,21 +69,12 @@ export default async function ProblemsPage({
   const totalPages = Math.max(1, Math.ceil(data.total / limit));
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
-
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Problem catalogue</h1>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Problem status is tracked separately from concept mastery.
-            </p>
-          </div>
-          <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-            {data.total} problem{data.total === 1 ? "" : "s"}
-          </span>
-        </div>
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+        <PageHeader
+          title="Problem catalogue"
+          meta={`${data.total} problem${data.total === 1 ? "" : "s"}`}
+        />
 
         <search>
           <form
@@ -106,7 +98,7 @@ export default async function ProblemsPage({
                   type="search"
                   defaultValue={q}
                   placeholder="Search title or slug..."
-                  className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] pl-9 pr-3 text-sm text-[var(--text)]"
+                  className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] pl-9 pr-3 text-[length:var(--text-sm)] text-[var(--text)]"
                 />
               </div>
             </div>
@@ -119,7 +111,7 @@ export default async function ProblemsPage({
                 id="difficulty-filter"
                 name="difficulty"
                 defaultValue={difficulty}
-                className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+                className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text)]"
               >
                 <option value="">All difficulties</option>
                 <option value="Easy">Easy</option>
@@ -136,7 +128,7 @@ export default async function ProblemsPage({
                 id="concept-filter"
                 name="concept"
                 defaultValue={concept}
-                className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+                className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text)]"
               >
                 <option value="">All concepts</option>
                 {concepts.map((item) => (
@@ -150,7 +142,7 @@ export default async function ProblemsPage({
             <div className="sm:col-span-2">
               <button
                 type="submit"
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98]"
+                className="inline-flex min-h-[var(--control-md)] w-full items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98]"
               >
                 Filter
               </button>
@@ -161,18 +153,18 @@ export default async function ProblemsPage({
         {fetchError ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-[var(--danger)]"
+            className="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             <p className="font-medium">Backend connection needed</p>
-            <p className="mt-1 text-xs">{fetchError}</p>
+            <p className="mt-1 text-[length:var(--text-xs)]">{fetchError}</p>
           </div>
         ) : null}
 
         {data.items.length === 0 && !fetchError ? (
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-            <p className="text-sm font-medium text-[var(--text)]">No matching problems found</p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Clear filters or import submissions from the Submissions &amp; Import page.
+          <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-8)] text-center">
+            <p className="text-[length:var(--text-sm)] font-medium text-[var(--text)]">No matching problems found</p>
+            <p className="mt-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              Clear filters or import submissions from Submissions.
             </p>
           </div>
         ) : null}
@@ -182,7 +174,7 @@ export default async function ProblemsPage({
             tabIndex={0}
             role="region"
             aria-labelledby="catalogue-caption"
-            className="table-wrapper rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+            className="table-wrapper rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]"
           >
             <table className="w-full border-collapse text-left text-sm">
               <caption id="catalogue-caption" className="visually-hidden">
@@ -306,6 +298,6 @@ export default async function ProblemsPage({
           </nav>
         ) : null}
       </main>
-    </div>
+    </AppShell>
   );
 }

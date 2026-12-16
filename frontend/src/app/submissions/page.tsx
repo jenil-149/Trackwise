@@ -1,13 +1,20 @@
+import { ArrowRight, Code, UploadSimple, UserCircle } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AppNav } from "@/components/app-nav";
-import { PublicSyncPanel } from "@/components/public-sync-panel";
+import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { OutcomeBadge } from "@/components/status-badge";
-import { SubmissionImportPanel } from "@/components/submission-import-panel";
+import { AppShell } from "@/components/ui/app-shell";
+import { EmptyState, MetricStrip, PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { SubmissionResponse, SyncStateItem } from "@/types/api";
+
+function deriveHandleFromCursor(cursor?: string | null): string | null {
+  if (!cursor || cursor.startsWith("cursor-")) return null;
+  const idx = cursor.indexOf(":");
+  return idx > 0 ? cursor.slice(0, idx) : null;
+}
 
 export default async function SubmissionsPage() {
   if (!getSupabasePublicConfig()) {
@@ -45,105 +52,131 @@ export default async function SubmissionsPage() {
     error = err instanceof Error ? err.message : "Failed to load submissions.";
   }
 
-  const leetcodePublicSync = syncStates.find((item) => item.provider === "leetcode_public") ?? null;
+  const leetcodeSync = syncStates.find((item) => item.provider === "leetcode_public") ?? null;
+  const linkedHandle = deriveHandleFromCursor(leetcodeSync?.cursor);
+  const analysedCount = submissions.filter((s) => s.ingestion_status === "analysed").length;
+  const acceptedCount = submissions.filter((s) => s.outcome === "Accepted").length;
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6">
+        <PageHeader
+          title="Submissions"
+          meta={`${total} recorded`}
+          actions={
+            <Link
+              href="/settings#leetcode-sync"
+              className="inline-flex min-h-[var(--control-sm)] items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[length:var(--text-sm)] font-medium text-[var(--text)] transition hover:bg-[var(--surface-muted)]"
+            >
+              <UserCircle size={18} className="text-[var(--accent)]" aria-hidden="true" />
+              <span>{linkedHandle ? `LeetCode: ${linkedHandle}` : "Connect LeetCode ID"}</span>
+            </Link>
+          }
+        />
 
-      <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Submissions &amp; import</h1>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Import structured attempt records via JSON or manual logging. Original source code is
-            never retained.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <SubmissionImportPanel accessToken={session.access_token} />
-          <PublicSyncPanel accessToken={session.access_token} initialState={leetcodePublicSync} />
-        </div>
+        <MetricStrip
+          items={[
+            { label: "Recorded attempts", value: total, tone: "default" },
+            { label: "Accepted verdicts", value: acceptedCount, tone: "ok" },
+            { label: "AST analysed", value: analysedCount, tone: "accent" },
+            {
+              label: "Linked profile",
+              value: linkedHandle ?? "Not linked",
+              tone: linkedHandle ? "default" : "warn",
+            },
+          ]}
+        />
 
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold">Recorded attempt history</h2>
-            <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-              {total} total
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
+              Attempt history
+            </h2>
+            {leetcodeSync?.last_synced_at ? (
+              <span className="text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
+                Synced <FormattedTimestamp iso={leetcodeSync.last_synced_at} mode="datetime" />
+              </span>
+            ) : null}
           </div>
 
           {error ? (
             <div
               role="alert"
-              className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-[var(--danger)]"
+              className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
             >
               {error}
             </div>
           ) : null}
 
           {submissions.length === 0 && !error ? (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-              <p className="text-sm font-medium">No submissions recorded yet</p>
-              <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Import a JSON batch above or log an attempt from any problem page.
-              </p>
-            </div>
+            <EmptyState
+              icon={<UploadSimple size={28} aria-hidden="true" />}
+              title="No submissions recorded yet"
+              action={
+                <Link
+                  href="/settings#leetcode-sync"
+                  className="inline-flex min-h-[var(--control-md)] items-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                >
+                  <UserCircle size={18} aria-hidden="true" />
+                  <span>Link LeetCode ID in Settings</span>
+                </Link>
+              }
+            />
           ) : (
             <div
               tabIndex={0}
               role="region"
               aria-labelledby="submissions-caption"
-              className="table-wrapper rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+              className="table-wrapper rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]"
             >
-              <table className="w-full border-collapse text-left text-sm">
+              <table className="w-full border-collapse text-left text-[length:var(--text-sm)]">
                 <caption id="submissions-caption" className="visually-hidden">
                   Recorded coding attempts
                 </caption>
-                <thead className="border-b border-[var(--border)] bg-[var(--surface-muted)] text-xs uppercase tracking-wide text-[var(--text-muted)]">
+                <thead className="border-b border-[var(--border)] bg-[var(--surface-muted)] text-[length:var(--text-xs)] uppercase tracking-wide text-[var(--text-muted)]">
                   <tr>
-                    <th scope="col" className="px-4 py-3 font-medium">
+                    <th scope="col" className="px-4 py-3.5 font-medium">
                       Outcome
                     </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
+                    <th scope="col" className="px-4 py-3.5 font-medium">
                       Language
                     </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Provider
+                    <th scope="col" className="px-4 py-3.5 font-medium">
+                      Analysis state
                     </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Ingestion
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium text-right">
+                    <th scope="col" className="px-4 py-3.5 font-medium text-right">
                       Submitted
                     </th>
-                    <th scope="col" className="px-4 py-3 font-medium text-right">
-                      Analysis
+                    <th scope="col" className="px-4 py-3.5 font-medium text-right">
+                      Inspect
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
                   {submissions.map((sub) => (
-                    <tr key={sub.id}>
-                      <td className="px-4 py-3">
+                    <tr key={sub.id} className="transition hover:bg-[var(--surface-muted)]">
+                      <td className="px-4 py-3.5">
                         <OutcomeBadge outcome={sub.outcome} />
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs">{sub.language}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-[var(--text-muted)]">
-                        {sub.provider}
+                      <td className="px-4 py-3.5 font-medium text-[var(--text)]">
+                        {sub.language}
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-[var(--text-muted)]">
-                        {sub.ingestion_status}
+                      <td className="px-4 py-3.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                        {sub.ingestion_status === "analysed" ? "Analysed" : "Pending code review"}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-[var(--text-muted)]">
-                        {new Date(sub.submitted_at).toLocaleString()}
+                      <td className="px-4 py-3.5 text-right text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
+                        <FormattedTimestamp iso={sub.submitted_at} mode="datetime" />
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3.5 text-right">
                         <Link
                           href={`/submissions/${sub.id}`}
-                          className="text-xs font-medium text-[var(--accent)] hover:underline"
+                          className="inline-flex items-center gap-1.5 font-medium text-[var(--accent)] hover:underline"
                         >
-                          {sub.ingestion_status === "analysed" ? "View analysis" : "Analyse code"}
+                          <Code size={16} aria-hidden="true" />
+                          <span>
+                            {sub.ingestion_status === "analysed" ? "View analysis" : "Analyse"}
+                          </span>
+                          <ArrowRight size={14} aria-hidden="true" />
                         </Link>
                       </td>
                     </tr>
@@ -154,6 +187,6 @@ export default async function SubmissionsPage() {
           )}
         </section>
       </main>
-    </div>
+    </AppShell>
   );
 }

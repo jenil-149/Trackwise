@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
-import { AppNav } from "@/components/app-nav";
 import { MistakeHistoryPanel } from "@/components/mistake-history-panel";
+import { AppShell } from "@/components/ui/app-shell";
+import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
@@ -36,22 +37,17 @@ export default async function MistakesPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <AppNav userEmail={session.user.email} />
-
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Mistake memory</h1>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Recurring patterns tracked across distinct coding attempts, separate from one-off
-            sightings.
-          </p>
-        </div>
+    <AppShell userEmail={session.user.email}>
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        <PageHeader
+          title="Mistakes"
+          meta={`${data.total_recurring} recurring · ${data.total_observing} observing`}
+        />
 
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-[var(--danger)]"
+            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {error}
           </div>
@@ -59,6 +55,6 @@ export default async function MistakesPage() {
           <MistakeHistoryPanel initialData={data} />
         )}
       </main>
-    </div>
+    </AppShell>
   );
 }

@@ -326,4 +326,39 @@ describe("MentorDrawer", () => {
     });
     expect(screen.getByRole("button", { name: "Reload session" })).toBeInTheDocument();
   });
+
+  it("renders concise multi-bullet hints cleanly as structured list items", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ items: [], total: 0 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () =>
+          makeTurn({
+            hint: "- Track seen elements in a hash map.\n- Compute target - current before inserting.",
+          }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MentorDrawer accessToken="tok" problemId={PROBLEM_ID} problemTitle="Two Sum" />);
+    fireEvent.click(screen.getByRole("button", { name: /AI Mentor/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Request Level 1 hint" })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Request Level 1 hint" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Track seen elements in a hash map.")).toBeInTheDocument();
+      expect(
+        screen.getByText("Compute target - current before inserting.")
+      ).toBeInTheDocument();
+    });
+  });
 });

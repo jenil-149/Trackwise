@@ -518,3 +518,100 @@ export interface MentorSessionDetailResponse {
   messages: MentorMessageResponse[];
   citations: KnowledgeChunkResponse[];
 }
+
+export type ReadinessDimensionKey =
+  | "approach_selection"
+  | "correctness_reasoning"
+  | "complexity_reasoning"
+  | "edge_case_handling"
+  | "code_readability"
+  | "decomposition"
+  | "independence"
+  | "communication";
+
+export type ReadinessStatus =
+  | "insufficient_evidence"
+  | "needs_work"
+  | "developing"
+  | "ready";
+
+export interface ReadinessDimensionFeedback {
+  dimension: ReadinessDimensionKey;
+  label: string;
+  rubric_description: string;
+  status: ReadinessStatus;
+  score: number | null;
+  evidence_count: number;
+  strengths: string[];
+  gaps: string[];
+  recommended_next_action: string;
+  evidence_refs: string[];
+}
+
+export interface ReadinessAssessmentRecord {
+  id: string;
+  user_id: string;
+  problem_id?: string | null;
+  submission_id?: string | null;
+  assessment_scope: "overall" | "problem_explanation";
+  source_trigger: "web_explanation" | "extension_explain" | "portfolio_sync" | "recalculation";
+  rubric_version: string;
+  dimension_scores: Record<string, unknown>;
+  explanation_summary: Record<string, unknown>;
+  strengths: string[];
+  gaps: string[];
+  recommended_actions: string[];
+  disclaimer: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReadinessOverviewResponse {
+  rubric_version: string;
+  disclaimer: string;
+  ready_count: number;
+  developing_count: number;
+  needs_work_count: number;
+  insufficient_evidence_count: number;
+  dimensions: ReadinessDimensionFeedback[];
+  recent_assessments: ReadinessAssessmentRecord[];
+  latest_assessment?: ReadinessAssessmentRecord | null;
+}
+
+export interface ExtensionPairingCreateResponse {
+  id: string;
+  expires_at: string;
+}
+
+export interface MentorAskHistoryTurn {
+  role: MentorMessageRole;
+  text: string;
+}
+
+export interface MentorAskRequest {
+  question: string;
+  concept_key?: string | null;
+  problem_id?: string | null;
+  history?: MentorAskHistoryTurn[];
+}
+
+export interface MentorAskResponse {
+  answer: string;
+  key_points: string[];
+  evidence: MentorEvidenceItem[];
+  uncertainties: string[];
+  follow_up_question: string;
+  guardrail_flags: MentorGuardrailFlags;
+  model_version: string;
+  prompt_version: string;
+  latency_ms: number;
+}
+
+export interface AccountDeleteResponse {
+  status: "completed" | "partial_failure";
+  mode: "full_account" | "learning_data_only";
+  deleted_tables: string[];
+  failed_steps: string[];
+  auth_deleted: boolean;
+  limitations: string[];
+}

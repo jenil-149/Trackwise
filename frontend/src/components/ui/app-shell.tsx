@@ -2,12 +2,14 @@
 
 import {
   ChartBar,
+  ChatCircleDots,
   Code,
   Fire,
   Gauge,
   List,
   ListChecks,
   SignOut,
+  Target,
   UploadSimple,
   UserCircle,
   WarningOctagon,
@@ -25,6 +27,8 @@ const NAV_GROUPS = [
       { href: "/dashboard", label: "Dashboard", icon: Gauge },
       { href: "/workout", label: "Workout", icon: Fire },
       { href: "/problems", label: "Catalogue", icon: ListChecks },
+      { href: "/readiness", label: "Readiness", icon: Target },
+      { href: "/mentor", label: "RAG Chat", icon: ChatCircleDots },
     ],
   },
   {

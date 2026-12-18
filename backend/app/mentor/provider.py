@@ -14,8 +14,10 @@ from app.analysis.providers.llm_gemini import is_gemini_sdk_available
 from app.config import Settings, is_llm_configured
 from app.mentor.policy import (
     MENTOR_PROMPT_VERSION,
+    MentorAskDraft,
     MentorModelDraft,
     build_mentor_system_instruction,
+    build_rag_qa_system_instruction,
 )
 
 logger = logging.getLogger("trackwise.mentor.provider")
@@ -30,6 +32,16 @@ class MentorProviderResult:
     error_code: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    latency_ms: int = 0
+
+
+@dataclass(frozen=True)
+class MentorAskProviderResult:
+    status_value: str  # "succeeded" | "failed" | "timeout" | "validation_failed"
+    draft: MentorAskDraft | None
+    model_version: str
+    prompt_version: str = "rag-qa-v1"
+    error_code: str | None = None
     latency_ms: int = 0
 
 
@@ -75,19 +87,14 @@ class GeminiMentorProvider:
             self._client = genai.Client(api_key=self._api_key)
         return self._client
 
-    async def generate_hint(
+    async def _generate_raw(
         self,
         *,
-        hint_level: int,
+        system_instruction: str,
         prompt_payload: str,
-        corrective_retry: bool = False,
-    ) -> MentorProviderResult:
+        schema_cls: Any,
+    ) -> tuple[str, Any | None, str | None, int | None, int | None, int]:
         started = time.monotonic()
-        system_instruction = build_mentor_system_instruction(
-            hint_level=hint_level,
-            corrective_retry=corrective_retry,
-        )
-
         try:
             client = self._get_client()
             config: Any
@@ -97,7 +104,7 @@ class GeminiMentorProvider:
                 config = types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
-                    response_schema=MentorModelDraft,
+                    response_schema=schema_cls,
                     temperature=0.2,
                     max_output_tokens=self._max_output_tokens,
                 )
@@ -122,32 +129,21 @@ class GeminiMentorProvider:
         except (ImportError, ModuleNotFoundError):
             latency_ms = max(0, int((time.monotonic() - started) * 1000))
             logger.warning("google-genai SDK unavailable during mentor request")
-            return MentorProviderResult(
-                status_value="failed",
-                draft=None,
-                model_version=self.model_version,
-                error_code="mentor_sdk_unavailable",
-                latency_ms=latency_ms,
-            )
+            return ("failed", None, "mentor_sdk_unavailable", None, None, latency_ms)
         except TimeoutError:
             latency_ms = max(0, int((time.monotonic() - started) * 1000))
             logger.warning("Gemini mentor request timed out after %sms", latency_ms)
-            return MentorProviderResult(
-                status_value="timeout",
-                draft=None,
-                model_version=self.model_version,
-                error_code="mentor_timeout",
-                latency_ms=latency_ms,
-            )
+            return ("timeout", None, "mentor_timeout", None, None, latency_ms)
         except Exception as exc:
             latency_ms = max(0, int((time.monotonic() - started) * 1000))
             logger.warning("Gemini mentor request failed type=%s", type(exc).__name__)
-            return MentorProviderResult(
-                status_value="failed",
-                draft=None,
-                model_version=self.model_version,
-                error_code=f"mentor_provider_error:{type(exc).__name__}",
-                latency_ms=latency_ms,
+            return (
+                "failed",
+                None,
+                f"mentor_provider_error:{type(exc).__name__}",
+                None,
+                None,
+                latency_ms,
             )
 
         latency_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -155,28 +151,63 @@ class GeminiMentorProvider:
         input_tokens = getattr(usage, "prompt_token_count", None) if usage else None
         output_tokens = getattr(usage, "candidates_token_count", None) if usage else None
         raw_text = getattr(response, "text", None) or ""
-
         try:
-            parsed = MentorModelDraft.model_validate_json(raw_text)
+            parsed = schema_cls.model_validate_json(raw_text)
         except ValidationError:
             logger.warning("Gemini mentor response failed schema validation")
-            return MentorProviderResult(
-                status_value="validation_failed",
-                draft=None,
-                model_version=self.model_version,
-                error_code="mentor_schema_validation_failed",
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                latency_ms=latency_ms,
+            return (
+                "validation_failed",
+                None,
+                "mentor_schema_validation_failed",
+                input_tokens,
+                output_tokens,
+                latency_ms,
             )
+        return ("succeeded", parsed, None, input_tokens, output_tokens, latency_ms)
 
+    async def generate_hint(
+        self,
+        *,
+        hint_level: int,
+        prompt_payload: str,
+        corrective_retry: bool = False,
+    ) -> MentorProviderResult:
+        system_instruction = build_mentor_system_instruction(
+            hint_level=hint_level,
+            corrective_retry=corrective_retry,
+        )
+        status_val, parsed, err_code, in_tok, out_tok, latency_ms = await self._generate_raw(
+            system_instruction=system_instruction,
+            prompt_payload=prompt_payload,
+            schema_cls=MentorModelDraft,
+        )
         return MentorProviderResult(
-            status_value="succeeded",
+            status_value=status_val,
             draft=parsed,
             model_version=self.model_version,
-            error_code=None,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
+            error_code=err_code,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            latency_ms=latency_ms,
+        )
+
+    async def generate_rag_answer(
+        self,
+        *,
+        prompt_payload: str,
+        corrective_retry: bool = False,
+    ) -> MentorAskProviderResult:
+        system_instruction = build_rag_qa_system_instruction(corrective_retry=corrective_retry)
+        status_val, parsed, err_code, _in_tok, _out_tok, latency_ms = await self._generate_raw(
+            system_instruction=system_instruction,
+            prompt_payload=prompt_payload,
+            schema_cls=MentorAskDraft,
+        )
+        return MentorAskProviderResult(
+            status_value=status_val,
+            draft=parsed,
+            model_version=self.model_version,
+            error_code=err_code,
             latency_ms=latency_ms,
         )
 

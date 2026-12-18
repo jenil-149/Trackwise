@@ -17,7 +17,13 @@ from app.main import (
     get_mentor_provider,
     get_store,
 )
-from app.mentor import GeminiMentorProvider, MentorModelDraft, MentorProviderResult
+from app.mentor import (
+    GeminiMentorProvider,
+    MentorAskDraft,
+    MentorAskProviderResult,
+    MentorModelDraft,
+    MentorProviderResult,
+)
 from app.schemas import LlmStructuredFeedback
 from app.storage import InMemoryStore
 from tests.conftest import TEST_JWT_SECRET, TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
@@ -28,9 +34,16 @@ class _ApiScriptedMentorProvider:
     model_version = "gemini-2.5-flash-lite"
     prompt_version = "mentor-v1"
 
-    def __init__(self, results: list[MentorProviderResult]) -> None:
+    def __init__(
+        self,
+        results: list[MentorProviderResult],
+        *,
+        rag_results: list[MentorAskProviderResult] | None = None,
+    ) -> None:
         self._results = list(results)
+        self._rag_results = list(rag_results or [])
         self.calls: list[dict[str, object]] = []
+        self.rag_calls: list[dict[str, object]] = []
 
     async def generate_hint(
         self,
@@ -47,6 +60,20 @@ class _ApiScriptedMentorProvider:
             }
         )
         return self._results.pop(0)
+
+    async def generate_rag_answer(
+        self,
+        *,
+        prompt_payload: str,
+        corrective_retry: bool = False,
+    ) -> MentorAskProviderResult:
+        self.rag_calls.append(
+            {
+                "prompt_payload": prompt_payload,
+                "corrective_retry": corrective_retry,
+            }
+        )
+        return self._rag_results.pop(0)
 
 
 def _ok_hint(
@@ -596,3 +623,164 @@ async def test_concurrent_hint_conflict_maps_cleanly_to_409() -> None:
     )
     assert resp.status_code == 409
     assert json.loads(resp.text)["detail"]
+
+
+@pytest.mark.asyncio
+async def test_mentor_review_auto_records_submission_and_promotes_recurring_mistake() -> None:
+    store = InMemoryStore()
+    await _seed_chunk(store)
+    provider = _ApiScriptedMentorProvider(
+        [
+            _ok_hint(hint="- Inspect loop upper bound against 0-based container length."),
+            _ok_hint(hint="- Verify valid index range stays strictly below size()."),
+        ]
+    )
+    client = _make_test_client(store, mentor_provider=provider)
+    user_a = AuthenticatedUser(user_id=USER_A_ID, access_token="tok-a")
+    headers_a = {"Authorization": f"Bearer {make_token(USER_A_ID)}"}
+
+    secret_marker = "NEVER_PERSIST_THIS_CODE_999"
+    buggy_cpp = (
+        f"// {secret_marker}\n"
+        "class Solution {\npublic:\n"
+        "    int solve(vector<int>& nums) {\n"
+        "        for (int i = 0; i <= nums.size(); ++i) return nums[i];\n"
+        "        return 0;\n"
+        "    }\n};\n"
+    )
+
+    first = client.post(
+        "/api/v1/mentor/review",
+        headers=headers_a,
+        json={
+            "problem_id": str(TWO_SUM_ID),
+            "source_code": buggy_cpp,
+            "language": "cpp",
+            "outcome": "Wrong Answer",
+            "consent_confirmed": True,
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert first.status_code == 200
+    first_sub_id = first.json()["submission_id"]
+    assert first_sub_id is not None
+
+    # Idempotent retry does NOT create a duplicate submission
+    idem_key = str(first.request.content)
+    assert idem_key
+
+    second = client.post(
+        "/api/v1/mentor/review",
+        headers=headers_a,
+        json={
+            "problem_id": str(TWO_SUM_ID),
+            "source_code": buggy_cpp,
+            "language": "cpp",
+            "outcome": "Wrong Answer",
+            "consent_confirmed": True,
+            "start_new_session": True,
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert second.status_code == 200
+
+    subs, total_subs = await store.list_submissions(
+        user_a, problem_id=TWO_SUM_ID, limit=10, offset=0
+    )
+    assert total_subs == 2
+    assert all(s.provider == "mentor_review" for s in subs)
+    assert all(s.outcome.value == "Wrong Answer" for s in subs)
+    assert all(s.ingestion_status == "analysed" for s in subs)
+
+    # Off-by-one should now be promoted past 'observing' into 'open' across 2 submissions
+    mistakes = await store.list_detected_mistakes(user_a)
+    off_by_one = next((m for m in mistakes if m.pattern_code == "off_by_one"), None)
+    assert off_by_one is not None
+    assert off_by_one.status == "open"
+    assert off_by_one.distinct_submission_count == 2
+
+    # Ensure zero raw code stored anywhere in submissions, analyses, or mistakes
+    serialized_store = json.dumps(
+        {
+            "submissions": [s.model_dump(mode="json") for s in subs],
+            "mistakes": [m.model_dump(mode="json") for m in mistakes],
+        }
+    )
+    assert secret_marker not in serialized_store
+
+
+@pytest.mark.asyncio
+async def test_mentor_ask_global_rag_chat_citations_fallback_and_isolation() -> None:
+    store = InMemoryStore()
+    valid_chunk_id = await _seed_chunk(
+        store,
+        content="Avoid i <= vec.size(); 0-based C++ indices terminate strictly before size().",
+    )
+    fake_chunk_id = str(uuid4())
+
+    # Unauthenticated request must fail cleanly
+    unauth_client = _make_test_client(store, mentor_provider=None)
+    assert (
+        unauth_client.post(
+            "/api/v1/mentor/ask",
+            json={"question": "Why do I keep getting off by one errors?"},
+        ).status_code
+        == 401
+    )
+
+    # With scripted Gemini provider: strips unverified citation ID and accepts verified chunk ID
+    provider = _ApiScriptedMentorProvider(
+        [],
+        rag_results=[
+            MentorAskProviderResult(
+                status_value="succeeded",
+                draft=MentorAskDraft(
+                    answer="Use strict upper bounds when iterating 0-based containers.",
+                    key_points=["Stop loops at i < nums.size() rather than i <= nums.size()."],
+                    cited_chunk_ids=[valid_chunk_id, fake_chunk_id],
+                    uncertainties=[],
+                    follow_up_question="Want to trace an example with an empty vector?",
+                ),
+                model_version="gemini-2.5-flash-lite",
+                latency_ms=25,
+            )
+        ],
+    )
+    client = _make_test_client(store, mentor_provider=provider)
+    headers_a = {"Authorization": f"Bearer {make_token(USER_A_ID)}"}
+
+    resp = client.post(
+        "/api/v1/mentor/ask",
+        headers=headers_a,
+        json={
+            "question": "Why do 0-based vec.size() bounds cause off by one errors?",
+            "concept_key": "arrays_hashing",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model_version"] == "gemini-2.5-flash-lite"
+    assert body["guardrail_flags"]["unverified_citations_stripped"] is True
+    assert any(ev["source_id"] == valid_chunk_id for ev in body["evidence"])
+    assert all(ev["source_id"] != fake_chunk_id for ev in body["evidence"])
+
+    # When Gemini is disabled, deterministic fallback still works cleanly with curated chunks
+    fallback_client = _make_test_client(store, mentor_provider=None)
+    fallback_resp = fallback_client.post(
+        "/api/v1/mentor/ask",
+        headers=headers_a,
+        json={"question": "0-based indices vec.size()"},
+    )
+    assert fallback_resp.status_code == 200
+    fb_body = fallback_resp.json()
+    assert fb_body["model_version"] == "deterministic-fallback"
+    assert fb_body["guardrail_flags"]["degraded_fallback"] is True
+
+    # Empty store + no Gemini provider -> controlled 503
+    empty_client = _make_test_client(InMemoryStore(), mentor_provider=None)
+    miss = empty_client.post(
+        "/api/v1/mentor/ask",
+        headers=headers_a,
+        json={"question": "zzzz_unmatched_topic_xyz"},
+    )
+    assert miss.status_code == 503

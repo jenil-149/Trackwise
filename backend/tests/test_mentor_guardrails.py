@@ -19,6 +19,7 @@ from app.mentor import (
     MentorService,
     build_mentor_system_instruction,
     detect_solution_leakage,
+    format_concise_hint,
     sanitize_untrusted_text,
     wrap_untrusted_block,
 )
@@ -566,3 +567,24 @@ async def test_idempotency_concurrent_conflict_and_combined_quotas() -> None:
     assert not isinstance(r1, Exception)
     assert isinstance(r2, HTTPException)
     assert r2.status_code == 409
+
+
+def test_format_concise_hint_enforces_scannable_bullets_and_budgets() -> None:
+    prose = (
+        "Start by checking the array boundaries. "
+        "Keep a running hash map of seen values as you scan once. "
+        "Watch out for duplicate indices reusing the current element. "
+        "Verify empty and single-element edge cases before submitting. "
+        "Double check space complexity tradeoffs."
+    )
+    l1_hint = format_concise_hint(prose, hint_level=1)
+    l1_lines = [ln for ln in l1_hint.splitlines() if ln.strip()]
+    assert len(l1_hint) <= 450
+    assert 1 <= len(l1_lines) <= 3
+    assert all(ln.startswith("- ") for ln in l1_lines)
+
+    l4_hint = format_concise_hint(prose, hint_level=4)
+    l4_lines = [ln for ln in l4_hint.splitlines() if ln.strip()]
+    assert len(l4_hint) <= 900
+    assert 1 <= len(l4_lines) <= 4
+    assert all(ln.startswith("- ") for ln in l4_lines)

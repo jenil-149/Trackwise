@@ -2,6 +2,7 @@
 
 import {
   ChartBar,
+  ChatCircleDots,
   Code,
   Fire,
   Gauge,
@@ -9,6 +10,7 @@ import {
   List,
   ListChecks,
   SignOut,
+  Target,
   UploadSimple,
   WarningOctagon,
   X,
@@ -22,6 +24,8 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: Gauge },
   { href: "/workout", label: "Workout", icon: Fire },
   { href: "/analytics", label: "Analytics", icon: ChartBar },
+  { href: "/readiness", label: "Readiness", icon: Target },
+  { href: "/mentor", label: "RAG Chat", icon: ChatCircleDots },
   { href: "/problems", label: "Catalogue", icon: ListChecks },
   { href: "/submissions", label: "Submissions", icon: UploadSimple },
   { href: "/mistakes", label: "Mistakes", icon: WarningOctagon },

@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation";
+import { AccountPrivacyPanel } from "@/components/account-privacy-panel";
+import { ExtensionConnectPanel } from "@/components/extension-connect-panel";
 import { PublicSyncPanel } from "@/components/public-sync-panel";
 import { SettingsForm } from "@/components/settings-form";
 import { ThemeControl } from "@/components/theme-control";
@@ -76,6 +78,10 @@ export default async function SettingsPage() {
             metrics, detected mistake patterns, and your learning history are stored.
           </p>
         </section>
+
+        <ExtensionConnectPanel accessToken={session.access_token} />
+
+        <AccountPrivacyPanel accessToken={session.access_token} />
       </main>
     </AppShell>
   );

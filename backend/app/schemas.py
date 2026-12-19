@@ -190,7 +190,7 @@ class SyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str | None = Field(default=None, min_length=1, max_length=64)
-    limit: int = Field(default=20, ge=1, le=20)
+    limit: int = Field(default=50, ge=1, le=50)
     cursor: str | None = Field(default=None, max_length=256)
     items: list[JsonImportItem] = Field(default_factory=list, max_length=200)
     simulate_failure: bool = False

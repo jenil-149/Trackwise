@@ -5,16 +5,16 @@ import {
   FileCode,
   Play,
   Prohibit,
-  ShieldCheck,
   ThumbsDown,
   ThumbsUp,
   WarningCircle,
 } from "@phosphor-icons/react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { LlmFeedbackPanel } from "@/components/llm-feedback-panel";
 import { MentorDrawer } from "@/components/mentor-drawer";
 import { MistakeStatusBadge, OutcomeBadge, SeverityBadge } from "@/components/status-badge";
+import { InfoHint } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import type {
   AnalysisFinding,
@@ -63,7 +63,7 @@ function FeedbackButtons({
   ];
 
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Feedback rating">
+    <div className="inline-flex items-center gap-1.5" role="group" aria-label="Feedback rating">
       {options.map((opt) => {
         const Icon = opt.icon;
         const active = currentLabel === opt.value;
@@ -72,16 +72,17 @@ function FeedbackButtons({
             key={opt.value}
             type="button"
             disabled={isBusy}
+            aria-label={opt.text}
+            title={opt.text}
             aria-pressed={active}
             onClick={() => onSubmit(targetType, targetId, findingKey, opt.value)}
-            className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition ${
               active
                 ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                 : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]"
             } disabled:opacity-50`}
           >
-            <Icon size={13} weight={active ? "fill" : "regular"} aria-hidden="true" />
-            <span>{opt.text}</span>
+            <Icon size={14} weight={active ? "fill" : "regular"} aria-hidden="true" />
           </button>
         );
       })}
@@ -97,7 +98,7 @@ export function AnalysisWorkspace({
   initialData: SubmissionAnalysisHistory;
 }) {
   const formHeadingId = useId();
-  const privacyNoticeId = useId();
+  const gutterRef = useRef<HTMLDivElement | null>(null);
   const [sourceCode, setSourceCode] = useState("");
   const [language, setLanguage] = useState(initialData.submission.language || "cpp");
   const [latest, setLatest] = useState<SubmissionAnalysis | null>(initialData.latest);
@@ -211,43 +212,21 @@ export function AnalysisWorkspace({
         aria-labelledby={formHeadingId}
         className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5"
       >
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
             <h2 id={formHeadingId} className="text-base font-semibold">
-              Code inspector
+              Code editor
             </h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Check your solution structure for boundary risks, complexity hints, and recurring
-              mistakes.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
             <OutcomeBadge outcome={initialData.submission.outcome} />
-            <MentorDrawer
-              accessToken={accessToken}
-              problemId={initialData.submission.problem_id}
-              submissionId={initialData.submission.id}
-              initialSourceCode={sourceCode}
-              initialLanguage={language}
-              triggerLabel="AI Mentor"
-            />
           </div>
-        </div>
-
-        <div
-          id={privacyNoticeId}
-          className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-[var(--ok-border)] bg-[var(--ok-soft)] p-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--text)]"
-        >
-          <ShieldCheck
-            size={16}
-            weight="bold"
-            className="mt-0.5 shrink-0 text-[var(--ok)]"
-            aria-hidden="true"
+          <MentorDrawer
+            accessToken={accessToken}
+            problemId={initialData.submission.problem_id}
+            submissionId={initialData.submission.id}
+            initialSourceCode={sourceCode}
+            initialLanguage={language}
+            triggerLabel="Ask Mentor"
           />
-          <span>
-            Privacy notice: Your code is checked in memory and discarded right after analysis. Only
-            line counts and findings are saved.
-          </span>
         </div>
 
         <form onSubmit={handleRunAnalysis} aria-labelledby={formHeadingId} className="space-y-3">
@@ -263,7 +242,7 @@ export function AnalysisWorkspace({
                 onChange={(e) => setLanguage(e.target.value)}
                 className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 font-mono text-xs text-[var(--text)]"
               >
-                <option value="cpp">C++ (full code checks)</option>
+                <option value="cpp">C++ (full checks)</option>
                 <option value="python">Python (metrics only)</option>
                 <option value="java">Java (metrics only)</option>
                 <option value="typescript">TypeScript (metrics only)</option>
@@ -272,7 +251,7 @@ export function AnalysisWorkspace({
 
             <div>
               <label htmlFor="analysis-file-input" className="mb-1 block text-xs font-medium">
-                Load local file (optional)
+                Load file (optional)
               </label>
               <input
                 id="analysis-file-input"
@@ -289,27 +268,43 @@ export function AnalysisWorkspace({
               <label htmlFor="analysis-source-code" className="text-xs font-medium">
                 Source code
               </label>
-              <span
-                className={`font-mono text-[11px] tabular-nums ${
-                  overByteLimit ? "text-[var(--danger)]" : "text-[var(--text-muted)]"
-                }`}
-              >
-                {encodedBytes} / {MAX_CODE_BYTES} bytes
-              </span>
+              {overByteLimit ? (
+                <span className="font-mono text-[11px] tabular-nums text-[var(--danger)]">
+                  Limit exceeded ({encodedBytes} / {MAX_CODE_BYTES} bytes)
+                </span>
+              ) : null}
             </div>
-            <textarea
-              id="analysis-source-code"
-              name="source_code"
-              rows={14}
-              value={sourceCode}
-              onChange={(e) => setSourceCode(e.target.value)}
-              aria-describedby={privacyNoticeId}
-              placeholder={"class Solution {\npublic:\n    // Paste C++ attempt here...\n};"}
-              spellCheck={false}
-              autoCapitalize="none"
-              autoCorrect="off"
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 font-mono text-xs leading-relaxed text-[var(--text)]"
-            />
+            <div className="flex overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]">
+              <div
+                ref={gutterRef}
+                aria-hidden="true"
+                className="select-none overflow-hidden border-r border-[var(--border)] bg-[var(--bg)]/50 px-2.5 py-3 text-right font-mono text-xs leading-relaxed text-[var(--text-muted)]"
+              >
+                {Array.from(
+                  { length: Math.max(16, sourceCode.split("\n").length) },
+                  (_, idx) => (
+                    <div key={idx + 1}>{idx + 1}</div>
+                  ),
+                )}
+              </div>
+              <textarea
+                id="analysis-source-code"
+                name="source_code"
+                rows={16}
+                value={sourceCode}
+                onChange={(e) => setSourceCode(e.target.value)}
+                onScroll={(e) => {
+                  if (gutterRef.current) {
+                    gutterRef.current.scrollTop = e.currentTarget.scrollTop;
+                  }
+                }}
+                placeholder={"class Solution {\npublic:\n    // Paste your attempt here...\n};"}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                className="min-w-0 flex-1 resize-y bg-transparent p-3 font-mono text-xs leading-relaxed text-[var(--text)] outline-none"
+              />
+            </div>
           </div>
 
           <button
@@ -336,51 +331,55 @@ export function AnalysisWorkspace({
 
       <div className="space-y-6 lg:col-span-7">
         <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-muted)]">
-          Submission verdict ({initialData.submission.outcome}) is tracked separately from code
-          structure findings. Static checks highlight potential risks without executing tests.
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-[var(--text)]">Findings &amp; structure</h2>
+            <InfoHint
+              label="Analysis scope"
+              text="Static checks inspect AST structure without executing tests. Submission verdict stays independent."
+            />
+          </div>
+          {latest ? (
+            <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+              {latest.line_count} lines · {Math.round(latest.confidence * 100)}% conf
+            </span>
+          ) : null}
         </div>
 
         {busyAnalysis ? (
           <div className="space-y-2 rounded-xl border border-[var(--border)] p-6 text-center">
             <progress className="h-2 w-48" aria-label="Running code analysis" />
             <p className="text-xs text-[var(--text-muted)]">
-              Inspecting code metrics and checking structural patterns...
+              Inspecting code metrics and structural patterns...
             </p>
           </div>
         ) : null}
 
         {!latest && !busyAnalysis ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border)] p-10 text-center">
-            <FileCode size={28} className="text-[var(--text-muted)]" aria-hidden="true" />
-            <p className="mt-3 text-sm font-medium">No analysis run yet for this submission</p>
-            <p className="mt-1 max-w-md text-xs text-[var(--text-muted)]">
-              Paste or load your solution code on the left and click Run code analysis to inspect
-              metrics, boundary risks, and related mistake history.
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border)] p-8 text-center">
+            <FileCode size={26} className="text-[var(--text-muted)]" aria-hidden="true" />
+            <p className="mt-2.5 text-sm font-medium">No analysis run yet for this submission</p>
+            <p className="mt-1 max-w-sm text-xs text-[var(--text-muted)]">
+              Paste your code and click Run code analysis.
             </p>
           </div>
         ) : null}
 
         {latest ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3 text-xs">
-              <div className="flex flex-wrap items-center gap-3 font-mono text-[var(--text-muted)]">
-                <span>Analyser: {latest.analyser_version}</span>
-                <span>Rules: {latest.rule_set_version}</span>
-                <span className="tabular-nums">Lines: {latest.line_count}</span>
-                <span className="tabular-nums">
-                  Confidence: {Math.round(latest.confidence * 100)}%
-                </span>
+            {latest.findings.length === 0 ? (
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3 text-xs">
+                <span className="text-[var(--text-muted)]">Rate overall analysis</span>
+                <FeedbackButtons
+                  targetType="analysis"
+                  targetId={latest.id}
+                  findingKey=""
+                  currentLabel={feedbackMap[`analysis:${latest.id}:`]?.label}
+                  busyKey={busyFeedbackKey}
+                  onSubmit={handleFeedback}
+                />
               </div>
-              <FeedbackButtons
-                targetType="analysis"
-                targetId={latest.id}
-                findingKey=""
-                currentLabel={feedbackMap[`analysis:${latest.id}:`]?.label}
-                busyKey={busyFeedbackKey}
-                onSubmit={handleFeedback}
-              />
-            </div>
+            ) : null}
 
             {latest.parse_status !== "parsed" ? (
               <div

@@ -6,7 +6,12 @@ import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-import type { LearnerProfileResponse, WorkoutResponse } from "@/types/api";
+import type {
+  AnalyticsResponse,
+  LearnerProfileResponse,
+  ProfileResponse,
+  WorkoutResponse,
+} from "@/types/api";
 
 export default async function DashboardPage() {
   if (!getSupabasePublicConfig()) {
@@ -21,41 +26,46 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
+  let accountProfile: ProfileResponse | null = null;
   let profile: LearnerProfileResponse | null = null;
   let workout: WorkoutResponse | null = null;
+  let analytics: AnalyticsResponse | null = null;
   let error: string | null = null;
 
   try {
-    const [profileRes, workoutRes] = await Promise.all([
+    const [accountRes, learnerRes, workoutRes, analyticsRes] = await Promise.all([
+      apiFetch<ProfileResponse>("/api/v1/me/profile", session.access_token, {
+        cache: "no-store",
+      }).catch(() => null),
       apiFetch<LearnerProfileResponse>("/api/v1/learner-profile", session.access_token, {
         cache: "no-store",
       }),
       apiFetch<WorkoutResponse>("/api/v1/workout", session.access_token, {
         cache: "no-store",
       }).catch(() => null),
+      apiFetch<AnalyticsResponse>("/api/v1/analytics?window_days=365", session.access_token, {
+        cache: "no-store",
+      }).catch(() => null),
     ]);
-    profile = profileRes;
+    accountProfile = accountRes;
+    profile = learnerRes;
     workout = workoutRes;
+    analytics = analyticsRes;
   } catch (err) {
-    error = err instanceof Error ? err.message : "Failed to load learner profile.";
+    error = err instanceof Error ? err.message : "Failed to load dashboard.";
   }
 
-  const greetingName = session.user.email?.split("@")[0] ?? "learner";
+  const greetingName = accountProfile?.display_name?.trim() || "learner";
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6">
+    <AppShell>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
         <PageHeader
           title={`Welcome back, ${greetingName}`}
-          meta={
-            profile
-              ? `${profile.solved_problem_count} solved · ${profile.mastered_problem_count} mastered · ${profile.active_mistake_patterns.length} active mistake(s)`
-              : undefined
-          }
           actions={
             <Link
               href="/workout"
-              className="inline-flex min-h-[var(--control-sm)] items-center rounded-[var(--radius-md)] bg-[var(--accent)] px-3.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
+              className="inline-flex min-h-[var(--control-sm)] items-center rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
             >
               Start workout
             </Link>
@@ -65,12 +75,17 @@ export default async function DashboardPage() {
         {error ? (
           <div
             role="alert"
-            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
+            className="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {error}
           </div>
         ) : profile ? (
-          <DashboardPanel profile={profile} workout={workout} />
+          <DashboardPanel
+            accessToken={session.access_token}
+            profile={profile}
+            workout={workout}
+            analytics={analytics}
+          />
         ) : null}
       </main>
     </AppShell>

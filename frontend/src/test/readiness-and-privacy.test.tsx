@@ -116,6 +116,12 @@ describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
     expect(screen.getByText(/Developing · 3\/4/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Insufficient evidence/i).length).toBeGreaterThanOrEqual(2);
 
+    const combobox = screen.getByRole("combobox");
+    fireEvent.focus(combobox);
+    expect(screen.getByRole("listbox", { name: "Problems" })).toBeInTheDocument();
+    fireEvent.change(combobox, { target: { value: "Two Sum" } });
+    fireEvent.keyDown(combobox, { key: "Enter" });
+
     fireEvent.change(screen.getByLabelText(/Approach & why it fits/i), {
       target: { value: "Hash map avoids quadratic scan because lookups are O(1)." },
     });
@@ -125,7 +131,7 @@ describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
     fireEvent.change(screen.getByLabelText(/Space complexity/i), {
       target: { value: "O(n)" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Assess explanation readiness/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Save & assess/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Explanation assessed/i)).toBeInTheDocument();
@@ -136,38 +142,22 @@ describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
     );
   });
 
-  it("exports learning history and enforces typed confirmation on deletion", async () => {
-    const createObjectUrlMock = vi.fn(() => "blob:trackwise-export");
-    const revokeObjectUrlMock = vi.fn();
-    Object.defineProperty(URL, "createObjectURL", { value: createObjectUrlMock, writable: true });
-    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectUrlMock, writable: true });
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ export_version: "export-v1", mentor_messages: [] }),
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          status: "partial_failure",
-          mode: "learning_data_only",
-          deleted_tables: ["submissions"],
-          failed_steps: ["sync_state:502"],
-          auth_deleted: false,
-          limitations: ["External LeetCode submissions remain on LeetCode."],
-        }),
-      } as Response);
+  it("removes JSON export button and enforces typed confirmation on account deletion", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        status: "partial_failure",
+        mode: "learning_data_only",
+        deleted_tables: ["submissions"],
+        failed_steps: ["sync_state:502"],
+        auth_deleted: false,
+        limitations: ["External LeetCode submissions remain on LeetCode."],
+      }),
+    } as Response);
 
     render(<AccountPrivacyPanel accessToken="tok-a" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Export learning history/i }));
-    await waitFor(() => {
-      expect(screen.getByText(/Export downloaded/i)).toBeInTheDocument();
-    });
-    expect(clickSpy).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Export learning history/i })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Delete account data/i }));
     const confirmBtn = screen.getByRole("button", { name: /Confirm deletion/i });
@@ -182,10 +172,10 @@ describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
     await waitFor(() => {
       expect(screen.getByText(/Deletion completed with partial errors/i)).toBeInTheDocument();
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("generates an encrypted one-time pairing code without exposing refresh token", async () => {
+  it("renders extension download stepper, troubleshooting, and encrypted pairing code", async () => {
     getSessionMock.mockResolvedValue({
       data: {
         session: {
@@ -203,6 +193,11 @@ describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
     } as Response);
 
     render(<ExtensionConnectPanel accessToken="acc-123" />);
+    const downloadLink = screen.getByRole("link", { name: /Download extension/i });
+    expect(downloadLink.getAttribute("href")).toBe("/api/extension/download");
+    expect(screen.getByText(/Step 2 — Extract/i)).toBeInTheDocument();
+    expect(screen.getByText(/Troubleshooting/i)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: /Generate one-time pairing code/i }));
 
     await waitFor(() => {

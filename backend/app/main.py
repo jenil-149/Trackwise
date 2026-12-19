@@ -439,6 +439,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         slug: str | None = Query(default=None, max_length=160),
         difficulty: Difficulty | None = None,
         concept: str | None = Query(default=None, max_length=80),
+        status_filter: Annotated[ProblemStatus | None, Query(alias="status")] = None,
         limit: int = Query(default=25, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> ProblemListResponse:
@@ -450,6 +451,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limit=limit,
             offset=offset,
             slug=slug,
+            status_filter=status_filter,
         )
         return ProblemListResponse(items=items, total=total, limit=limit, offset=offset)
 

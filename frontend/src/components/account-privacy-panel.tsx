@@ -1,6 +1,6 @@
 "use client";
 
-import { DownloadSimple, Trash } from "@phosphor-icons/react";
+import { Trash } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -11,10 +11,6 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
-  const [exporting, setExporting] = useState(false);
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
-
   const [deleteMode, setDeleteMode] = useState<"learning_data_only" | "full_account">(
     "learning_data_only",
   );
@@ -22,32 +18,6 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteResult, setDeleteResult] = useState<AccountDeleteResponse | null>(null);
-
-  async function handleExport() {
-    setExporting(true);
-    setExportNotice(null);
-    setExportError(null);
-    try {
-      const data = await apiFetch<Record<string, unknown>>("/api/v1/me/export", accessToken, {
-        method: "GET",
-      });
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      const dateStr = new Date().toISOString().slice(0, 10);
-      link.href = url;
-      link.download = `trackwise-learning-history-${dateStr}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      setExportNotice("Export downloaded (structured history and mentor summaries, no raw code).");
-    } catch (err) {
-      setExportError(err instanceof Error ? err.message : "Failed to export learning history.");
-    } finally {
-      setExporting(false);
-    }
-  }
 
   function openDeleteDialog() {
     setDeleteError(null);
@@ -99,32 +69,22 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
   return (
     <section
       aria-labelledby="privacy-controls-heading"
-      className="space-y-5 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]"
+      className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--danger-border)]/50 bg-[var(--surface)] p-[var(--space-6)]"
     >
       <div className="space-y-1">
         <h2
           id="privacy-controls-heading"
           className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
         >
-          Learning history export &amp; account deletion
+          Account deletion
         </h2>
         <p className="max-w-[var(--measure-prose)] text-[length:var(--text-sm)] text-[var(--text-muted)]">
-          Download your complete learning history as JSON (including mentor message summaries and
-          readiness assessments, with zero raw source code) or erase your data permanently.
+          Permanently clear your Trackwise learning records or delete your entire account. This
+          action cannot be undone.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={handleExport}
-          disabled={exporting}
-          className="inline-flex min-h-[var(--control-md)] items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-4 py-2 text-[length:var(--text-sm)] font-medium text-[var(--text)] hover:bg-[var(--surface-elevated)] disabled:opacity-60"
-        >
-          <DownloadSimple size={16} aria-hidden="true" />
-          <span>{exporting ? "Preparing export..." : "Export learning history (JSON)"}</span>
-        </button>
-
+      <div>
         <button
           type="button"
           onClick={openDeleteDialog}
@@ -134,17 +94,6 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
           <span>Delete account data</span>
         </button>
       </div>
-
-      {exportError ? (
-        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--danger)]">
-          {exportError}
-        </p>
-      ) : null}
-      {exportNotice ? (
-        <p aria-live="polite" className="text-[length:var(--text-sm)] text-[var(--ok)]">
-          {exportNotice}
-        </p>
-      ) : null}
 
       {deleteResult ? (
         <div
@@ -160,7 +109,7 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
               ? "Deletion completed with partial errors"
               : "Requested deletion completed"}
           </p>
-          <p className="font-mono text-[length:var(--text-xs)] text-[var(--text-secondary)]">
+          <p className="text-[length:var(--text-xs)] text-[var(--text-secondary)]">
             Cleared tables: {deleteResult.deleted_tables.length}
             {deleteResult.failed_steps.length > 0
               ? ` · Failed: ${deleteResult.failed_steps.join(", ")}`
@@ -186,8 +135,8 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
           Confirm account data deletion
         </h1>
         <p className="mt-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-          This permanently removes your Trackwise records. External LeetCode submissions stay on
-          LeetCode, and historical transient Gemini calls remain under Gemini API retention terms.
+          This permanently removes your Trackwise records. External LeetCode submissions remain on
+          LeetCode.
         </p>
 
         <form onSubmit={handleConfirmDelete} className="mt-4 space-y-4">
@@ -215,7 +164,7 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
                 onChange={() => setDeleteMode("full_account")}
                 className="mt-0.5"
               />
-              <span>Delete all Trackwise records and revoke my Supabase Auth account</span>
+              <span>Delete all Trackwise records and revoke my login account</span>
             </label>
           </fieldset>
 

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ChartBar,
   ChatCircleDots,
   Code,
   Fire,
@@ -28,7 +27,7 @@ const NAV_GROUPS = [
       { href: "/workout", label: "Workout", icon: Fire },
       { href: "/problems", label: "Catalogue", icon: ListChecks },
       { href: "/readiness", label: "Readiness", icon: Target },
-      { href: "/mentor", label: "RAG Chat", icon: ChatCircleDots },
+      { href: "/mentor", label: "Trackwise Mentor", icon: ChatCircleDots },
     ],
   },
   {
@@ -36,18 +35,18 @@ const NAV_GROUPS = [
     items: [
       { href: "/submissions", label: "Submissions", icon: UploadSimple },
       { href: "/mistakes", label: "Mistakes", icon: WarningOctagon },
-      { href: "/analytics", label: "Analytics", icon: ChartBar },
     ],
   },
 ];
 
 export function AppShell({
-  userEmail,
+  userEmail: _userEmail,
   children,
 }: {
   userEmail?: string | null;
   children: ReactNode;
 }) {
+  void _userEmail;
   const pathname = usePathname();
   const router = useRouter();
   const mobileMenuId = useId();
@@ -78,10 +77,10 @@ export function AppShell({
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       onClick={onNavigate}
-                      className={`flex min-h-[var(--control-sm)] items-center gap-3 rounded-[var(--radius-sm)] px-2.5 py-2 text-[length:var(--text-sm)] transition ${
+                      className={`flex min-h-[var(--nav-item-h)] items-center gap-3 rounded-[var(--radius-md)] border-l-2 px-3 py-2 text-[length:var(--text-sm)] transition ${
                         active
-                          ? "bg-[var(--surface)] font-semibold text-[var(--text)] ring-1 ring-[var(--border-strong)]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
+                          ? "border-[var(--accent)] bg-[var(--surface-elevated)] font-semibold text-[var(--text)]"
+                          : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
                       }`}
                     >
                       <Icon
@@ -106,41 +105,36 @@ export function AppShell({
 
   function renderAccountFooter(onNavigate?: () => void) {
     return (
-      <div className="shrink-0 space-y-1.5 border-t border-[var(--border)] pt-3">
-        <p className="px-2 text-[length:var(--text-xs)] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Account
-        </p>
-        <div className="flex items-center justify-between gap-2">
+      <div className="shrink-0 border-t border-[var(--border)] pt-3">
+        <div className="flex items-center justify-between gap-2 px-1">
           <Link
             href="/settings"
             aria-current={settingsActive ? "page" : undefined}
-            aria-label="User profile and settings"
-            title={userEmail ?? "User profile & settings"}
+            aria-label="Account and settings"
+            title="Account and settings"
             onClick={onNavigate}
-            className={`flex min-h-[var(--control-sm)] min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-[length:var(--text-sm)] transition ${
+            className={`inline-flex min-h-[var(--nav-item-h)] min-w-[var(--nav-item-h)] items-center justify-center rounded-[var(--radius-md)] transition ${
               settingsActive
-                ? "bg-[var(--surface)] font-semibold text-[var(--text)] ring-1 ring-[var(--border-strong)]"
+                ? "bg-[var(--surface-elevated)] text-[var(--accent)] ring-1 ring-[var(--border-strong)]"
                 : "text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
             }`}
           >
             <UserCircle
               size={22}
               weight={settingsActive ? "fill" : "regular"}
-              className={settingsActive ? "shrink-0 text-[var(--accent)]" : "shrink-0"}
               aria-hidden="true"
             />
-            <span className="truncate">{userEmail ?? "Settings"}</span>
           </Link>
 
           <button
             type="button"
             onClick={handleSignOut}
-            aria-label="Sign out"
-            title="Sign out"
-            className="inline-flex min-h-[var(--control-sm)] shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[length:var(--text-sm)] text-[var(--text-secondary)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+            aria-label="Logout"
+            title="Logout"
+            className="inline-flex min-h-[var(--nav-item-h)] items-center gap-1.5 rounded-[var(--radius-md)] px-3 py-2 text-[length:var(--text-sm)] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
           >
             <SignOut size={18} aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">Logout</span>
+            <span>Logout</span>
           </button>
         </div>
       </div>

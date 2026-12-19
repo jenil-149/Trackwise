@@ -1,11 +1,41 @@
 "use client";
 
-import { Check, Copy, Key, PlugsConnected } from "@phosphor-icons/react";
+import { Check, Copy, DownloadSimple, Key, PuzzlePiece } from "@phosphor-icons/react";
 import { useState } from "react";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { apiFetch } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import type { ExtensionPairingCreateResponse } from "@/types/api";
+
+const EXTENSION_VERSION = "0.1.0";
+
+const INSTALL_STEPS = [
+  {
+    title: "Download",
+    detail: `Click Download extension to obtain trackwise-extension-v${EXTENSION_VERSION}.zip.`,
+  },
+  {
+    title: "Extract",
+    detail:
+      "Extract the ZIP archive into a permanent folder. Do not load the ZIP file directly into Chrome.",
+  },
+  {
+    title: "Open Chrome Extensions",
+    detail: "Navigate to chrome://extensions in Chrome and enable Developer mode.",
+  },
+  {
+    title: "Load extension",
+    detail: "Click Load unpacked and select the extracted folder containing manifest.json.",
+  },
+  {
+    title: "Open LeetCode",
+    detail: "Open a LeetCode problem and click the Trackwise icon to open the side panel.",
+  },
+  {
+    title: "Connect your account",
+    detail: "Sign in inside the side panel or paste the one-time pairing code generated below.",
+  },
+];
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -29,16 +59,29 @@ function toBase64(bytes: Uint8Array): string {
 
 export function ExtensionConnectPanel({
   accessToken,
-  releaseUrl = "https://github.com/jenil-149/Trackwise/releases",
+  downloadUrl = "/api/extension/download",
 }: {
   accessToken: string;
-  releaseUrl?: string;
+  downloadUrl?: string;
 }) {
+  const [downloaded, setDownloaded] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const statusBadge = pairingCode
+    ? { label: "Pairing ready · await connect", tone: "border-[var(--ok-border)] bg-[var(--ok-soft)] text-[var(--ok)]" }
+    : downloaded
+      ? {
+          label: "Downloaded · not confirmed installed",
+          tone: "border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn)]",
+        }
+      : {
+          label: "Not connected",
+          tone: "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)]",
+        };
 
   async function handleGeneratePairingCode() {
     setCreating(true);
@@ -120,41 +163,103 @@ export function ExtensionConnectPanel({
   return (
     <section
       aria-labelledby="extension-connect-heading"
-      className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]"
+      className="space-y-5 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <PlugsConnected size={20} className="text-[var(--accent)]" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-2">
+            <PuzzlePiece size={20} className="text-[var(--accent)]" aria-hidden="true" />
             <h2
               id="extension-connect-heading"
               className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
             >
-              Chrome Extension (MV3 Side Panel)
+              Trackwise Chrome Extension
             </h2>
+            <span className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+              v{EXTENSION_VERSION}
+            </span>
           </div>
-          <p className="max-w-[var(--measure-prose)] text-[length:var(--text-sm)] text-[var(--text-muted)]">
-            Install the free unpacked package without Chrome Web Store fees, then sign in with Email
-            + Password or a one-time encrypted pairing code.
+          <p className="text-[length:var(--text-sm)] text-[var(--text-muted)]">
+            Get coding guidance while solving problems on LeetCode.
           </p>
         </div>
 
-        <a
-          href={releaseUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex min-h-[var(--control-sm)] items-center rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-3 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-elevated)]"
-        >
-          Download extension ZIP
-        </a>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span
+            className={`rounded-[var(--radius-sm)] border px-2.5 py-1 text-[length:var(--text-xs)] font-medium ${statusBadge.tone}`}
+          >
+            {statusBadge.label}
+          </span>
+          <a
+            href={downloadUrl}
+            download={`trackwise-extension-v${EXTENSION_VERSION}.zip`}
+            onClick={() => setDownloaded(true)}
+            className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-3 py-1.5 text-[length:var(--text-xs)] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            <DownloadSimple size={15} aria-hidden="true" />
+            <span>Download extension</span>
+          </a>
+        </div>
       </div>
 
-      <ol className="list-decimal space-y-1 pl-5 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-        <li>Download and extract the latest `trackwise-extension-v*.zip` archive.</li>
-        <li>Open `chrome://extensions` in Chrome and enable Developer mode.</li>
-        <li>Click Load unpacked and select the extracted folder.</li>
-        <li>Open a LeetCode problem and click the Trackwise toolbar icon to open the side panel.</li>
+      <ol className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {INSTALL_STEPS.map((step, idx) => (
+          <li
+            key={step.title}
+            className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] p-3 text-[length:var(--text-xs)]"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] font-semibold tabular-nums text-[var(--accent)]"
+            >
+              {idx + 1}
+            </span>
+            <div className="space-y-0.5">
+              <p className="font-semibold text-[var(--text)]">
+                Step {idx + 1} — {step.title}
+              </p>
+              <p className="text-[var(--text-secondary)]">{step.detail}</p>
+            </div>
+          </li>
+        ))}
       </ol>
+
+      <details className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[length:var(--text-xs)]">
+        <summary className="cursor-pointer font-semibold text-[var(--text)]">
+          Troubleshooting
+        </summary>
+        <dl className="mt-2.5 space-y-2 text-[var(--text-secondary)]">
+          <div>
+            <dt className="font-semibold text-[var(--text)]">Extension not visible?</dt>
+            <dd>Click the Chrome puzzle-piece toolbar icon and pin Trackwise Coding Companion.</dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-[var(--text)]">Developer mode disabled?</dt>
+            <dd>Open chrome://extensions and toggle Developer mode on in the top-right corner.</dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-[var(--text)]">Invalid manifest error?</dt>
+            <dd>
+              Extract the ZIP first and select the folder that directly contains manifest.json (not
+              the ZIP archive itself or its assets subfolder).
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-[var(--text)]">Extension not connecting?</dt>
+            <dd>
+              Generate a fresh one-time pairing code (valid for 2 minutes) or verify the Backend API
+              URL inside extension settings.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-[var(--text)]">LeetCode page not detected?</dt>
+            <dd>
+              Open a problem URL matching leetcode.com/problems/... and click Refresh in the side
+              panel header.
+            </dd>
+          </div>
+        </dl>
+      </details>
 
       <div className="space-y-3 border-t border-[var(--border)] pt-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -168,7 +273,7 @@ export function ExtensionConnectPanel({
             <span>{creating ? "Generating code..." : "Generate one-time pairing code"}</span>
           </button>
           <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-            Single-use, 2-minute TTL, AES-GCM encrypted in your browser.
+            Single-use encrypted connection code (expires in 2 minutes).
           </span>
         </div>
 

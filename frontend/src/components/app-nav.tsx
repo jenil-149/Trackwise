@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ChartBar,
   ChatCircleDots,
   Code,
   Fire,
@@ -23,16 +22,16 @@ import { createClient } from "@/lib/supabase/client";
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: Gauge },
   { href: "/workout", label: "Workout", icon: Fire },
-  { href: "/analytics", label: "Analytics", icon: ChartBar },
   { href: "/readiness", label: "Readiness", icon: Target },
-  { href: "/mentor", label: "RAG Chat", icon: ChatCircleDots },
+  { href: "/mentor", label: "Trackwise Mentor", icon: ChatCircleDots },
   { href: "/problems", label: "Catalogue", icon: ListChecks },
   { href: "/submissions", label: "Submissions", icon: UploadSimple },
   { href: "/mistakes", label: "Mistakes", icon: WarningOctagon },
   { href: "/settings", label: "Settings", icon: GearSix },
 ];
 
-export function AppNav({ userEmail }: { userEmail?: string | null }) {
+export function AppNav({ userEmail: _userEmail }: { userEmail?: string | null }) {
+  void _userEmail;
   const pathname = usePathname();
   const router = useRouter();
   const mobileMenuId = useId();
@@ -81,11 +80,6 @@ export function AppNav({ userEmail }: { userEmail?: string | null }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {userEmail ? (
-            <span className="hidden max-w-[180px] truncate font-mono text-xs text-[var(--text-muted)] xl:inline">
-              {userEmail}
-            </span>
-          ) : null}
           <button
             type="button"
             onClick={handleSignOut}
@@ -142,10 +136,7 @@ export function AppNav({ userEmail }: { userEmail?: string | null }) {
               );
             })}
           </ul>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
-            {userEmail ? (
-              <span className="truncate font-mono text-xs text-[var(--text-muted)]">{userEmail}</span>
-            ) : null}
+          <div className="mt-3 flex items-center justify-end gap-2 border-t border-[var(--border)] pt-3">
             <button
               type="button"
               onClick={handleSignOut}

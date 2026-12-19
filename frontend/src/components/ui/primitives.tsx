@@ -10,16 +10,18 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-[var(--space-3)] border-b border-[var(--border)] pb-[var(--space-4)]">
-      <div className="flex min-w-0 items-baseline gap-[var(--space-3)]">
-        <h1 className="truncate text-[length:var(--text-xl)] leading-[var(--leading-xl)] font-bold tracking-[-0.025em] text-[var(--text)] sm:text-[length:var(--text-2xl)] sm:leading-[var(--leading-2xl)]">
-          {title}
-        </h1>
-        {meta ? (
-          <span className="shrink-0 font-mono text-[length:var(--text-xs)] font-medium tabular-nums text-[var(--text-muted)]">
-            {meta}
-          </span>
-        ) : null}
+    <div className="flex flex-wrap items-center justify-between gap-[var(--space-3)] border-b border-[var(--border)] pb-[var(--space-5)]">
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-baseline gap-[var(--space-3)]">
+          <h1 className="truncate text-[length:var(--text-2xl)] leading-[var(--leading-2xl)] font-bold tracking-[-0.025em] text-[var(--text)]">
+            {title}
+          </h1>
+          {meta ? (
+            <span className="shrink-0 text-[length:var(--text-sm)] font-normal tabular-nums text-[var(--text-secondary)]">
+              {meta}
+            </span>
+          ) : null}
+        </div>
       </div>
       {actions ? (
         <div className="flex shrink-0 flex-wrap items-center gap-[var(--space-2)]">{actions}</div>
@@ -83,6 +85,20 @@ export function EmptyState({
       <p className="text-[length:var(--text-sm)] font-medium text-[var(--text)]">{title}</p>
       {action ? <div className="mt-[var(--space-3)]">{action}</div> : null}
     </div>
+  );
+}
+
+export function InfoHint({ text, label }: { text: string; label?: string }) {
+  return (
+    <span
+      tabIndex={0}
+      role="img"
+      aria-label={label ? `${label}: ${text}` : text}
+      title={text}
+      className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[10px] font-semibold text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text)]"
+    >
+      ?
+    </span>
   );
 }
 

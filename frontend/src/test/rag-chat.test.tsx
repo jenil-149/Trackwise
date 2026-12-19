@@ -54,6 +54,7 @@ function makeAskResponse(overrides: Partial<MentorAskResponse> = {}): MentorAskR
 describe("RagChatWorkspace", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("renders starter prompts, sends scoped RAG question, and shows key points & evidence", async () => {
@@ -127,5 +128,21 @@ describe("RagChatWorkspace", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/unavailable and no matching evidence/i);
     });
+  });
+
+  it("supports creating a new chat session and Trackwise Mentor intro without RAG jargon", () => {
+    render(<RagChatWorkspace accessToken="tok" concepts={CONCEPTS} problems={PROBLEMS} />);
+
+    expect(screen.getByText("Previous conversations")).toBeInTheDocument();
+    expect(
+      screen.getByText("Understand your mistakes. Improve your problem-solving approach."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Analyze my recurring mistakes.")).toBeInTheDocument();
+    expect(screen.queryByText(/RAG Mentor/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /New chat/i }));
+    expect(
+      screen.getAllByRole("button", { name: /^Rename New conversation/i }).length,
+    ).toBeGreaterThanOrEqual(2);
   });
 });

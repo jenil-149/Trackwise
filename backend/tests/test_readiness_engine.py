@@ -185,3 +185,46 @@ def test_problem_slug_filter_and_idempotent_resolve(client: TestClient) -> None:
     )
     assert resolved_again.status_code == 200
     assert resolved_again.json()["id"] == body["id"]
+
+
+def test_problem_status_filter_new_and_solved(client: TestClient) -> None:
+    token_a = make_token(USER_A_ID)
+
+    client.post(
+        "/api/v1/problems/resolve",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={
+            "problem_slug": "valid-anagram",
+            "title": "Valid Anagram",
+            "difficulty": "Easy",
+            "provider": "leetcode",
+        },
+    )
+    sub_res = client.post(
+        "/api/v1/submissions",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={
+            "problem_id": str(TWO_SUM_ID),
+            "language": "cpp",
+            "outcome": "Accepted",
+        },
+    )
+    assert sub_res.status_code in (200, 201)
+
+    new_only = client.get(
+        "/api/v1/problems",
+        headers={"Authorization": f"Bearer {token_a}"},
+        params={"status": "New"},
+    )
+    assert new_only.status_code == 200
+    assert any(item["slug"] == "valid-anagram" for item in new_only.json()["items"])
+    assert all(item["user_status"] == "New" for item in new_only.json()["items"])
+
+    solved_only = client.get(
+        "/api/v1/problems",
+        headers={"Authorization": f"Bearer {token_a}"},
+        params={"status": "Solved"},
+    )
+    assert solved_only.status_code == 200
+    assert any(item["id"] == str(TWO_SUM_ID) for item in solved_only.json()["items"])
+    assert all(item["user_status"] == "Solved" for item in solved_only.json()["items"])

@@ -82,6 +82,7 @@ class TrackwiseStore(Protocol):
         limit: int,
         offset: int,
         slug: str | None = None,
+        status_filter: ProblemStatus | None = None,
     ) -> tuple[list[ProblemSummary], int]: ...
     async def get_problem(self, user: AuthenticatedUser, problem_id: UUID) -> ProblemDetail: ...
     async def resolve_or_create_problem(
@@ -189,7 +190,7 @@ class TrackwiseStore(Protocol):
         cursor: str | None,
         status_value: str,
         last_error: str | None,
-        last_synced_at: datetime | None,
+        last_synced_at: datetime | str | None,
     ) -> dict[str, Any]: ...
     async def list_topic_tag_mappings(
         self, user: AuthenticatedUser, *, provider: str = "leetcode"
@@ -562,6 +563,7 @@ class SupabaseStore:
         limit: int,
         offset: int,
         slug: str | None = None,
+        status_filter: ProblemStatus | None = None,
     ) -> tuple[list[ProblemSummary], int]:
         problem_select = (
             "id,provider,external_id,slug,title,difficulty,external_url,"
@@ -571,11 +573,13 @@ class SupabaseStore:
             problem_select = (
                 f"{problem_select},filter_pc:problem_concepts!inner(concepts!inner(key))"
             )
+        fetch_limit = 500 if status_filter is not None else limit
+        fetch_offset = 0 if status_filter is not None else offset
         params: dict[str, str] = {
             "select": problem_select,
             "order": "title.asc",
-            "limit": str(limit),
-            "offset": str(offset),
+            "limit": str(fetch_limit),
+            "offset": str(fetch_offset),
         }
         if difficulty:
             params["difficulty"] = f"eq.{difficulty.value}"
@@ -627,6 +631,9 @@ class SupabaseStore:
                     user_status=status_map.get(row["id"], ProblemStatus.NEW),
                 )
             )
+        if status_filter is not None:
+            matched = [item for item in items if item.user_status == status_filter]
+            return matched[offset : offset + limit], len(matched)
         total = len(items)
         content_range = resp.headers.get("content-range", "")
         if "/" in content_range:
@@ -743,7 +750,9 @@ class SupabaseStore:
             # Upsert canonical problem record via server service role if unknown slug imported
             clean_title = title or problem_slug.replace("-", " ").title()
             external_url = (
-                f"https://leetcode.com/problems/{problem_slug}/" if provider == "leetcode" else None
+                f"https://leetcode.com/problems/{problem_slug}/"
+                if provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+                else None
             )
             upsert_resp = await client.post(
                 f"{self._rest_url}/problems",
@@ -810,6 +819,21 @@ class SupabaseStore:
                     "metadata": metadata,
                 },
             )
+            if resp.status_code == 409 and external_submission_id:
+                existing = await client.get(
+                    f"{self._rest_url}/submissions",
+                    headers=self._user_headers(user),
+                    params={
+                        "user_id": f"eq.{user.user_id}",
+                        "provider": f"eq.{provider}",
+                        "external_submission_id": f"eq.{external_submission_id}",
+                        "select": "*",
+                    },
+                )
+                self._raise_for_supabase(existing)
+                existing_rows = existing.json()
+                if existing_rows:
+                    return SubmissionResponse(**existing_rows[0], deduplicated=True)
             self._raise_for_supabase(resp)
             return SubmissionResponse(**resp.json()[0], deduplicated=False)
 
@@ -991,8 +1015,14 @@ class SupabaseStore:
         cursor: str | None,
         status_value: str,
         last_error: str | None,
-        last_synced_at: datetime | None,
+        last_synced_at: datetime | str | None,
     ) -> dict[str, Any]:
+        if isinstance(last_synced_at, datetime):
+            formatted_last_synced: str | None = last_synced_at.astimezone(UTC).isoformat()
+        elif isinstance(last_synced_at, str) and last_synced_at.strip():
+            formatted_last_synced = last_synced_at.strip()
+        else:
+            formatted_last_synced = None
         async with self._client() as client:
             resp = await client.post(
                 f"{self._rest_url}/sync_state",
@@ -1007,9 +1037,7 @@ class SupabaseStore:
                     "cursor": cursor,
                     "status": status_value,
                     "last_error": last_error,
-                    "last_synced_at": (
-                        last_synced_at.astimezone(UTC).isoformat() if last_synced_at else None
-                    ),
+                    "last_synced_at": formatted_last_synced,
                 },
             )
             self._raise_for_supabase(resp)
@@ -3059,6 +3087,7 @@ class InMemoryStore:
         limit: int,
         offset: int,
         slug: str | None = None,
+        status_filter: ProblemStatus | None = None,
     ) -> tuple[list[ProblemSummary], int]:
         filtered: list[ProblemSummary] = []
         q_lower = query.lower().strip() if query else None
@@ -3073,6 +3102,9 @@ class InMemoryStore:
             if q_lower and q_lower not in prob.title.lower() and q_lower not in prob.slug.lower():
                 continue
             st = self.user_problem_status.get((user.user_id, prob.id), {})
+            resolved_status = ProblemStatus(st["status"]) if st else ProblemStatus.NEW
+            if status_filter is not None and resolved_status != status_filter:
+                continue
             filtered.append(
                 ProblemSummary(
                     id=prob.id,
@@ -3083,7 +3115,7 @@ class InMemoryStore:
                     difficulty=prob.difficulty,
                     external_url=prob.external_url,
                     concepts=prob.concepts,
-                    user_status=ProblemStatus(st["status"]) if st else ProblemStatus.NEW,
+                    user_status=resolved_status,
                 )
             )
         filtered.sort(key=lambda item: item.title)
@@ -3272,7 +3304,7 @@ class InMemoryStore:
         cursor: str | None,
         status_value: str,
         last_error: str | None,
-        last_synced_at: datetime | None,
+        last_synced_at: datetime | str | None,
     ) -> dict[str, Any]:
         state = {
             "user_id": str(user.user_id),

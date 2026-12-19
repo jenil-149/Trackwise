@@ -170,7 +170,11 @@ async def _ingest_items(
                 problem_slug=item.problem_slug.strip().lower(),
                 title=item.problem_title,
                 difficulty=item.difficulty,
-                provider=provider,
+                provider=(
+                    "leetcode"
+                    if provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+                    else provider
+                ),
             )
             missing: list[str] = []
             language, lang_missing = normalize_language(item.language)
@@ -253,6 +257,12 @@ query recentPublicSubmissions($username: String!, $limit: Int!) {
     statusDisplay
     lang
   }
+  recentAcSubmissionList(username: $username, limit: $limit) {
+    id
+    title
+    titleSlug
+    timestamp
+  }
 }
 """
 
@@ -277,7 +287,12 @@ async def fetch_leetcode_public_submissions(
                 _LEETCODE_GRAPHQL_URL,
                 headers={
                     "Content-Type": "application/json",
+                    "Origin": "https://leetcode.com",
                     "Referer": "https://leetcode.com",
+                    "User-Agent": (
+                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                        "Chrome/131.0.0.0 Safari/537.36"
+                    ),
                 },
                 json={
                     "query": _RECENT_SUBMISSIONS_QUERY,
@@ -315,9 +330,15 @@ async def fetch_leetcode_public_submissions(
             detail=f"LeetCode user '{clean_username}' was not found or is not public.",
         )
 
-    raw_items = data.get("recentSubmissionList") or []
+    raw_recent = list(data.get("recentSubmissionList") or [])
+    raw_ac = list(data.get("recentAcSubmissionList") or [])
+    seen_ids: set[str] = set()
     items: list[JsonImportItem] = []
-    for entry in raw_items:
+
+    for entry, default_status in [
+        *((e, None) for e in raw_recent),
+        *((e, "Accepted") for e in raw_ac),
+    ]:
         if not isinstance(entry, dict):
             continue
         slug = str(entry.get("titleSlug") or "").strip().lower()
@@ -331,13 +352,16 @@ async def fetch_leetcode_public_submissions(
             except ValueError:
                 submitted_at = None
         ext_id = str(entry.get("id") or f"{slug}-{raw_ts or 'unknown'}")
+        if ext_id in seen_ids:
+            continue
+        seen_ids.add(ext_id)
         items.append(
             JsonImportItem(
                 problem_slug=slug,
                 problem_title=entry.get("title"),
                 external_submission_id=ext_id,
                 language=entry.get("lang"),
-                outcome=entry.get("statusDisplay"),
+                outcome=entry.get("statusDisplay") or default_status,
                 submitted_at=submitted_at,
                 metadata={
                     "source": "leetcode_graphql_public",

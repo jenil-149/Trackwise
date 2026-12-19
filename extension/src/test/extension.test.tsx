@@ -4,9 +4,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getActiveTabMeta } from "../background/service-worker";
+import {
+  getActiveTabMeta,
+  retryQueuedSubmissions,
+  syncDetectedSubmission,
+} from "../background/service-worker";
 import { extractEditorCodeViaBridge, readLivePageMeta } from "../content/content-script";
 import { detectEditorCodeOnce, detectEditorCodeWithRetry } from "../content/editor-detector";
+import {
+  extractCheckSubmissionId,
+  parseLeetCodeCheckPayload,
+  redactForDevLog,
+} from "../shared/submissions";
 import {
   isAllowedPageOrigin,
   normalizeEditorLanguage,
@@ -375,7 +384,7 @@ describe("Trackwise Chrome MV3 Extension", () => {
       expect(screen.getByText(/Consider a lookup table/i)).toBeInTheDocument();
       expect(screen.getByText("Track previously seen values while iterating.")).toBeInTheDocument();
       expect(screen.getByText("Look up target minus current element.")).toBeInTheDocument();
-      expect(screen.getByText(/RAG Evidence \(1\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Supporting evidence \(1\)/i)).toBeInTheDocument();
     });
 
     // Optional hint code toggle starts collapsed to declutter the side panel
@@ -522,5 +531,154 @@ describe("Trackwise Chrome MV3 Extension", () => {
     expect(renderedFallback.language).toBe("cpp");
     expect(renderedFallback.code).toContain("class Solution");
     expect(renderedFallback.code).not.toContain("\u00a0");
+  });
+
+  it("parses LeetCode submission verdicts, syncs multiple/duplicate events, and queues on 401/network errors", async () => {
+    // 1. Verdict parsing across Accepted, Wrong Answer, TLE, Runtime Error, and Compilation Error
+    expect(extractCheckSubmissionId("https://leetcode.com/submissions/detail/901122/check/")).toBe(
+      "901122",
+    );
+    expect(
+      parseLeetCodeCheckPayload("901122", { state: "PENDING" }, "two-sum"),
+    ).toBeNull();
+
+    const accepted = parseLeetCodeCheckPayload(
+      "901122",
+      {
+        state: "SUCCESS",
+        status_code: 10,
+        status_msg: "Accepted",
+        pretty_lang: "C++",
+        task_finish_time: 1765700000,
+      },
+      "two-sum",
+    );
+    expect(accepted?.outcome).toBe("Accepted");
+    expect(accepted?.language).toBe("cpp");
+
+    const wa = parseLeetCodeCheckPayload(
+      "901123",
+      { state: "SUCCESS", status_code: 11, status_msg: "Wrong Answer", lang: "python3" },
+      "two-sum",
+    );
+    expect(wa?.outcome).toBe("Wrong Answer");
+    expect(wa?.language).toBe("python");
+
+    const ce = parseLeetCodeCheckPayload(
+      "901124",
+      { state: "SUCCESS", status_code: 20, status_msg: "Compile Error", lang: "cpp" },
+      "two-sum",
+    );
+    expect(ce?.outcome).toBe("Compilation Error");
+
+    // Verify redaction removes secrets and source code from structured logs
+    const safeLog = redactForDevLog({
+      problemSlug: "two-sum",
+      accessToken: "secret-jwt",
+      sourceCode: "class Solution {};",
+      outcome: "Accepted",
+    });
+    expect(safeLog).toEqual({ problemSlug: "two-sum", outcome: "Accepted" });
+
+    // Mock chrome.storage.local in memory for SW submission sync tests
+    const memStore: Record<string, unknown> = {
+      trackwise_ext_session: {
+        accessToken: "valid-jwt",
+        refreshToken: "ref-1",
+        email: "dev@example.com",
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      },
+    };
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => ({ [key]: memStore[key] })),
+          set: vi.fn(async (items: Record<string, unknown>) => {
+            Object.assign(memStore, items);
+          }),
+          remove: vi.fn(async (key: string) => {
+            delete memStore[key];
+          }),
+        },
+      },
+      runtime: { sendMessage: vi.fn().mockResolvedValue(undefined) },
+    };
+
+    const fetchMock = vi
+      .fn()
+      // Accepted submission: resolve problem + create submission
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "prob-1" }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: "sub-1",
+          outcome: "Accepted",
+          language: "cpp",
+          submitted_at: accepted!.submittedAt,
+          deduplicated: false,
+        }),
+      })
+      // Second submission on same problem (Wrong Answer): distinct externalSubmissionId
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "prob-1" }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: "sub-2",
+          outcome: "Wrong Answer",
+          language: "python",
+          submitted_at: wa!.submittedAt,
+          deduplicated: false,
+        }),
+      })
+      // Compilation Error hits 401 auth expiry
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+      // Retry CE hits network failure -> remains queued
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      // Final retry succeeds cleanly
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "prob-1" }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: "sub-3",
+          outcome: "Compilation Error",
+          language: "cpp",
+          submitted_at: ce!.submittedAt,
+          deduplicated: false,
+        }),
+      });
+
+    const resAccepted = await syncDetectedSubmission(accepted!, fetchMock as unknown as typeof fetch);
+    expect(resAccepted.status).toBe("saved");
+    expect(resAccepted.lastSynced?.submissionId).toBe("sub-1");
+
+    // Same externalSubmissionId is deduplicated locally without extra API traffic
+    const resDup = await syncDetectedSubmission(accepted!, fetchMock as unknown as typeof fetch);
+    expect(resDup.status).toBe("duplicate");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Second submission for the same problem is saved independently
+    const resWa = await syncDetectedSubmission(wa!, fetchMock as unknown as typeof fetch);
+    expect(resWa.status).toBe("saved");
+    expect(resWa.lastSynced?.outcome).toBe("Wrong Answer");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // Auth expired (401) preserves event in retry queue
+    const res401 = await syncDetectedSubmission(ce!, fetchMock as unknown as typeof fetch);
+    expect(res401.status).toBe("auth_required");
+    expect(res401.pendingCount).toBe(1);
+
+    // Network error preserves event in retry queue
+    const resNet = await retryQueuedSubmissions(fetchMock as unknown as typeof fetch);
+    expect(resNet.status).toBe("queued");
+    expect(resNet.pendingCount).toBe(1);
+
+    // Subsequent retry succeeds and clears queue
+    const resOk = await retryQueuedSubmissions(fetchMock as unknown as typeof fetch);
+    expect(resOk.status).toBe("saved");
+    expect(resOk.pendingCount).toBe(0);
+    expect(resOk.lastSynced?.outcome).toBe("Compilation Error");
   });
 });

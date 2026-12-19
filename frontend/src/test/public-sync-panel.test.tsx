@@ -25,7 +25,7 @@ describe("PublicSyncPanel", () => {
     render(<PublicSyncPanel accessToken="token-abc" />);
 
     expect(
-      screen.getByText(/Connect your public LeetCode ID to import up to 20 recent submission outcomes/i),
+      screen.getByText(/Connect your public LeetCode ID to import recent public submissions/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/graphql/i)).toBeNull();
 

@@ -60,7 +60,7 @@ describe("MistakeHistoryPanel", () => {
     expect(screen.getByText("Off-by-One Risk")).toBeInTheDocument();
     expect(screen.queryByText("Readability and Decomposition")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Resolved" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Resolved/i }));
     expect(screen.getByText("No recurring mistake patterns in this state")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Show single sightings" }));

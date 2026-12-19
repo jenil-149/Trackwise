@@ -63,11 +63,11 @@ export function LlmFeedbackPanel({
       return;
     }
     if (!sourceCode.trim()) {
-      setError("Paste the current source code in the inspector before requesting Gemini review.");
+      setError("Paste source code in the editor before requesting mentor guidance.");
       return;
     }
     if (!consentChecked) {
-      setError("Confirm external transmission consent before contacting Gemini.");
+      setError("Confirm consent before requesting advisory mentor guidance.");
       return;
     }
 
@@ -92,14 +92,14 @@ export function LlmFeedbackPanel({
       setItems((prev) => [created, ...prev.filter((row) => row.id !== created.id)]);
       setNotice(
         created.cached
-          ? "Loaded saved qualitative review for this exact code version."
-          : "Gemini qualitative review completed. Concept mastery scores remain separate.",
+          ? "Loaded saved mentor guidance for this code snapshot."
+          : "Mentor guidance ready. Concept mastery scores remain separate.",
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setConflictMismatch(true);
       }
-      setError(err instanceof Error ? err.message : "Gemini qualitative review failed.");
+      setError(err instanceof Error ? err.message : "Mentor guidance request failed.");
     } finally {
       setBusy(false);
     }
@@ -107,38 +107,36 @@ export function LlmFeedbackPanel({
 
   return (
     <section
-      aria-label="Optional Gemini qualitative feedback"
+      aria-label="Ask Mentor advisory code guidance"
       className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Sparkle size={16} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-            <h3 className="text-base font-semibold">Optional AI qualitative review</h3>
+            <h3 className="text-base font-semibold">Ask Mentor</h3>
           </div>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Advisory readability, complexity, and edge-case critique powered by Google Gemini. Never
-            alters Problem or Concept Mastery.
+            Get advisory readability, complexity, and edge-case guidance on your code.
           </p>
         </div>
-        <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-          {llmEnabled ? "Gemini ready" : "Gemini disabled"}
+        <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+          {llmEnabled ? "Mentor ready" : "Mentor unavailable"}
         </span>
       </div>
 
       {!llmEnabled ? (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-muted)]">
-          Optional AI feedback is not enabled on this server. Local code analysis continues to work
-          normally.
+          AI guidance is currently unavailable on this server. Local code analysis continues to
+          work normally.
         </div>
       ) : (
         <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
           <div className="flex items-start gap-2.5 text-xs text-[var(--text-muted)]">
             <LockKey size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <p>
-              External notice: only the code in your inspector, problem title, verdict, and structural
-              summary are sent to Gemini when you click Request review.
-              Trackwise never persists raw source code.
+              Code in your editor, problem title, verdict, and structural summary are sent for AI
+              guidance when you click Get guidance. Source code is never persisted.
             </p>
           </div>
 
@@ -151,8 +149,7 @@ export function LlmFeedbackPanel({
               className="mt-0.5 h-4 w-4 rounded border-[var(--border)] accent-[var(--accent)]"
             />
             <span className="text-[var(--text)]">
-              I consent to sending the current editor buffer externally for advisory qualitative
-              review.
+              I consent to sending the current code snippet for advisory mentor guidance.
             </span>
           </label>
 
@@ -164,7 +161,7 @@ export function LlmFeedbackPanel({
               className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
             >
               <Sparkle size={14} aria-hidden="true" />
-              <span>{busy ? "Requesting review..." : "Request Gemini review"}</span>
+              <span>{busy ? "Getting guidance..." : "Get guidance"}</span>
             </button>
             {activeFeedback ? (
               <button
@@ -208,20 +205,10 @@ export function LlmFeedbackPanel({
       {activeFeedback && activeFeedback.feedback ? (
         <article className="space-y-4 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
-                <CheckCircle size={14} weight="bold" aria-hidden="true" />
-                <span>{activeFeedback.llm_model_version}</span>
-              </span>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                {activeFeedback.prompt_version}
-              </span>
-              {activeFeedback.latency_ms !== null && activeFeedback.latency_ms !== undefined ? (
-                <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                  {activeFeedback.latency_ms}ms
-                </span>
-              ) : null}
-            </div>
+            <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+              <CheckCircle size={14} weight="bold" aria-hidden="true" />
+              <span>Mentor guidance</span>
+            </span>
             <span className="rounded bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
               Advisory only
             </span>

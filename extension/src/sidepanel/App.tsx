@@ -9,6 +9,7 @@ import {
 } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseLeetCodeTabUrl } from "../shared/problem";
+import { logSyncStage } from "../shared/submissions";
 import type {
   EditorExtractResult,
   ExtensionConfig,
@@ -18,6 +19,7 @@ import type {
   ReadinessOverviewResponse,
   StoredAuthSession,
   SubmissionAnalysisResponse,
+  SubmissionSyncState,
 } from "../shared/types";
 import {
   analyseExtensionCode,
@@ -147,6 +149,13 @@ export function App() {
   const [readinessResult, setReadinessResult] = useState<ReadinessOverviewResponse | null>(null);
 
   const prevSlugRef = useRef<string | null>(null);
+  const [syncState, setSyncState] = useState<SubmissionSyncState>({
+    status: "idle",
+    lastSynced: null,
+    pendingCount: 0,
+    error: null,
+  });
+  const [syncBusy, setSyncBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -184,13 +193,32 @@ export function App() {
       setConfig(cfg);
       setSession(storedSess);
       await refreshActiveTab();
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          const resp = (await chrome.runtime.sendMessage({
+            type: "TRACKWISE_SW_GET_SYNC_STATE",
+          })) as { ok?: boolean; state?: SubmissionSyncState };
+          if (resp?.ok && resp.state) {
+            setSyncState(resp.state);
+          }
+        } catch {
+          // Ignore when outside SW context
+        }
+      }
     })();
 
     const handleRuntimeMessage = (message: unknown) => {
       if (!message || typeof message !== "object") return;
-      const msg = message as { type?: string; meta?: PageMetaResult };
+      const msg = message as {
+        type?: string;
+        meta?: PageMetaResult;
+        state?: SubmissionSyncState;
+      };
       if (msg.type === "TRACKWISE_SP_ACTIVE_TAB_UPDATED" && msg.meta) {
         void applyActiveMeta(msg.meta);
+      }
+      if (msg.type === "TRACKWISE_SP_SUBMISSION_SYNCED" && msg.state) {
+        setSyncState(msg.state);
       }
     };
 
@@ -285,6 +313,18 @@ export function App() {
       setSession(sess);
       setPairingInput("");
       setPasswordInput("");
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          const retryResp = (await chrome.runtime.sendMessage({
+            type: "TRACKWISE_SW_RETRY_SUBMISSIONS",
+          })) as { ok?: boolean; state?: SubmissionSyncState };
+          if (retryResp?.ok && retryResp.state) {
+            setSyncState(retryResp.state);
+          }
+        } catch {
+          // Safe ignore outside SW
+        }
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Sign in failed.");
     } finally {
@@ -371,17 +411,100 @@ export function App() {
       if (!token) throw new Error("Sign in required.");
       const prob = await requireProblem(token);
       const { code, language } = await resolveExplicitSourceCode();
+      const matchingSynced =
+        syncState.lastSynced && syncState.lastSynced.problemSlug === prob.slug
+          ? syncState.lastSynced
+          : null;
+      logSyncStage("analysis_triggered", {
+        problemSlug: prob.slug,
+        language,
+        existingSubmissionId: matchingSynced?.submissionId ?? null,
+      });
       const analysis = await analyseExtensionCode(config.apiBaseUrl, token, {
         problemId: prob.id,
         language,
         outcome: submissionOutcome,
         sourceCode: code,
+        existingSubmissionId: matchingSynced?.submissionId ?? null,
+        externalSubmissionId: matchingSynced?.externalSubmissionId ?? null,
       });
       setAnalysisResult(analysis);
     } catch (err) {
       await handleActionError(err);
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleSyncLatestSubmission() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    setSyncBusy(true);
+    setActionError(null);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_SYNC_LATEST_SUBMISSION",
+      })) as { ok?: boolean; state?: SubmissionSyncState; error?: string };
+      if (resp?.ok && resp.state) {
+        setSyncState(resp.state);
+      } else if (resp?.error) {
+        setSyncState((prev) => ({ ...prev, status: "error", error: resp.error ?? null }));
+      }
+    } catch (err) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: "error",
+        error: err instanceof Error ? err.message : "Failed to fetch submission.",
+      }));
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleSync30Days() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    setSyncBusy(true);
+    setActionError(null);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_SYNC_30D_SUBMISSIONS",
+      })) as {
+        ok?: boolean;
+        state?: SubmissionSyncState;
+        importedCount?: number;
+        duplicateCount?: number;
+        error?: string;
+      };
+      if (resp?.ok && resp.state) {
+        setSyncState(resp.state);
+        setExtractStatus(
+          `30-day sync complete: ${resp.importedCount ?? 0} new, ${resp.duplicateCount ?? 0} already saved.`,
+        );
+      } else if (resp?.error) {
+        setSyncState((prev) => ({ ...prev, status: "error", error: resp.error ?? null }));
+      }
+    } catch (err) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: "error",
+        error: err instanceof Error ? err.message : "30-day sync failed.",
+      }));
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleRetryPendingSync() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    setSyncBusy(true);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_RETRY_SUBMISSIONS",
+      })) as { ok?: boolean; state?: SubmissionSyncState };
+      if (resp?.ok && resp.state) {
+        setSyncState(resp.state);
+      }
+    } finally {
+      setSyncBusy(false);
     }
   }
 
@@ -610,6 +733,62 @@ export function App() {
                 placeholder="e.g. two-sum"
               />
             ) : null}
+
+            <div
+              className="sp-row"
+              style={{ borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "12px" }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <strong>Submission sync: </strong>
+                <span className="sp-muted">
+                  {syncState.status === "syncing"
+                    ? "Saving..."
+                    : syncState.lastSynced
+                      ? `${syncState.lastSynced.outcome} (${syncState.lastSynced.language})${syncState.status === "duplicate" ? " · already saved" : ""}`
+                      : "Waiting for LeetCode Submit"}
+                </span>
+                {syncState.pendingCount > 0 ? (
+                  <div className="sp-muted">
+                    {syncState.pendingCount} submission(s) waiting to retry
+                  </div>
+                ) : null}
+                {syncState.error ? (
+                  <div role="alert" style={{ color: "var(--danger)", marginTop: "2px" }}>
+                    {syncState.error}
+                  </div>
+                ) : null}
+              </div>
+              <div className="sp-row" style={{ gap: "6px" }}>
+                {syncState.pendingCount > 0 ? (
+                  <button
+                    type="button"
+                    disabled={syncBusy}
+                    onClick={handleRetryPendingSync}
+                    className="sp-btn sp-btn-secondary"
+                  >
+                    Retry
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={syncBusy || !pageMeta.supported}
+                  onClick={handleSyncLatestSubmission}
+                  className="sp-btn sp-btn-secondary"
+                  title="Fetch latest verdict from the open LeetCode problem tab"
+                >
+                  {syncBusy ? "Syncing..." : "Sync latest"}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncBusy || !pageMeta.supported}
+                  onClick={handleSync30Days}
+                  className="sp-btn sp-btn-secondary"
+                  title="Import past 30 days of submissions from your signed-in LeetCode tab"
+                >
+                  Sync 30d
+                </button>
+              </div>
+            </div>
           </section>
 
           <div className="sp-tabs" role="tablist" aria-label="Companion actions">
@@ -740,7 +919,7 @@ export function App() {
                   </p>
                   {hintTurn.evidence.length > 0 ? (
                     <details className="sp-details">
-                      <summary>RAG Evidence ({hintTurn.evidence.length})</summary>
+                      <summary>Supporting evidence ({hintTurn.evidence.length})</summary>
                       <div className="sp-details-body">
                         {hintTurn.evidence.map((ev) => (
                           <div key={`${ev.source_type}-${ev.source_id}`} className="sp-evidence-item">

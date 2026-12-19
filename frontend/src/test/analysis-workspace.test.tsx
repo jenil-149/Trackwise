@@ -98,7 +98,8 @@ describe("AnalysisWorkspace", () => {
 
     render(<AnalysisWorkspace accessToken="tok-1" initialData={BASE_HISTORY} />);
 
-    expect(screen.getByText(/Privacy notice: Your code is checked in memory/i)).toBeInTheDocument();
+    expect(screen.getByText("Code editor")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ask Mentor/i })).toBeInTheDocument();
     expect(screen.getByText("No analysis run yet for this submission")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Source code"), {
@@ -118,8 +119,7 @@ describe("AnalysisWorkspace", () => {
 
     // Switch back and click Useful on the finding
     fireEvent.click(screen.getByRole("tab", { name: /Findings/i }));
-    const usefulButtons = screen.getAllByRole("button", { name: "Useful" });
-    fireEvent.click(usefulButtons[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Useful" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(

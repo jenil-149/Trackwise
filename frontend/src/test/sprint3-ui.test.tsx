@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { AnalyticsPanel } from "@/components/analytics-panel";
 import { AppNav } from "@/components/app-nav";
 import { DashboardPanel } from "@/components/dashboard-panel";
 import { ProductPreviewTabs } from "@/components/landing-previews";
@@ -69,6 +68,7 @@ describe("Sprint 3 Frontend UI", () => {
     );
     expect(screen.getByText("Workspace")).toBeInTheDocument();
     expect(screen.getByText("Review")).toBeInTheDocument();
+    expect(screen.queryByText("dev@example.com")).not.toBeInTheDocument();
     const dashLink = screen.getByRole("link", { name: "Dashboard" });
     expect(dashLink.getAttribute("aria-current")).toBe("page");
 
@@ -78,14 +78,16 @@ describe("Sprint 3 Frontend UI", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("renders AppNav responsive mobile menu and Sprint 3 navigation routes", () => {
+  it("renders AppNav responsive mobile menu without removed Analytics route", () => {
     render(<AppNav userEmail="dev@example.com" />);
+    expect(screen.queryByText("dev@example.com")).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /open navigation menu/i });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByRole("link", { name: /workout/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByRole("link", { name: /analytics/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole("link", { name: /trackwise mentor/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole("link", { name: /analytics/i })).toBeNull();
   });
 
   it("DashboardPanel keeps Solved separate from Mastered and highlights Insufficient Evidence", () => {
@@ -119,7 +121,8 @@ describe("Sprint 3 Frontend UI", () => {
     };
 
     render(<DashboardPanel profile={profile} />);
-    expect(screen.getAllByText(/insufficient evidence/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/insufficient evidence/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("img", { name: /concept mastery: insufficient evidence/i })).toBeInTheDocument();
     expect(screen.getByText(/2 accepted attempt\(s\) awaiting reflection/i)).toBeTruthy();
   });
 
@@ -204,21 +207,23 @@ describe("Sprint 3 Frontend UI", () => {
 
     render(<WorkoutPanel accessToken="tok" initialWorkout={initialWorkout} />);
     expect(screen.getByText(/overdue backlog \(1\)/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^defer$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^start$/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /defer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /mark two sum completed/i }));
     expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /pull 1 task into today/i }));
     await waitFor(() => {
-      expect(screen.getByText(/no overflow tasks in your backlog/i)).toBeTruthy();
+      expect(screen.getByText(/no overdue tasks in your backlog/i)).toBeTruthy();
     });
     vi.unstubAllGlobals();
   });
 
-  it("AnalyticsPanel switches window and renders accessible daily series table", async () => {
+  it("DashboardPanel consolidates annual heatmap, learning analytics, and trend charts", async () => {
     const initial: AnalyticsResponse = {
-      window_days: 30,
+      window_days: 365,
       timezone: "Asia/Kolkata",
       problem_status_counts: { New: 1, Attempted: 0, Solved: 2, Mastered: 1 },
       concept_mastery_counts: {
@@ -237,7 +242,22 @@ describe("Sprint 3 Frontend UI", () => {
         unreflected_accepted_submissions: 1,
       },
       recommendation_outcomes: { completed: 1, skipped: 0, deferred: 0 },
-      daily_series: [{ date: "2026-12-14", submissions: 3, accepted: 2, reflections: 1 }],
+      daily_series: [
+        { date: `${new Date().getFullYear()}-12-14`, submissions: 3, accepted: 2, reflections: 1 },
+      ],
+    };
+
+    const profile: LearnerProfileResponse = {
+      user_id: "u1",
+      insufficient_evidence_count: 10,
+      weak_count: 1,
+      developing_count: 1,
+      proficient_count: 0,
+      strong_count: 0,
+      mastered_problem_count: 1,
+      solved_problem_count: 3,
+      active_mistake_patterns: [],
+      concepts: [],
     };
 
     vi.stubGlobal(
@@ -248,16 +268,21 @@ describe("Sprint 3 Frontend UI", () => {
       }),
     );
 
-    render(<AnalyticsPanel accessToken="tok" initialAnalytics={initial} />);
-    expect(screen.getByRole("region", { name: /submissions, accepted verdicts/i })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /last 7d/i }));
+    render(<DashboardPanel accessToken="tok" profile={profile} analytics={initial} />);
+    expect(screen.getByLabelText(/Annual learning activity heatmap/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Problem activity/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Learning independence/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Learning trends/i })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Submissions and reflections trend chart/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "7d" }));
     await waitFor(() => {
-      expect(screen.getByText(/daily activity log \(7d\)/i)).toBeTruthy();
+      expect(screen.getByText(/Window: 7d/i)).toBeInTheDocument();
     });
     vi.unstubAllGlobals();
   });
 
-  it("LlmFeedbackPanel enforces consent, handles 409 mismatch, and displays advisory feedback", async () => {
+  it("LlmFeedbackPanel enforces consent, handles 409 mismatch, and removes Gemini branding", async () => {
     const { rerender } = render(
       <LlmFeedbackPanel
         accessToken="tok"
@@ -271,7 +296,7 @@ describe("Sprint 3 Frontend UI", () => {
         onFeedback={vi.fn()}
       />,
     );
-    expect(screen.getByText(/gemini disabled/i)).toBeTruthy();
+    expect(screen.getByText(/mentor unavailable/i)).toBeTruthy();
 
     rerender(
       <LlmFeedbackPanel
@@ -287,7 +312,7 @@ describe("Sprint 3 Frontend UI", () => {
       />,
     );
 
-    const requestBtn = screen.getByRole("button", { name: /request gemini review/i });
+    const requestBtn = screen.getByRole("button", { name: /get guidance/i });
     expect((requestBtn as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("checkbox"));

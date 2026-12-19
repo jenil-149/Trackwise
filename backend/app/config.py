@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     mentor_daily_quota_per_user: int = 30
     combined_ai_daily_quota_per_user: int = 45
     mentor_timeout_seconds: float = 15.0
-    leetcode_tag_enrichment_max_per_sync: int = 10
+    leetcode_tag_enrichment_max_per_sync: int = 25
 
     # Sprint 4 Knowledge Chunks & Gemini Embeddings (768d)
     embedding_provider: str = "google"

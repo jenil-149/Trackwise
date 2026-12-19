@@ -2,7 +2,48 @@ export const MONACO_BRIDGE_CHANNEL = "trackwise-monaco-bridge";
 
 export type BridgeMessageType =
   | "TRACKWISE_READ_EDITOR"
-  | "TRACKWISE_EDITOR_RESULT";
+  | "TRACKWISE_EDITOR_RESULT"
+  | "TRACKWISE_SUBMISSION_DETECTED"
+  | "TRACKWISE_FETCH_LATEST_SUBMISSION"
+  | "TRACKWISE_SUBMISSION_FETCH_RESULT";
+
+export type SubmissionOutcomeLabel =
+  | "Accepted"
+  | "Wrong Answer"
+  | "Time Limit Exceeded"
+  | "Runtime Error"
+  | "Compilation Error"
+  | "Unknown";
+
+export interface DetectedSubmissionEvent {
+  externalSubmissionId: string;
+  problemSlug: string;
+  problemTitle?: string;
+  outcome: SubmissionOutcomeLabel;
+  language: string;
+  submittedAt: string;
+  runtimeDisplay?: string;
+  memoryDisplay?: string;
+  source: "leetcode_submit_check" | "leetcode_graphql_latest" | "leetcode_dom_fallback";
+}
+
+export interface SubmissionSyncRecord {
+  submissionId?: string | null;
+  externalSubmissionId: string;
+  problemSlug: string;
+  outcome: SubmissionOutcomeLabel;
+  language: string;
+  submittedAt: string;
+  deduplicated: boolean;
+  syncedAt: string;
+}
+
+export interface SubmissionSyncState {
+  status: "idle" | "syncing" | "saved" | "duplicate" | "queued" | "auth_required" | "error";
+  lastSynced?: SubmissionSyncRecord | null;
+  pendingCount: number;
+  error?: string | null;
+}
 
 export interface PageMetaResult {
   slug: string | null;

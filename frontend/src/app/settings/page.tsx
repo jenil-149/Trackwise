@@ -46,9 +46,12 @@ export default async function SettingsPage() {
   const leetcodeSync = syncStates.find((item) => item.provider === "leetcode_public") ?? null;
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
-        <PageHeader title="Profile & Settings" meta={session.user.email ?? undefined} />
+    <AppShell>
+      <main className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
+        <PageHeader
+          title="Profile & Settings"
+          meta={profile?.display_name?.trim() ? `Signed in as ${profile.display_name.trim()}` : undefined}
+        />
 
         <PublicSyncPanel accessToken={session.access_token} initialState={leetcodeSync} />
 

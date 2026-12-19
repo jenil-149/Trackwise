@@ -138,20 +138,27 @@ export async function analyseExtensionCode(
     language: string;
     outcome: string;
     sourceCode: string;
+    existingSubmissionId?: string | null;
+    externalSubmissionId?: string | null;
   },
 ): Promise<SubmissionAnalysisResponse> {
-  const sub = await apiRequest<{ id: string }>(apiBaseUrl, "/api/v1/submissions", accessToken, {
-    method: "POST",
-    body: JSON.stringify({
-      problem_id: params.problemId,
-      provider: "leetcode_extension",
-      language: params.language,
-      outcome: params.outcome,
-    }),
-  });
+  let submissionId = params.existingSubmissionId ?? null;
+  if (!submissionId) {
+    const sub = await apiRequest<{ id: string }>(apiBaseUrl, "/api/v1/submissions", accessToken, {
+      method: "POST",
+      body: JSON.stringify({
+        problem_id: params.problemId,
+        provider: "leetcode_extension",
+        external_submission_id: params.externalSubmissionId ?? null,
+        language: params.language,
+        outcome: params.outcome,
+      }),
+    });
+    submissionId = sub.id;
+  }
   return apiRequest<SubmissionAnalysisResponse>(
     apiBaseUrl,
-    `/api/v1/submissions/${sub.id}/analyse`,
+    `/api/v1/submissions/${submissionId}/analyse`,
     accessToken,
     {
       method: "POST",

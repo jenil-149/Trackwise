@@ -45,8 +45,8 @@ export default async function SubmissionAnalysisPage({
   }
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+    <AppShell>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
         <Link
           href="/submissions"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -56,7 +56,7 @@ export default async function SubmissionAnalysisPage({
         </Link>
 
         <PageHeader
-          title="Code analysis"
+          title="Code Analysis"
           actions={
             data ? (
               <Link

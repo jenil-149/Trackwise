@@ -206,3 +206,26 @@ async def test_in_memory_store_list_and_resolve_unchanged() -> None:
     )
     assert created.slug == "new-problem-slug"
     assert created.title == "New Problem Slug"
+
+
+async def test_supabase_upsert_sync_state_accepts_iso_string_timestamp() -> None:
+    import json
+
+    captured_body: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/rest/v1/sync_state":
+            captured_body.update(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json=[dict(captured_body)])
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+    res = await store.upsert_sync_state(
+        _test_user(),
+        provider="leetcode_public",
+        cursor="jenil:2026-12-18",
+        status_value="running",
+        last_error=None,
+        last_synced_at="2026-12-18T12:00:00+00:00",
+    )
+    assert res["last_synced_at"] == "2026-12-18T12:00:00+00:00"

@@ -6,20 +6,22 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.analysis import apply_mistake_recurrence, run_transient_analysis
+from app.analysis import run_transient_analysis
+from app.analysis.persistence import persist_transient_analysis_and_mistakes
 from app.analysis.pipeline import canonicalize_source_code, utc_now
 from app.analysis.providers.base import LLMProvider
 from app.analysis.providers.llm_gemini import is_gemini_sdk_available
@@ -27,23 +29,37 @@ from app.analysis.types import MistakeStatus
 from app.auth import AuthenticatedUser, get_current_user
 from app.config import Settings, get_settings, is_embedding_configured, is_llm_configured
 from app.ingestion import ingest_json_batch, ingest_manual_submission, run_provider_sync
+from app.learning.backfill import enrich_problems_with_curated_tags
 from app.learning.orchestrator import (
     pull_additional_workout_tasks,
     recalculate_and_persist_mastery,
     sync_and_build_workout,
 )
+from app.learning.readiness import (
+    READINESS_DISCLAIMER,
+    READINESS_RUBRIC_VERSION,
+    build_readiness_overview,
+    evaluate_readiness_dimensions,
+)
 from app.mentor import MentorProvider, MentorService, build_optional_mentor_provider
 from app.rag.embeddings import EmbeddingProvider, GeminiEmbeddingProvider
-from app.rag.indexer import index_analysis_background, index_user_knowledge
+from app.rag.indexer import index_user_knowledge
 from app.rag.retriever import HybridRetriever, build_optional_embedding_provider
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import (
+    AccountDeleteRequest,
+    AccountDeleteResponse,
+    AccountExportResponse,
     AnalyseLlmRequest,
     AnalyseSubmissionRequest,
     AnalyticsResponse,
     ConceptDetailResponse,
     ConceptListResponse,
     Difficulty,
+    ExtensionPairingClaimRequest,
+    ExtensionPairingClaimResponse,
+    ExtensionPairingCreateRequest,
+    ExtensionPairingCreateResponse,
     FeedbackCreateRequest,
     FeedbackResponse,
     JsonImportRequest,
@@ -55,6 +71,8 @@ from app.schemas import (
     LearnerProfileResponse,
     LlmFeedbackResponse,
     MasteryState,
+    MentorAskRequest,
+    MentorAskResponse,
     MentorHintRequest,
     MentorReviewRequest,
     MentorSessionDetailResponse,
@@ -69,9 +87,12 @@ from app.schemas import (
     PracticeEventResponse,
     ProblemDetail,
     ProblemListResponse,
+    ProblemResolveRequest,
     ProblemStatus,
     ProfileResponse,
     ProfileUpdate,
+    ReadinessAssessRequest,
+    ReadinessOverviewResponse,
     RecommendationActionRequest,
     RecommendationPullRequest,
     RecommendationResponse,
@@ -102,11 +123,14 @@ class _CorrelationIdFilter(logging.Filter):
 logger.addFilter(_CorrelationIdFilter())
 
 
+_REDACTED_FIELDS = frozenset({"source_code", "code_id", "code_id_hash", "encrypted_session", "iv"})
+
+
 def _scrub_source_code(value: Any) -> Any:
-    """Recursively redact any source_code payload before returning validation errors."""
+    """Recursively redact sensitive payloads before returning validation errors."""
     if isinstance(value, dict):
         return {
-            k: "[REDACTED_SOURCE_CODE]" if k == "source_code" else _scrub_source_code(v)
+            k: "[REDACTED]" if k in _REDACTED_FIELDS else _scrub_source_code(v)
             for k, v in value.items()
         }
     if isinstance(value, list):
@@ -335,9 +359,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=_app_lifespan,
     )
 
+    cors_regex = cfg.allowed_origin_regex.strip() or None
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
+        allow_origin_regex=cors_regex,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Correlation-ID"],
@@ -355,6 +381,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_requests=cfg.embedding_rate_limit_per_minute,
         window_seconds=60,
     )
+    pairing_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.pairing_rate_limit_per_minute,
+        window_seconds=60,
+    )
+    privacy_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.account_privacy_rate_limit_per_minute,
+        window_seconds=60,
+    )
     enrichment_limit = 0 if cfg.backend_env == "test" else cfg.leetcode_tag_enrichment_max_per_sync
 
     @app.exception_handler(RequestValidationError)
@@ -366,14 +400,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for err in exc.errors():
             cleaned = dict(err)
             loc = cleaned.get("loc", ())
-            if "source_code" in loc:
-                cleaned["input"] = "[REDACTED_SOURCE_CODE]"
+            if any(field in loc for field in _REDACTED_FIELDS):
+                cleaned["input"] = (
+                    "[REDACTED_SOURCE_CODE]" if "source_code" in loc else "[REDACTED]"
+                )
             elif "input" in cleaned:
                 cleaned["input"] = _scrub_source_code(cleaned["input"])
             sanitized_errors.append(cleaned)
         return JSONResponse(
             status_code=422,
-            content={"detail": sanitized_errors},
+            content={"detail": jsonable_encoder(sanitized_errors)},
         )
 
     @app.get("/health", tags=["system"])
@@ -400,15 +436,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
         q: str | None = Query(default=None, max_length=120),
+        slug: str | None = Query(default=None, max_length=160),
         difficulty: Difficulty | None = None,
         concept: str | None = Query(default=None, max_length=80),
+        status_filter: Annotated[ProblemStatus | None, Query(alias="status")] = None,
         limit: int = Query(default=25, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> ProblemListResponse:
         items, total = await store.list_problems(
-            user, query=q, difficulty=difficulty, concept_key=concept, limit=limit, offset=offset
+            user,
+            query=q,
+            difficulty=difficulty,
+            concept_key=concept,
+            limit=limit,
+            offset=offset,
+            slug=slug,
+            status_filter=status_filter,
         )
         return ProblemListResponse(items=items, total=total, limit=limit, offset=offset)
+
+    @app.post("/api/v1/problems/resolve", response_model=ProblemDetail, tags=["problems"])
+    async def resolve_problem(
+        payload: ProblemResolveRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> ProblemDetail:
+        clean_slug = payload.problem_slug.strip().lower()
+        summary = await store.resolve_or_create_problem(
+            user,
+            problem_id=None,
+            problem_slug=clean_slug,
+            title=payload.title,
+            difficulty=payload.difficulty,
+            provider=payload.provider.strip().lower() or "leetcode",
+        )
+        if not summary.concepts and enrichment_limit > 0 and summary.provider == "leetcode":
+            await enrich_problems_with_curated_tags(
+                store,
+                user,
+                problems=[summary],
+                max_requests=1,
+            )
+        return await store.get_problem(user, summary.id)
 
     @app.get("/api/v1/problems/{problem_id}", response_model=ProblemDetail, tags=["problems"])
     async def get_problem(
@@ -543,58 +612,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_bytes=cfg.analysis_max_code_bytes,
         )
         analysis_id = uuid.uuid4()
-        created = await store.create_submission_analysis(
+        optional_embedder = (
+            _build_embedding_provider(cfg)
+            if (
+                cfg.backend_env != "test"
+                and is_embedding_configured(cfg)
+                and is_gemini_sdk_available()
+                and artifact.findings
+            )
+            else None
+        )
+        created, related_patterns = await persist_transient_analysis_and_mistakes(
+            store,
             user,
             analysis_id=analysis_id,
             submission=submission,
+            problem=problem,
             artifact=artifact,
-        )
-        await store.mark_submission_analysed(user, submission.id)
-
-        existing_by_pattern = await store.list_mistake_snapshots_by_pattern(user)
-        recurrence_result = apply_mistake_recurrence(
-            existing_by_pattern=existing_by_pattern,
-            findings=artifact.findings,
-            parse_status=artifact.parse_status,
-            submission_id=submission.id,
-            analysis_id=analysis_id,
-            problem_id=submission.problem_id,
-            problem_concept_keys=[c.key for c in problem.concepts],
-            now=utc_now(),
-        )
-        updated_mistakes = await store.upsert_detected_mistakes(
-            user, recurrence_result.upserted_mistakes
-        )
-        updated_by_pattern = {item.pattern_code: item for item in updated_mistakes}
-        related_patterns = [
-            updated_by_pattern[snap.pattern_code]
-            for snap in recurrence_result.related_historical_patterns
-            if snap.pattern_code in updated_by_pattern
-            and updated_by_pattern[snap.pattern_code].status != "observing"
-        ]
-        await recalculate_and_persist_mastery(
-            store,
-            user,
+            settings=cfg,
+            embedding_provider=optional_embedder,
+            background_tasks=background_tasks,
             trigger_source_type="analysis",
-            trigger_source_id=created.id,
         )
-
-        if (
-            cfg.backend_env != "test"
-            and is_embedding_configured(cfg)
-            and is_gemini_sdk_available()
-            and artifact.findings
-        ):
-            background_tasks.add_task(
-                index_analysis_background,
-                store=store,
-                provider=_build_embedding_provider(cfg),
-                user=user,
-                analysis=created.model_copy(update={"submission_outcome": submission.outcome}),
-                problem_title=problem.title,
-                concept_keys=[c.key for c in problem.concepts],
-                batch_size=cfg.embedding_batch_size,
-            )
 
         return created.model_copy(
             update={
@@ -1063,6 +1102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings=settings,
             retriever=retriever,
             mentor_provider=mentor_provider,
+            embedding_provider=embedding_provider,
             rate_limiter=llm_limiter,
         )
 
@@ -1105,6 +1145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def request_mentor_review(
         payload: MentorReviewRequest,
+        background_tasks: BackgroundTasks,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
         settings: Annotated[Settings, Depends(get_settings)],
@@ -1126,11 +1167,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             language=payload.language,
             submission_id=payload.submission_id,
             session_id=payload.session_id,
+            outcome=payload.outcome,
             question=payload.question,
             consent_confirmed=payload.consent_confirmed,
             advance_level=payload.advance_level,
             start_new_session=payload.start_new_session,
             idempotency_key=payload.idempotency_key,
+            background_tasks=background_tasks,
+        )
+
+    @app.post(
+        "/api/v1/mentor/ask",
+        response_model=MentorAskResponse,
+        tags=["mentor"],
+    )
+    async def ask_mentor_rag(
+        payload: MentorAskRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        mentor_provider: Annotated[MentorProvider | None, Depends(get_mentor_provider)],
+        embedding_provider: Annotated[
+            EmbeddingProvider | None, Depends(get_mentor_embedding_provider)
+        ],
+    ) -> MentorAskResponse:
+        service = _build_mentor_service(
+            store=store,
+            settings=settings,
+            mentor_provider=mentor_provider,
+            embedding_provider=embedding_provider,
+        )
+        return await service.answer_rag_question(
+            user,
+            question=payload.question,
+            concept_key=payload.concept_key,
+            problem_id=payload.problem_id,
+            history=payload.history,
         )
 
     @app.get(
@@ -1206,6 +1278,168 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Mentor session not found.",
             )
         return updated
+
+    # -----------------------------------------------------------------------
+    # Sprint 6 — Interview Readiness, Extension Pairing, Export & Account Deletion
+    # -----------------------------------------------------------------------
+
+    @app.get("/api/v1/readiness", response_model=ReadinessOverviewResponse, tags=["readiness"])
+    async def get_readiness(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+        problem_id: UUID | None = None,
+    ) -> ReadinessOverviewResponse:
+        inputs = await store.load_user_mastery_inputs(user)
+        mentor_sessions, _ = await store.list_mentor_sessions(user, limit=50)
+        prior_assessments = await store.list_readiness_assessments(
+            user, problem_id=problem_id, limit=25
+        )
+        mastery_list = list(inputs["existing_concept_masteries"].values())
+        evaluation = evaluate_readiness_dimensions(
+            practice_events=inputs["practice_events"],
+            analyses=inputs["analyses"],
+            mistakes=inputs["mistakes"],
+            concept_masteries=mastery_list,
+            mentor_sessions=mentor_sessions,
+            prior_assessments=prior_assessments,
+        )
+        return build_readiness_overview(
+            dimensions=evaluation.dimensions,
+            assessments=prior_assessments,
+        )
+
+    @app.post(
+        "/api/v1/readiness/assess",
+        response_model=ReadinessOverviewResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["readiness"],
+    )
+    async def assess_readiness(
+        payload: ReadinessAssessRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> ReadinessOverviewResponse:
+        analysis_limiter.check_and_record(user.user_id)
+        resolved = await store.resolve_or_create_problem(
+            user,
+            problem_id=payload.problem_id,
+            problem_slug=payload.problem_slug.strip().lower() if payload.problem_slug else None,
+            title=payload.problem_title,
+            difficulty=Difficulty.UNKNOWN,
+            provider="leetcode",
+        )
+        transient_artifact = None
+        if payload.source_code is not None and payload.source_code.strip():
+            transient_artifact = run_transient_analysis(
+                language=payload.language,
+                source_code=payload.source_code,
+                max_bytes=cfg.analysis_max_code_bytes,
+            )
+
+        inputs = await store.load_user_mastery_inputs(user)
+        mentor_sessions, _ = await store.list_mentor_sessions(user, limit=50)
+        prior_assessments = await store.list_readiness_assessments(user, limit=25)
+        mastery_list = list(inputs["existing_concept_masteries"].values())
+
+        evaluation = evaluate_readiness_dimensions(
+            practice_events=inputs["practice_events"],
+            analyses=inputs["analyses"],
+            mistakes=inputs["mistakes"],
+            concept_masteries=mastery_list,
+            mentor_sessions=mentor_sessions,
+            prior_assessments=prior_assessments,
+            current_request=payload,
+            transient_artifact=transient_artifact,
+        )
+        created = await store.create_readiness_assessment(
+            user,
+            problem_id=resolved.id,
+            submission_id=payload.submission_id,
+            assessment_scope="problem_explanation",
+            source_trigger=payload.source_trigger,
+            rubric_version=READINESS_RUBRIC_VERSION,
+            dimension_scores=evaluation.dimension_scores,
+            explanation_summary=evaluation.explanation_summary,
+            strengths=evaluation.strengths,
+            gaps=evaluation.gaps,
+            recommended_actions=evaluation.recommended_actions,
+            disclaimer=READINESS_DISCLAIMER,
+        )
+        updated_assessments = [created, *prior_assessments]
+        return build_readiness_overview(
+            dimensions=evaluation.dimensions,
+            assessments=updated_assessments,
+        )
+
+    @app.post(
+        "/api/v1/me/extension-pairing",
+        response_model=ExtensionPairingCreateResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["extension"],
+    )
+    async def create_extension_pairing(
+        payload: ExtensionPairingCreateRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> ExtensionPairingCreateResponse:
+        pairing_limiter.check_and_record(user.user_id)
+        expires_at = utc_now() + timedelta(seconds=max(60, cfg.pairing_code_ttl_seconds))
+        return await store.create_extension_pairing_code(
+            user,
+            code_id_hash=payload.code_id_hash.lower(),
+            encrypted_session=payload.encrypted_session,
+            iv=payload.iv,
+            expires_at=expires_at,
+        )
+
+    @app.post(
+        "/api/v1/extension/pairing/claim",
+        response_model=ExtensionPairingClaimResponse,
+        tags=["extension"],
+    )
+    async def claim_extension_pairing(
+        payload: ExtensionPairingClaimRequest,
+        request: Request,
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> ExtensionPairingClaimResponse:
+        client_host = request.client.host if request.client else "unknown"
+        bucket_id = uuid.uuid5(uuid.NAMESPACE_DNS, f"pairing:{client_host}")
+        pairing_limiter.check_and_record(bucket_id)
+        code_id_hash = hashlib.sha256(payload.code_id.strip().encode("utf-8")).hexdigest()
+        claimed = await store.claim_extension_pairing_code(code_id_hash=code_id_hash)
+        if claimed is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pairing code is invalid, expired, or already used.",
+            )
+        return claimed
+
+    @app.get("/api/v1/me/export", response_model=AccountExportResponse, tags=["profile"])
+    async def export_my_history(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> JSONResponse:
+        privacy_limiter.check_and_record(user.user_id)
+        export_doc = await store.export_user_learning_history(user)
+        return JSONResponse(
+            content=export_doc.model_dump(mode="json"),
+            headers={
+                "Content-Disposition": 'attachment; filename="trackwise-learning-history.json"'
+            },
+        )
+
+    @app.post(
+        "/api/v1/me/delete-account",
+        response_model=AccountDeleteResponse,
+        tags=["profile"],
+    )
+    async def delete_my_account(
+        payload: AccountDeleteRequest,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> AccountDeleteResponse:
+        privacy_limiter.check_and_record(user.user_id)
+        return await store.delete_user_account_data(user, mode=payload.mode)
 
     return app
 

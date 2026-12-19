@@ -11,6 +11,8 @@ node_modules/
 out/
 dist/
 build/
+release/
+extracted/
 coverage/
 *.tsbuildinfo
 next-env.d.ts

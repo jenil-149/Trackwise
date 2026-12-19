@@ -61,9 +61,13 @@ class Settings(BaseSettings):
     supabase_jwt_secret: str = ""
 
     allowed_origins: str = "http://localhost:3000"
+    allowed_origin_regex: str = ""
     max_request_bytes: int = 1_048_576  # 1 MiB request cap
     analysis_max_code_bytes: int = 65_536  # 64 KiB transient code cap
     analysis_rate_limit_per_minute: int = 12
+    pairing_code_ttl_seconds: int = 120
+    pairing_rate_limit_per_minute: int = 10
+    account_privacy_rate_limit_per_minute: int = 5
 
     # Optional Sprint 3 LLM qualitative feedback & enrichment settings
     llm_provider: str = "gemini"
@@ -76,7 +80,7 @@ class Settings(BaseSettings):
     mentor_daily_quota_per_user: int = 30
     combined_ai_daily_quota_per_user: int = 45
     mentor_timeout_seconds: float = 15.0
-    leetcode_tag_enrichment_max_per_sync: int = 10
+    leetcode_tag_enrichment_max_per_sync: int = 25
 
     # Sprint 4 Knowledge Chunks & Gemini Embeddings (768d)
     embedding_provider: str = "google"

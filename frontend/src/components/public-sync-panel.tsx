@@ -54,6 +54,7 @@ export function PublicSyncPanel({
         method: "POST",
         body: JSON.stringify({
           username: trimmedUser,
+          limit: 50,
           cursor: syncState?.cursor ?? null,
           items: [],
         }),
@@ -92,8 +93,9 @@ export function PublicSyncPanel({
             <span>LeetCode ID &amp; activity sync</span>
           </h2>
           <p id={scopeHintId} className="text-[length:var(--text-sm)] text-[var(--text-muted)]">
-            Connect your public LeetCode ID to import up to 20 recent submission outcomes
-            automatically. Source code stays private and is never fetched.
+            Connect your public LeetCode ID to import recent public submissions and accepted
+            solves, or use Sync 30d inside the Trackwise extension for 30-day history. Source code
+            is never fetched.
           </p>
         </div>
         {syncState ? (
@@ -131,37 +133,39 @@ export function PublicSyncPanel({
       ) : null}
 
       <form onSubmit={handleSync} aria-labelledby={headingId} className="space-y-4">
-        <div className="space-y-1.5">
-          <label
-            htmlFor="leetcode-username-input"
-            className="block text-[length:var(--text-sm)] font-medium text-[var(--text)]"
-          >
-            Public LeetCode ID
-          </label>
-          <input
-            id="leetcode-username-input"
-            name="username"
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            aria-describedby={scopeHintId}
-            placeholder="e.g. your_leetcode_handle"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            pattern="[A-Za-z0-9_-]{1,64}"
-            className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-[var(--space-3)] py-2 text-[length:var(--text-sm)] text-[var(--text)]"
-          />
-        </div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <label
+              htmlFor="leetcode-username-input"
+              className="block text-[length:var(--text-sm)] font-medium text-[var(--text)]"
+            >
+              Public LeetCode ID
+            </label>
+            <input
+              id="leetcode-username-input"
+              name="username"
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              aria-describedby={scopeHintId}
+              placeholder="e.g. your_leetcode_handle"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              pattern="[A-Za-z0-9_-]{1,64}"
+              className="block h-[42px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-[var(--space-3)] text-[length:var(--text-sm)] text-[var(--text)]"
+            />
+          </div>
 
-        <button
-          type="submit"
-          disabled={busy}
-          className="inline-flex min-h-[var(--control-md)] items-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
-        >
-          <ArrowsClockwise size={18} weight="bold" aria-hidden="true" />
-          <span>{busy ? "Syncing..." : "Sync LeetCode submissions"}</span>
-        </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+          >
+            <ArrowsClockwise size={18} weight="bold" aria-hidden="true" />
+            <span>{busy ? "Syncing..." : "Sync LeetCode submissions"}</span>
+          </button>
+        </div>
 
         {statusMessage ? (
           <p role="status" aria-live="polite" className="text-[length:var(--text-sm)] font-medium text-[var(--ok)]">

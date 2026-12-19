@@ -48,8 +48,8 @@ export default async function ConceptDetailPage({
   }
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <AppShell>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
         <Link
           href="/dashboard"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -75,9 +75,6 @@ export default async function ConceptDetailPage({
                 {detail.concept.description ? (
                   <p className="text-sm text-[var(--text-muted)]">{detail.concept.description}</p>
                 ) : null}
-                <p className="font-mono text-xs text-[var(--text-muted)]">
-                  Rule version: {detail.mastery.rule_version}
-                </p>
               </div>
               <ConceptMasteryBadge state={detail.mastery.mastery_state} />
             </div>

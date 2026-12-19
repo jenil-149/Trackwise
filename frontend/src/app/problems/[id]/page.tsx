@@ -63,8 +63,8 @@ export default async function ProblemDetailPage({
   }
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <AppShell>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
         <Link
           href="/problems"
           className="inline-flex items-center gap-1.5 text-sm text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -88,7 +88,7 @@ export default async function ProblemDetailPage({
                   <h1 className="text-2xl font-semibold tracking-tight">{problem.title}</h1>
                   <ProblemStatusBadge status={problem.user_status} />
                 </div>
-                <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[var(--text-muted)]">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
                   <span>{problem.difficulty}</span>
                   <span>{problem.provider}</span>
                   {problem.concepts.map((c) => (

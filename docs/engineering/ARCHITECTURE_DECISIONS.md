@@ -16,8 +16,8 @@ Record of foundational architectural and engineering decisions for Trackwise, co
 ---
 
 ## ADR-001: Modular Monolith + Focused Python Analysis Service
-- **Context:** Trackwise needs a responsive web UI (Next.js/TS) alongside Python-native AST parsing (Tree-sitter), ML (`scikit-learn`), RAG, and mentor guardrails.
-- **Decision:** Keep Next.js (`frontend/`) as the web app and FastAPI (`backend/`) as a single modular Python service, with Chrome MV3 (`extension/`) as a late-phase thin client.
+- **Context:** Trackwise needs a responsive web UI (Next.js/TS) alongside Python-native AST parsing (Tree-sitter), deterministic mastery/readiness engines, Hybrid RAG, and mentor guardrails.
+- **Decision:** Keep Next.js (`frontend/`) as the web app and FastAPI (`backend/`) as a single modular Python service, with Chrome MV3 (`extension/`) as a thin companion client.
 - **Consequences:** Avoids premature distributed systems overhead while keeping Python ML/parsing isolated cleanly.
 
 ## ADR-002: Supabase PostgreSQL, Auth, and `pgvector`
@@ -32,7 +32,7 @@ Record of foundational architectural and engineering decisions for Trackwise, co
 
 ## ADR-004: Evidence-Based Learning Model Separation
 - **Context:** Treating `Accepted` as `Mastered` or running blind SM-2 repeats undermines real interview readiness.
-- **Decision:** Track Problem Status separately from Concept Mastery (including `Unknown / Insufficient Evidence`), require repeated evidence before marking recurring mistakes, separate memory intervals from workload balancing, and require offline chronological evaluation gates before deploying ML predictions.
+- **Decision:** Track Problem Status separately from Concept Mastery (including `Unknown / Insufficient Evidence`), require repeated evidence before marking recurring mistakes, separate memory intervals from workload balancing, and keep mastery/readiness calculations deterministic and evidence-backed (deferring standalone `scikit-learn` predictive ML).
 - **Consequences:** Higher data-model discipline, but trustworthy, explainable recommendations.
 
 ## ADR-005: Pure GitHub Flow & Locked Tooling (`npm`, `uv`, `Ruff`)
@@ -49,4 +49,4 @@ Record of foundational architectural and engineering decisions for Trackwise, co
 - **Code retention policy (Sprint 2, Option C):** Raw submitted source code is analysed transiently in memory (`finally`-cleared) and never persisted in Postgres or logs; structured AST features, hashes, findings, and versions are stored instead.
 - **First analysed programming language (Sprint 2):** C++ (`tree-sitter-cpp`) behind a language-independent `LanguageAdapter` protocol (`Python` / `TypeScript` adapters follow in later sprints).
 - **Embedding model & vector dimension (Sprint 4 target):** `gemini-embedding-001` with `output_dimensionality=768` (`VECTOR(768)` in `knowledge_chunks`).
-- **Remaining Sprint 3 tuning:** Mastery transition thresholds (`Unknown` to `Strong`) and default daily workout budget (`daily_workload_limit` tuning after baseline evaluation).
+- **Deferred standalone predictive ML (Sprint 7 revision):** Removed premature `scikit-learn` model training, `0011_model_registry.sql`, and synthetic-data predictive inference; Sprint 7 centers on RAG/LLM evaluation, hybrid retrieval tuning, prompt versioning, guardrails, token/cost monitoring, feedback/dataset quality, and deployment readiness using deterministic offline CI checks.

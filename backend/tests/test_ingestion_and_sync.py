@@ -205,3 +205,58 @@ async def test_leetcode_graphql_public_sync_idempotency_and_errors(store) -> Non
     assert saved_state is not None
     assert saved_state["status"] == "failed"
     assert saved_state["cursor"] == res2.cursor
+
+
+async def test_leetcode_graphql_merges_recent_ac_list_when_recent_list_empty(store) -> None:
+    import httpx
+
+    from app.auth import AuthenticatedUser
+    from app.ingestion import run_provider_sync
+    from app.schemas import SyncRequest
+
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token="tok")
+
+    def ac_only_handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("User-Agent")
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "matchedUser": {"username": "ac_only_user"},
+                    "recentSubmissionList": [],
+                    "recentAcSubmissionList": [
+                        {
+                            "id": "555111",
+                            "title": "Binary Search",
+                            "titleSlug": "binary-search",
+                            "timestamp": "1765701200",
+                        }
+                    ],
+                }
+            },
+        )
+
+    res = await run_provider_sync(
+        store,
+        user,
+        provider="leetcode_public",
+        payload=SyncRequest(username="ac_only_user", limit=10),
+        graphql_transport=httpx.MockTransport(ac_only_handler),
+    )
+    assert res.imported_count == 1
+    prob = await store.resolve_or_create_problem(
+        user,
+        problem_id=None,
+        problem_slug="binary-search",
+        title=None,
+        difficulty=prob_difficulty(),
+        provider="leetcode",
+    )
+    assert prob.provider == "leetcode"
+    assert prob.external_url == "https://leetcode.com/problems/binary-search/"
+
+
+def prob_difficulty():
+    from app.schemas import Difficulty
+
+    return Difficulty.EASY

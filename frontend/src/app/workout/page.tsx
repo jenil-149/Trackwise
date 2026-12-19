@@ -32,17 +32,21 @@ export default async function WorkoutPage() {
   }
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <AppShell>
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
         <PageHeader
-          title="Adaptive workout"
-          meta={workout ? `Cap ${workout.daily_workload_limit}/day` : undefined}
+          title="Adaptive Workout"
+          meta={
+            workout
+              ? `Daily limit: ${workout.daily_workload_limit} problem${workout.daily_workload_limit === 1 ? "" : "s"}`
+              : undefined
+          }
         />
 
         {error ? (
           <div
             role="alert"
-            className="rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
+            className="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
           >
             {error}
           </div>

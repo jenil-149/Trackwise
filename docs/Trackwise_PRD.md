@@ -206,8 +206,8 @@ Requirements are uniquely numbered so they can be converted into implementation 
 | FR-001 | MVP | Users must be able to register, sign in, sign out, and manage their authenticated session. | Authentication works through the existing Supabase Auth integration; protected pages reject unauthenticated users. |
 | FR-002 | MVP | Each user's practice history, settings, analyses, and recommendations must be associated with that user. | Queries and mutations operate only on the authenticated user's records. |
 | FR-003 | MVP | Users must be able to view and update basic learning preferences. | Preferences persist and are applied by the recommendation service. |
-| FR-004 | MVP | Users must be able to request deletion of their account data, subject to platform/legal retention requirements. | A documented deletion workflow removes or anonymises eligible user-owned records and handles external provider limitations. |
-| FR-005 | Later | Users should be able to export their learning history. | Export is scoped to the authenticated user and uses a documented format such as JSON or CSV. |
+| FR-004 | MVP *(Implemented locally — pending Cloud 0010 push)* | Users must be able to request deletion of their account data, subject to platform/legal retention requirements. | `POST /api/v1/me/delete-account` and Settings `<dialog>` support `learning_data_only` and `full_account` modes, report partial failures safely, and disclose LeetCode/Gemini limitations. |
+| FR-005 | Later *(Implemented locally)* | Users should be able to export their learning history. | `GET /api/v1/me/export` downloads user-scoped JSON including `mentor_messages` and readiness assessments with zero raw source code. |
 
 ### 7.2 Problem catalogue and topic taxonomy
 
@@ -402,9 +402,9 @@ The mentor should normally ask the learner to attempt the next step rather than 
 
 | ID | Priority | Requirement | Acceptance condition |
 |---|---|---|---|
-| FR-100 | MVP | The system must assess interview-relevant dimensions from available code and user explanations. | Each dimension has a defined rubric and evidence. |
-| FR-101 | MVP | The system must provide separate dimension-level feedback instead of one unexplained score. | Users can see strengths, gaps, and recommended next action. |
-| FR-102 | MVP | The system must assess explanation of approach, correctness, complexity, and edge cases. | Assessment is based on user-provided explanation or structured responses, not assumed from accepted status. |
+| FR-100 | MVP *(Implemented locally — pending Cloud 0010 push)* | The system must assess interview-relevant dimensions from available code and user explanations. | Each of the 8 dimensions has a deterministic rubric and evidence summary via `GET /api/v1/readiness` and `POST /api/v1/readiness/assess`. |
+| FR-101 | MVP *(Implemented locally)* | The system must provide separate dimension-level feedback instead of one unexplained score. | Users see strengths, gaps, evidence refs, and next action per dimension on `/readiness` with zero composite hiring score. |
+| FR-102 | MVP *(Implemented locally)* | The system must assess explanation of approach, correctness, complexity, and edge cases. | Assessment requires user-provided explanations/reflections and keeps untested dimensions `insufficient_evidence` despite `Accepted` outcomes. |
 | FR-103 | Later | The system should support mock interview sessions. | Sessions have a defined rubric, consent, and evaluation workflow. |
 
 Initial readiness dimensions:
@@ -480,45 +480,37 @@ Potential features include:
 
 Feature extraction must be versioned. Store the analyser version so results can be reproduced or compared after a rules update.
 
-### 8.3 ML model strategy
+### 8.3 Deterministic learning intelligence & deferred predictive ML
 
-Do not start with a complicated deep-learning model. Use a staged strategy:
+Do not add a standalone `scikit-learn` predictive ML pipeline or train predictive models on synthetic data while deterministic rules, AST parsing, Hybrid RAG, and direct LLM calls cover the product scope. Use:
 
-**Stage 1 — Rules and labelled data:** Build deterministic heuristics and capture structured outcomes. Create a human-reviewed dataset of mistake categories and recommendation outcomes.
+**Stage 1 (Active) — Deterministic AST rules, evidence reducers, and feedback labels:** Extract versioned AST features cleanly (`CppTreeSitterAdapter`), maintain deterministic concept mastery and readiness rubrics, and capture structured user `feedback_labels` (`useful`, `incorrect`, `not_applicable`).
 
-**Stage 2 — Baseline ML:** Evaluate interpretable models such as logistic regression, decision trees, or random forests where suitable. Use scikit-learn. Avoid using an ML model where simple rules are more reliable.
+**Stage 2 (Sprint 7) — Evaluation, guardrails, prompt versioning, and dataset monitoring:** Measure rule Precision/Recall/F1, Hybrid RAG `Precision@K`/`Recall@K`/`MRR`, solution-leakage prevention, prompt-injection resistance, token/API cost telemetry, and labelled dataset quality offline in CI (with live Gemini evals opt-in only).
 
-**Stage 3 — Personalised prediction:** Once sufficient data exists, predict likely weakness, recommendation usefulness, or risk of mistake recurrence. Consider per-user adaptation only when sample size supports it.
+Any future statistical or ML model would remain gated behind an explicit offline dataset and ADR approval rather than online training.
 
-**Stage 4 — Controlled feedback learning:** Use user corrections, expert labels, and subsequent performance as training/evaluation signals. Retrain offline, compare against the current model, and deploy only after passing evaluation gates.
+### 8.4 Controlled feedback & calibration policy
 
-### 8.4 Active learning policy
+Feedback signals must never automatically mutate production rules, thresholds, or weights after every submission.
 
-“Active learning” must not mean that production weights change automatically after every submission.
+Implement a controlled review loop:
 
-Implement a controlled loop:
+1. Detect low-confidence or ambiguous AST analyses and uncertainty notes.
+2. Surface explicit user feedback controls (`useful`, `incorrect`, `not_applicable`).
+3. Store labels with provenance and target keys (`analysis`, `finding`, `mistake_pattern`, `recommendation`, `llm_feedback`).
+4. Build versioned offline evaluation datasets.
+5. Measure candidate rule, prompt, chunker, or retrieval changes against held-out deterministic baselines.
+6. Deploy changes only after evaluation gates pass, while logging analyser/prompt/embedding versions for rollback.
 
-1. Detect low-confidence or ambiguous analyses.
-2. Select a small set of uncertain examples for review or user feedback.
-3. Collect labels such as correct category, incorrect category, not applicable, and useful intervention.
-4. Store labels with provenance and consent status.
-5. Create versioned training/evaluation datasets.
-6. Train candidate models offline.
-7. Evaluate on a held-out chronological test set.
-8. Compare candidate model with the current model and rule baseline.
-9. Deploy only if it meets defined quality thresholds.
-10. Monitor drift and rollback if performance degrades.
+Do not treat an LLM's own output as sole ground truth in evaluations.
 
-Do not treat the model's own previous output as the sole ground-truth label for retraining.
+### 8.5 Evaluation data and privacy
 
-### 8.5 Training data and privacy
-
-- Start with curated examples, user-consented data, and manually verified labels.
-- Use a chronological split for model evaluation to reduce temporal leakage.
-- Keep user data isolated. Do not mix private submission code into a shared training corpus without explicit opt-in and an appropriate privacy policy.
-- Store dataset version, label source, consent state, and model version.
-- Support deletion or exclusion of user-contributed training examples where required.
-- When data is sparse, prefer rules and report insufficient evidence rather than claiming model confidence.
+- Use curated examples and user-consented evaluation fixtures, keeping chronological ordering where time-dependent history is tested.
+- Keep user data strictly isolated via Supabase RLS. Never include private submission source code in shared evaluation datasets.
+- Support deletion or exclusion of user-contributed records (`POST /api/v1/me/delete-account` and `GET /api/v1/me/export`).
+- When evidence is sparse, prefer deterministic rules and explicitly report `insufficient_evidence`.
 
 ---
 
@@ -620,7 +612,7 @@ The Chrome extension is a separate client that calls the same authenticated back
 | Authentication | Supabase Auth | Reuse existing identity. Validate tokens in backend requests. |
 | Vector retrieval | Supabase pgvector | One database is enough for the initial product. |
 | Code parsing | Tree-sitter plus language adapters | Add linters or static-analysis tools per language where practical. |
-| Rules/ML | Python and scikit-learn | Start with explainable baselines and deterministic rules. |
+| Rules & reducers | Deterministic Python (`tree-sitter`, rubrics) | Versioned, explainable AST rules, mastery/readiness reducers, and Hybrid RRF scoring; no standalone `scikit-learn` predictive ML in MVP. |
 | LLM provider | Gemini initially, behind an adapter | Provider must be replaceable; keep key on server only. |
 | Browser extension | Chrome Manifest V3 + TypeScript/React | Side panel, explicit user actions, minimal permissions. |
 | Testing | Pytest, Vitest/React Testing Library, Playwright | Match existing repo tooling where already established. |
@@ -669,18 +661,17 @@ Free tiers are useful for development and demos, but may impose sleeping, cold s
 
 ## 11. Browser extension requirements
 
-The extension is a planned interface for an in-editor mentor, not a prerequisite for proving the core learning engine.
+*Implemented locally in Sprint 6 on `feature/sprint-6-readiness-and-extension` (awaiting Cloud migration `0010` push and manual Chrome E2E sign-off); unpacked ZIP installation enabled at zero cost.*
 
 ### 11.1 Functional behaviour
 
-- Detect supported LeetCode problem pages and identify the problem slug/title where possible.
-- Provide a resizable Chrome side panel.
-- Offer explicit actions such as **Get Hint**, **Analyse Code**, and **Explain My Approach**.
-- Read the editor content only after an explicit user action.
-- Send the current code and minimum required problem metadata to the backend.
-- Display progressive hints and code-review results.
-- Preserve the selected hint level during a session.
-- Show loading, error, timeout, and provider-unavailable states.
+- Detect supported LeetCode problem pages using the active Chrome tab URL slug as authoritative (`GET /api/v1/problems?slug=...` and `POST /api/v1/problems/resolve`).
+- Provide a Chrome Manifest V3 side panel (`chrome.sidePanel.setPanelBehavior`, `chrome.action.onClicked`) without a popup shell.
+- Offer focused tabs for **Get Hint**, **Analyse Code**, and **Explain My Approach**, collapsing secondary fallback/code toggles by default to keep the narrow panel uncluttered.
+- Read editor content **only** after an explicit user action (button click with consent where sent to Mentor/Readiness), never on page load or keystrokes.
+- Clear stale problem metadata, resolved IDs, sessions, and manual buffers immediately whenever the active LeetCode problem slug changes via SPA navigation or tab switching.
+- Support dual authentication: one-time encrypted Web-to-Extension pairing (`AES-256-GCM` in browser WebCrypto; ciphertext + `code_id_hash` wiped immediately on claim) and Email/Password sign-in via Supabase publishable key.
+- Preserve hint levels per problem slug in `chrome.storage.local` while server state remains authoritative, and show loading, timeout, rate-limit, and unavailable states.
 
 ### 11.2 Monaco/editor integration
 
@@ -914,7 +905,7 @@ Include positive, negative, ambiguous, and insufficient-evidence cases. Do not b
 |---|---|
 | Mistake detection | Precision, recall, F1 by category; confusion matrix; false-positive rate |
 | Root-cause classification | Per-category precision/recall/F1 and human-reviewed accuracy |
-| ML prediction | PR-AUC for rare labels, ROC-AUC where suitable, Brier score/calibration, log loss |
+| Calibration & leakage guardrails | Solution-leakage rate across Levels 1–3, prompt-injection resistance, uncertain fallback behavior |
 | RAG retrieval | Precision@K, Recall@K, MRR, nDCG@K |
 | Mentor output | Correctness, faithfulness to evidence, relevance, completeness, hint-level compliance |
 | Historical attribution | Precision of claims about the user's past activity; unsupported attribution rate |
@@ -1110,22 +1101,19 @@ The phases below are ordered to reduce risk and prove the core product value bef
 - Every displayed important score has an understandable rubric and evidence.
 - Evaluation results are reproducible and reviewed.
 
-### Phase 6 — Browser extension and controlled ML improvements
+### Phase 6 — Browser extension, evaluation pipelines & deployment readiness
 
 **Deliverables**
 
-- Chrome Manifest V3 side-panel extension.
-- Explicit editor extraction and backend analysis flow.
-- Manual-paste fallback.
-- Feedback collection and labelled dataset pipeline.
-- Offline ML training/evaluation and model version registry.
-- Controlled candidate deployment and rollback.
+- Chrome Manifest V3 side-panel extension (`extension/`), unpacked ZIP packaging, encrypted one-time pairing, authoritative tab URL problem resolution, `MAIN`-world editor bridge, and manual-paste fallback *(implemented locally in Sprint 6)*.
+- Deterministic offline evaluation pipelines for RAG retrieval optimization, LLM response/prompt versioning, guardrail leakage checks, token/API cost telemetry, and dataset quality monitoring *(revised Sprint 7 scope; standalone `scikit-learn` training excluded)*.
+- Deployment readiness & CI/CD verification.
 
 **Exit criteria**
 
-- Extension sends code only through explicit actions.
-- Candidate ML model improves on the baseline on held-out data before deployment.
-- Users can disable extension data retention and understand what is sent.
+- Extension sends code only through explicit actions and stores zero secrets.
+- Standard CI evaluations remain deterministic and offline (live Gemini evaluations require opt-in).
+- Users can export history (`FR-005`) and request account/data deletion (`FR-004`).
 
 ### MVP scope recommendation
 
@@ -1334,8 +1322,8 @@ A coding agent can use this as the initial backlog after completing Phase 0.
 | 13 | RAG foundation | Curated knowledge, pgvector, owner-safe retrieval |
 | 14 | Evaluation harness | Test datasets, metrics, prompt/rule regression checks |
 | 15 | Interview readiness | Dimension rubric and evidence-backed progress view |
-| 16 | Browser extension | Side panel, explicit editor extraction, secure API calls |
-| 17 | ML baseline | Versioned dataset/model, offline evaluation, deployment gate |
+| 16 | Browser extension & privacy controls | Side panel, pairing, explicit editor extraction, export/deletion *(Sprint 6)* |
+| 17 | Evaluation, cost telemetry & deployment | Deterministic RAG/LLM evals, prompt versioning, guardrails, cost/feedback checks *(Sprint 7)* |
 
 Do not begin all tickets in parallel. Complete dependencies and validate each milestone before moving forward.
 

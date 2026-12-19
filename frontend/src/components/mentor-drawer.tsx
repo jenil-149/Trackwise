@@ -29,6 +29,24 @@ import type {
 
 type MentorMode = "hint" | "review";
 
+function renderHintContent(hint: string) {
+  const lines = hint
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const bulletLines = lines.filter((line) => /^[-*•]\s+/.test(line));
+  if (bulletLines.length > 0 && bulletLines.length === lines.length) {
+    return (
+      <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-[var(--text)]">
+        {bulletLines.map((line, idx) => (
+          <li key={`${idx}-${line.slice(0, 24)}`}>{line.replace(/^[-*•]\s+/, "")}</li>
+        ))}
+      </ul>
+    );
+  }
+  return <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text)]">{hint}</p>;
+}
+
 interface TimelineEntry {
   id: string;
   role: "user" | "mentor";
@@ -657,11 +675,7 @@ export function MentorDrawer({
                       <p className="font-medium text-[var(--text)]">{entry.summary}</p>
                     ) : null}
 
-                    {entry.hint ? (
-                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text)]">
-                        {entry.hint}
-                      </p>
-                    ) : null}
+                    {entry.hint ? renderHintContent(entry.hint) : null}
 
                     {entry.nextStepQuestion ? (
                       <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2">

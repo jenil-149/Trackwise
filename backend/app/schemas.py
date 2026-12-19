@@ -190,7 +190,7 @@ class SyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str | None = Field(default=None, min_length=1, max_length=64)
-    limit: int = Field(default=20, ge=1, le=20)
+    limit: int = Field(default=50, ge=1, le=50)
     cursor: str | None = Field(default=None, max_length=256)
     items: list[JsonImportItem] = Field(default_factory=list, max_length=200)
     simulate_failure: bool = False
@@ -780,11 +780,42 @@ class MentorReviewRequest(BaseModel):
     session_id: UUID | None = None
     source_code: str = Field(min_length=1, max_length=65_536)
     language: str = Field(default="cpp", min_length=1, max_length=32)
+    outcome: SubmissionOutcome | None = None
     question: str | None = Field(default=None, max_length=1000)
     consent_confirmed: Literal[True]
     advance_level: bool = True
     start_new_session: bool = False
     idempotency_key: UUID | None = None
+
+
+class MentorAskHistoryTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: MentorMessageRole
+    text: str = Field(min_length=1, max_length=600)
+
+
+class MentorAskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=3, max_length=1000)
+    concept_key: str | None = Field(default=None, max_length=80)
+    problem_id: UUID | None = None
+    history: list[MentorAskHistoryTurn] = Field(default_factory=list, max_length=6)
+
+
+class MentorAskResponse(BaseModel):
+    """Response from global cross-concept Hybrid RAG Q&A chat."""
+
+    answer: str
+    key_points: list[str] = Field(default_factory=list)
+    evidence: list[MentorEvidenceItem] = Field(default_factory=list)
+    uncertainties: list[str] = Field(default_factory=list)
+    follow_up_question: str
+    guardrail_flags: MentorGuardrailFlags = Field(default_factory=MentorGuardrailFlags)
+    model_version: str
+    prompt_version: str = "rag-qa-v1"
+    latency_ms: int = 0
 
 
 class MentorSessionUpdateRequest(BaseModel):
@@ -802,6 +833,195 @@ class MentorSessionDetailResponse(BaseModel):
     session: MentorSessionResponse
     messages: list[MentorMessageResponse]
     citations: list[KnowledgeChunkResponse] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Sprint 6 — Interview Readiness, Problem Resolve, Extension Pairing, Export & Deletion
+# ---------------------------------------------------------------------------
+
+
+class ReadinessDimensionKey(StrEnum):
+    APPROACH_SELECTION = "approach_selection"
+    CORRECTNESS_REASONING = "correctness_reasoning"
+    COMPLEXITY_REASONING = "complexity_reasoning"
+    EDGE_CASE_HANDLING = "edge_case_handling"
+    CODE_READABILITY = "code_readability"
+    DECOMPOSITION = "decomposition"
+    INDEPENDENCE = "independence"
+    COMMUNICATION = "communication"
+
+
+class ReadinessStatus(StrEnum):
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    NEEDS_WORK = "needs_work"
+    DEVELOPING = "developing"
+    READY = "ready"
+
+
+class ReadinessSourceTrigger(StrEnum):
+    WEB_EXPLANATION = "web_explanation"
+    EXTENSION_EXPLAIN = "extension_explain"
+    PORTFOLIO_SYNC = "portfolio_sync"
+    RECALCULATION = "recalculation"
+
+
+class ReadinessDimensionFeedback(BaseModel):
+    dimension: ReadinessDimensionKey
+    label: str
+    rubric_description: str
+    status: ReadinessStatus
+    score: int | None = Field(default=None, ge=0, le=4)
+    evidence_count: int = Field(default=0, ge=0)
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    recommended_next_action: str
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class ReadinessAssessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    problem_id: UUID | None = None
+    problem_slug: str | None = Field(default=None, min_length=1, max_length=160)
+    problem_title: str | None = Field(default=None, min_length=1, max_length=200)
+    submission_id: UUID | None = None
+    source_trigger: ReadinessSourceTrigger = ReadinessSourceTrigger.WEB_EXPLANATION
+    approach_summary: str | None = Field(default=None, max_length=2000)
+    correctness_invariant: str | None = Field(default=None, max_length=2000)
+    time_complexity: str | None = Field(default=None, max_length=300)
+    space_complexity: str | None = Field(default=None, max_length=300)
+    edge_cases: list[str] = Field(default_factory=list, max_length=12)
+    communication_notes: str | None = Field(default=None, max_length=2000)
+    source_code: str | None = Field(default=None, max_length=65_536)
+    language: str = Field(default="cpp", min_length=1, max_length=32)
+    consent_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def validate_target_and_code_consent(self) -> "ReadinessAssessRequest":
+        if not self.problem_id and not (self.problem_slug and self.problem_slug.strip()):
+            raise ValueError("Either problem_id or problem_slug is required.")
+        if self.source_code is not None and self.source_code.strip() and not self.consent_confirmed:
+            raise ValueError(
+                "consent_confirmed must be true when submitting transient source_code."
+            )
+        has_explanation = any(
+            [
+                bool(self.approach_summary and self.approach_summary.strip()),
+                bool(self.correctness_invariant and self.correctness_invariant.strip()),
+                bool(self.time_complexity and self.time_complexity.strip()),
+                bool(self.space_complexity and self.space_complexity.strip()),
+                bool(any(item.strip() for item in self.edge_cases)),
+                bool(self.communication_notes and self.communication_notes.strip()),
+            ]
+        )
+        if not has_explanation and not (self.source_code and self.source_code.strip()):
+            raise ValueError("Provide explanation notes or consented source_code to assess.")
+        return self
+
+
+class ReadinessAssessmentRecord(BaseModel):
+    id: UUID
+    user_id: UUID
+    problem_id: UUID | None = None
+    submission_id: UUID | None = None
+    assessment_scope: Literal["overall", "problem_explanation"]
+    source_trigger: ReadinessSourceTrigger
+    rubric_version: str
+    dimension_scores: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    explanation_summary: dict[str, Any] = Field(default_factory=dict)
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+    disclaimer: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReadinessOverviewResponse(BaseModel):
+    rubric_version: str
+    disclaimer: str
+    ready_count: int = 0
+    developing_count: int = 0
+    needs_work_count: int = 0
+    insufficient_evidence_count: int = 8
+    dimensions: list[ReadinessDimensionFeedback]
+    recent_assessments: list[ReadinessAssessmentRecord] = Field(default_factory=list)
+    latest_assessment: ReadinessAssessmentRecord | None = None
+
+
+class ProblemResolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(default="leetcode", min_length=1, max_length=40)
+    problem_slug: str = Field(min_length=1, max_length=160)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    difficulty: Difficulty = Difficulty.UNKNOWN
+
+
+class ExtensionPairingCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code_id_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    encrypted_session: str = Field(min_length=1, max_length=16_384)
+    iv: str = Field(min_length=1, max_length=128)
+
+
+class ExtensionPairingCreateResponse(BaseModel):
+    id: UUID
+    expires_at: datetime
+
+
+class ExtensionPairingClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code_id: str = Field(min_length=16, max_length=256)
+
+
+class ExtensionPairingClaimResponse(BaseModel):
+    encrypted_session: str
+    iv: str
+    expires_at: datetime
+
+
+class AccountExportResponse(BaseModel):
+    export_version: str = "export-v1"
+    exported_at: datetime
+    user_id: UUID
+    privacy_note: str = (
+        "Includes Trackwise structured learning records and mentor message summaries. "
+        "Raw source code submissions are never persisted or included."
+    )
+    profile: ProfileResponse | None = None
+    problem_statuses: list[dict[str, Any]] = Field(default_factory=list)
+    submissions: list[SubmissionResponse] = Field(default_factory=list)
+    submission_analyses: list[SubmissionAnalysisResponse] = Field(default_factory=list)
+    detected_mistakes: list[DetectedMistakeResponse] = Field(default_factory=list)
+    practice_events: list[PracticeEventResponse] = Field(default_factory=list)
+    concept_mastery: list[ConceptMasterySummary] = Field(default_factory=list)
+    concept_mastery_history: list[ConceptMasteryHistoryEntry] = Field(default_factory=list)
+    recommendations: list[RecommendationResponse] = Field(default_factory=list)
+    recommendation_outcomes: list[dict[str, Any]] = Field(default_factory=list)
+    mentor_sessions: list[MentorSessionResponse] = Field(default_factory=list)
+    mentor_messages: list[MentorMessageResponse] = Field(default_factory=list)
+    readiness_assessments: list[ReadinessAssessmentRecord] = Field(default_factory=list)
+    feedback_labels: list[FeedbackResponse] = Field(default_factory=list)
+    sync_states: list[SyncStateResponse] = Field(default_factory=list)
+
+
+class AccountDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_text: Literal["DELETE MY ACCOUNT"]
+    mode: Literal["full_account", "learning_data_only"] = "full_account"
+
+
+class AccountDeleteResponse(BaseModel):
+    status: Literal["completed", "partial_failure"]
+    mode: Literal["full_account", "learning_data_only"]
+    deleted_tables: list[str] = Field(default_factory=list)
+    failed_steps: list[str] = Field(default_factory=list)
+    auth_deleted: bool = False
+    limitations: list[str] = Field(default_factory=list)
 
 
 SubmissionAnalysisHistoryResponse.model_rebuild()

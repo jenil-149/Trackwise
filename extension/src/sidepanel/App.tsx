@@ -1,0 +1,1110 @@
+import {
+  ArrowClockwise,
+  Code,
+  GearSix,
+  Key,
+  Lightbulb,
+  SignOut,
+  Target,
+} from "@phosphor-icons/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { parseLeetCodeTabUrl } from "../shared/problem";
+import { logSyncStage } from "../shared/submissions";
+import type {
+  EditorExtractResult,
+  ExtensionConfig,
+  MentorTurnResponse,
+  PageMetaResult,
+  ProblemDetail,
+  ReadinessOverviewResponse,
+  StoredAuthSession,
+  SubmissionAnalysisResponse,
+  SubmissionSyncState,
+} from "../shared/types";
+import {
+  analyseExtensionCode,
+  ExtensionApiError,
+  requestMentorCodeReview,
+  requestMentorHint,
+  resolveProblemBySlug,
+  submitExtensionExplanation,
+} from "./lib/api";
+import {
+  claimPairingCode,
+  getValidAccessToken,
+  signInWithEmailPassword,
+  signOutExtension,
+} from "./lib/auth";
+import {
+  loadExtensionConfig,
+  loadHintLevel,
+  loadStoredSession,
+  persistHintLevel,
+  saveExtensionConfig,
+} from "./lib/storage";
+
+type WorkspaceTab = "hint" | "analyse" | "explain";
+type AuthMode = "pairing" | "password";
+
+function renderConciseHint(hint: string) {
+  const lines = hint
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const bulletLines = lines.filter((line) => /^[-*•]\s+/.test(line));
+  if (bulletLines.length > 0 && bulletLines.length === lines.length) {
+    return (
+      <ul className="sp-hint-list">
+        {bulletLines.map((line, idx) => (
+          <li key={`${idx}-${line.slice(0, 24)}`}>{line.replace(/^[-*•]\s+/, "")}</li>
+        ))}
+      </ul>
+    );
+  }
+  return <p style={{ margin: 0 }}>{hint}</p>;
+}
+
+async function fetchActiveTabMeta(): Promise<PageMetaResult> {
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_GET_ACTIVE_PROBLEM",
+      })) as { ok: boolean; meta?: PageMetaResult };
+      if (resp?.ok && resp.meta) {
+        return resp.meta;
+      }
+    } catch {
+      // Fallback below when testing outside Chrome SW
+    }
+  }
+  return parseLeetCodeTabUrl(undefined);
+}
+
+async function extractCodeOnExplicitAction(): Promise<EditorExtractResult> {
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    try {
+      return (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_EXTRACT_EDITOR",
+      })) as EditorExtractResult;
+    } catch {
+      return { ok: false, code: "", language: "cpp", reason: "bridge_unavailable" };
+    }
+  }
+  return { ok: false, code: "", language: "cpp", reason: "chrome_unavailable" };
+}
+
+export function App() {
+  const [config, setConfig] = useState<ExtensionConfig>({
+    apiBaseUrl: "http://localhost:8000",
+    supabaseUrl: "",
+    supabasePublishableKey: "",
+  });
+  const [session, setSession] = useState<StoredAuthSession | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+
+  // Auth form states
+  const [authMode, setAuthMode] = useState<AuthMode>("pairing");
+  const [pairingInput, setPairingInput] = useState("");
+  const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // Active LeetCode problem metadata (read WITHOUT code capture)
+  const [pageMeta, setPageMeta] = useState<PageMetaResult>({
+    slug: null,
+    title: null,
+    url: null,
+    supported: false,
+  });
+  const [manualSlug, setManualSlug] = useState("");
+  const [resolvedProblem, setResolvedProblem] = useState<ProblemDetail | null>(null);
+  const [resolveBusy, setResolveBusy] = useState(false);
+
+  // Shared editor buffer (ONLY populated by explicit Read Editor button or manual paste)
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("hint");
+  const [manualCode, setManualCode] = useState("");
+  const [editorLanguage, setEditorLanguage] = useState("cpp");
+  const [extractStatus, setExtractStatus] = useState<string | null>(null);
+
+  // Hint tab state
+  const [mentorSessionId, setMentorSessionId] = useState<string | null>(null);
+  const [hintLevel, setHintLevel] = useState<number>(1);
+  const [hintQuestion, setHintQuestion] = useState("");
+  const [includeCodeForHint, setIncludeCodeForHint] = useState(false);
+  const [hintTurn, setHintTurn] = useState<MentorTurnResponse | null>(null);
+
+  // Analyse tab state
+  const [submissionOutcome, setSubmissionOutcome] = useState("Wrong Answer");
+  const [analysisResult, setAnalysisResult] = useState<SubmissionAnalysisResponse | null>(null);
+
+  // Explain tab state
+  const [approachSummary, setApproachSummary] = useState("");
+  const [correctnessInvariant, setCorrectnessInvariant] = useState("");
+  const [timeComplexity, setTimeComplexity] = useState("");
+  const [spaceComplexity, setSpaceComplexity] = useState("");
+  const [edgeCasesText, setEdgeCasesText] = useState("");
+  const [commNotes, setCommNotes] = useState("");
+  const [includeCodeForExplain, setIncludeCodeForExplain] = useState(false);
+  const [readinessResult, setReadinessResult] = useState<ReadinessOverviewResponse | null>(null);
+
+  const prevSlugRef = useRef<string | null>(null);
+  const [syncState, setSyncState] = useState<SubmissionSyncState>({
+    status: "idle",
+    lastSynced: null,
+    pendingCount: 0,
+    error: null,
+  });
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const applyActiveMeta = useCallback(async (nextMeta: PageMetaResult) => {
+    setPageMeta(nextMeta);
+    const nextSlug = nextMeta.slug ?? null;
+    if (nextSlug !== prevSlugRef.current) {
+      prevSlugRef.current = nextSlug;
+      setManualSlug(nextSlug ?? "");
+      setResolvedProblem(null);
+      setMentorSessionId(null);
+      setHintTurn(null);
+      setAnalysisResult(null);
+      setReadinessResult(null);
+      setActionError(null);
+      setExtractStatus(null);
+      setManualCode("");
+      if (nextSlug) {
+        const savedLevel = await loadHintLevel(nextSlug);
+        setHintLevel(savedLevel ?? 1);
+      } else {
+        setHintLevel(1);
+      }
+    }
+  }, []);
+
+  const refreshActiveTab = useCallback(async () => {
+    const meta = await fetchActiveTabMeta();
+    await applyActiveMeta(meta);
+  }, [applyActiveMeta]);
+
+  useEffect(() => {
+    (async () => {
+      const [cfg, storedSess] = await Promise.all([loadExtensionConfig(), loadStoredSession()]);
+      setConfig(cfg);
+      setSession(storedSess);
+      await refreshActiveTab();
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          const resp = (await chrome.runtime.sendMessage({
+            type: "TRACKWISE_SW_GET_SYNC_STATE",
+          })) as { ok?: boolean; state?: SubmissionSyncState };
+          if (resp?.ok && resp.state) {
+            setSyncState(resp.state);
+          }
+        } catch {
+          // Ignore when outside SW context
+        }
+      }
+    })();
+
+    const handleRuntimeMessage = (message: unknown) => {
+      if (!message || typeof message !== "object") return;
+      const msg = message as {
+        type?: string;
+        meta?: PageMetaResult;
+        state?: SubmissionSyncState;
+      };
+      if (msg.type === "TRACKWISE_SP_ACTIVE_TAB_UPDATED" && msg.meta) {
+        void applyActiveMeta(msg.meta);
+      }
+      if (msg.type === "TRACKWISE_SP_SUBMISSION_SYNCED" && msg.state) {
+        setSyncState(msg.state);
+      }
+    };
+
+    const handleWindowFocus = () => {
+      void refreshActiveTab();
+    };
+
+    if (typeof chrome !== "undefined" && chrome.runtime?.onMessage?.addListener) {
+      chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+    }
+    window.addEventListener("focus", handleWindowFocus);
+    return () => {
+      if (typeof chrome !== "undefined" && chrome.runtime?.onMessage?.removeListener) {
+        chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+      }
+      window.removeEventListener("focus", handleWindowFocus);
+    };
+  }, [applyActiveMeta, refreshActiveTab]);
+
+  async function requireProblem(accessToken: string): Promise<ProblemDetail> {
+    const slug = (pageMeta.slug || manualSlug).trim().toLowerCase();
+    if (!slug) {
+      throw new Error("Open a LeetCode problem or enter a problem slug (e.g. two-sum).");
+    }
+    if (resolvedProblem && resolvedProblem.slug === slug) {
+      return resolvedProblem;
+    }
+    setResolveBusy(true);
+    try {
+      const prob = await resolveProblemBySlug(config.apiBaseUrl, accessToken, slug, pageMeta.title);
+      setResolvedProblem(prob);
+      return prob;
+    } finally {
+      setResolveBusy(false);
+    }
+  }
+
+  function formatExtractFailure(reason: string | undefined): string {
+    switch (reason) {
+      case "editor_model_not_ready":
+        return "LeetCode editor is still initializing — wait a moment or paste your solution below.";
+      case "unsupported_tab":
+      case "unsupported_origin":
+        return "Open a LeetCode problem tab (leetcode.com/problems/...) or paste your solution below.";
+      case "editor_empty":
+        return "Editor buffer is empty — write or paste your solution below.";
+      default:
+        return "Could not detect an active editor automatically — paste your solution below.";
+    }
+  }
+
+  async function resolveExplicitSourceCode(): Promise<{ code: string; language: string }> {
+    const extracted = await extractCodeOnExplicitAction();
+    if (extracted.ok && extracted.code.trim()) {
+      setManualCode(extracted.code);
+      setEditorLanguage(extracted.language);
+      setExtractStatus(
+        `Read ${extracted.code.length} chars (${extracted.language}) from LeetCode editor.`,
+      );
+      return { code: extracted.code, language: extracted.language };
+    }
+    if (manualCode.trim()) {
+      setExtractStatus("Using manual code buffer.");
+      return { code: manualCode, language: editorLanguage };
+    }
+    const msg = formatExtractFailure(extracted.reason);
+    setExtractStatus(msg);
+    throw new Error(msg);
+  }
+
+  async function handleReadEditorClick() {
+    setActionError(null);
+    const extracted = await extractCodeOnExplicitAction();
+    if (extracted.ok && extracted.code.trim()) {
+      setManualCode(extracted.code);
+      setEditorLanguage(extracted.language);
+      setExtractStatus(`Loaded ${extracted.code.length} chars (${extracted.language}).`);
+    } else {
+      setExtractStatus(formatExtractFailure(extracted.reason));
+    }
+  }
+
+  async function handleSignInSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const sess =
+        authMode === "pairing"
+          ? await claimPairingCode(config, pairingInput)
+          : await signInWithEmailPassword(config, emailInput, passwordInput);
+      setSession(sess);
+      setPairingInput("");
+      setPasswordInput("");
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          const retryResp = (await chrome.runtime.sendMessage({
+            type: "TRACKWISE_SW_RETRY_SUBMISSIONS",
+          })) as { ok?: boolean; state?: SubmissionSyncState };
+          if (retryResp?.ok && retryResp.state) {
+            setSyncState(retryResp.state);
+          }
+        } catch {
+          // Safe ignore outside SW
+        }
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Sign in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    try {
+      const saved = await saveExtensionConfig(config);
+      setConfig(saved);
+      setShowSettings(false);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Invalid configuration.");
+    }
+  }
+
+  async function handleSignOut() {
+    await signOutExtension();
+    setSession(null);
+    setHintTurn(null);
+    setAnalysisResult(null);
+    setReadinessResult(null);
+  }
+
+  async function handleActionError(err: unknown) {
+    if (err instanceof ExtensionApiError && err.status === 401) {
+      await signOutExtension();
+      setSession(null);
+      setActionError("Session expired. Sign in again.");
+      return;
+    }
+    setActionError(err instanceof Error ? err.message : "Request failed.");
+  }
+
+  async function handleGetHint(opts: { advanceLevel: boolean; startNewSession?: boolean }) {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const token = await getValidAccessToken(config);
+      if (!token) throw new Error("Sign in required.");
+      const prob = await requireProblem(token);
+
+      let turn: MentorTurnResponse;
+      if (includeCodeForHint) {
+        const { code, language } = await resolveExplicitSourceCode();
+        turn = await requestMentorCodeReview(config.apiBaseUrl, token, {
+          problemId: prob.id,
+          sessionId: opts.startNewSession ? null : mentorSessionId,
+          sourceCode: code,
+          language,
+          outcome: submissionOutcome,
+          question: hintQuestion,
+          advanceLevel: opts.advanceLevel,
+          startNewSession: opts.startNewSession,
+        });
+      } else {
+        turn = await requestMentorHint(config.apiBaseUrl, token, {
+          problemId: prob.id,
+          sessionId: opts.startNewSession ? null : mentorSessionId,
+          question: hintQuestion,
+          advanceLevel: opts.advanceLevel,
+          startNewSession: opts.startNewSession,
+        });
+      }
+      setHintTurn(turn);
+      setMentorSessionId(turn.session_id);
+      setHintLevel(turn.hint_level);
+      await persistHintLevel(prob.slug, turn.hint_level);
+    } catch (err) {
+      await handleActionError(err);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleAnalyseCode() {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const token = await getValidAccessToken(config);
+      if (!token) throw new Error("Sign in required.");
+      const prob = await requireProblem(token);
+      const { code, language } = await resolveExplicitSourceCode();
+      const matchingSynced =
+        syncState.lastSynced && syncState.lastSynced.problemSlug === prob.slug
+          ? syncState.lastSynced
+          : null;
+      logSyncStage("analysis_triggered", {
+        problemSlug: prob.slug,
+        language,
+        existingSubmissionId: matchingSynced?.submissionId ?? null,
+      });
+      const analysis = await analyseExtensionCode(config.apiBaseUrl, token, {
+        problemId: prob.id,
+        language,
+        outcome: submissionOutcome,
+        sourceCode: code,
+        existingSubmissionId: matchingSynced?.submissionId ?? null,
+        externalSubmissionId: matchingSynced?.externalSubmissionId ?? null,
+      });
+      setAnalysisResult(analysis);
+    } catch (err) {
+      await handleActionError(err);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleSyncLatestSubmission() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    setSyncBusy(true);
+    setActionError(null);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_SYNC_LATEST_SUBMISSION",
+      })) as { ok?: boolean; state?: SubmissionSyncState; error?: string };
+      if (resp?.ok && resp.state) {
+        setSyncState(resp.state);
+      } else if (resp?.error) {
+        setSyncState((prev) => ({ ...prev, status: "error", error: resp.error ?? null }));
+      }
+    } catch (err) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: "error",
+        error: err instanceof Error ? err.message : "Failed to fetch submission.",
+      }));
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleSync30Days() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    setSyncBusy(true);
+    setActionError(null);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_SYNC_30D_SUBMISSIONS",
+      })) as {
+        ok?: boolean;
+        state?: SubmissionSyncState;
+        importedCount?: number;
+        duplicateCount?: number;
+        error?: string;
+      };
+      if (resp?.ok && resp.state) {
+        setSyncState(resp.state);
+        setExtractStatus(
+          `30-day sync complete: ${resp.importedCount ?? 0} new, ${resp.duplicateCount ?? 0} already saved.`,
+        );
+      } else if (resp?.error) {
+        setSyncState((prev) => ({ ...prev, status: "error", error: resp.error ?? null }));
+      }
+    } catch (err) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: "error",
+        error: err instanceof Error ? err.message : "30-day sync failed.",
+      }));
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleRetryPendingSync() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    setSyncBusy(true);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: "TRACKWISE_SW_RETRY_SUBMISSIONS",
+      })) as { ok?: boolean; state?: SubmissionSyncState };
+      if (resp?.ok && resp.state) {
+        setSyncState(resp.state);
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleExplainApproach(e: React.FormEvent) {
+    e.preventDefault();
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const token = await getValidAccessToken(config);
+      if (!token) throw new Error("Sign in required.");
+      const prob = await requireProblem(token);
+      let code: string | undefined;
+      let language: string | undefined;
+      if (includeCodeForExplain) {
+        const extracted = await resolveExplicitSourceCode();
+        code = extracted.code;
+        language = extracted.language;
+      }
+      const res = await submitExtensionExplanation(config.apiBaseUrl, token, {
+        problemId: prob.id,
+        approachSummary,
+        correctnessInvariant,
+        timeComplexity,
+        spaceComplexity,
+        edgeCases: edgeCasesText
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
+        communicationNotes: commNotes,
+        sourceCode: code,
+        language,
+        consentConfirmed: includeCodeForExplain,
+      });
+      setReadinessResult(res);
+    } catch (err) {
+      await handleActionError(err);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  const extId = typeof chrome !== "undefined" && chrome.runtime?.id ? chrome.runtime.id : "local";
+
+  return (
+    <div className="sp-root">
+      <header className="sp-header">
+        <div className="sp-brand">
+          <Code size={18} weight="bold" aria-hidden="true" />
+          <span>Trackwise</span>
+        </div>
+        <div className="sp-row">
+          <button
+            type="button"
+            className="sp-btn sp-btn-secondary"
+            aria-label="Extension settings"
+            onClick={() => setShowSettings((prev) => !prev)}
+          >
+            <GearSix size={15} aria-hidden="true" />
+          </button>
+          {session ? (
+            <button
+              type="button"
+              className="sp-btn sp-btn-secondary"
+              aria-label="Sign out"
+              onClick={handleSignOut}
+            >
+              <SignOut size={15} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {showSettings ? (
+        <form onSubmit={handleSaveConfig} className="sp-card">
+          <strong>Connection settings</strong>
+          <div>
+            <label htmlFor="cfg-api" className="sp-label">
+              Backend API URL
+            </label>
+            <input
+              id="cfg-api"
+              className="sp-input sp-mono"
+              value={config.apiBaseUrl}
+              onChange={(e) => setConfig({ ...config, apiBaseUrl: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="cfg-sb-url" className="sp-label">
+              Supabase URL (for email/password sign-in)
+            </label>
+            <input
+              id="cfg-sb-url"
+              className="sp-input sp-mono"
+              value={config.supabaseUrl}
+              onChange={(e) => setConfig({ ...config, supabaseUrl: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="cfg-sb-key" className="sp-label">
+              Supabase Publishable Key
+            </label>
+            <input
+              id="cfg-sb-key"
+              className="sp-input sp-mono"
+              value={config.supabasePublishableKey}
+              onChange={(e) => setConfig({ ...config, supabasePublishableKey: e.target.value })}
+            />
+          </div>
+          <p className="sp-muted sp-mono">Extension ID: {extId}</p>
+          <button type="submit" className="sp-btn sp-btn-primary">
+            Save configuration
+          </button>
+        </form>
+      ) : null}
+
+      {!session ? (
+        <section className="sp-card" aria-label="Authentication">
+          <div className="sp-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === "pairing"}
+              className="sp-tab"
+              onClick={() => setAuthMode("pairing")}
+            >
+              Pairing code
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === "password"}
+              className="sp-tab"
+              onClick={() => setAuthMode("password")}
+            >
+              Email &amp; Password
+            </button>
+            <span className="sp-tab" aria-hidden="true">
+              MV3 Zero-Secret
+            </span>
+          </div>
+
+          <form onSubmit={handleSignInSubmit} className="sp-card" style={{ border: 0, padding: 0 }}>
+            {authMode === "pairing" ? (
+              <div>
+                <label htmlFor="pairing-code" className="sp-label">
+                  One-time code from Web Settings
+                </label>
+                <input
+                  id="pairing-code"
+                  type="text"
+                  className="sp-input sp-mono"
+                  value={pairingInput}
+                  onChange={(e) => setPairingInput(e.target.value)}
+                  placeholder="Paste code from Trackwise /settings"
+                  required
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="auth-email" className="sp-label">
+                    Email
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    className="sp-input"
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="auth-pass" className="sp-label">
+                    Password
+                  </label>
+                  <input
+                    id="auth-pass"
+                    type="password"
+                    className="sp-input"
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    required
+                  />
+                </div>
+              </>
+            )}
+
+            {authError ? (
+              <div role="alert" className="sp-banner sp-banner-err">
+                {authError}
+              </div>
+            ) : null}
+
+            <button type="submit" disabled={authBusy} className="sp-btn sp-btn-primary">
+              <Key size={15} aria-hidden="true" />
+              <span>{authBusy ? "Connecting..." : "Connect account"}</span>
+            </button>
+          </form>
+        </section>
+      ) : (
+        <>
+          <section className="sp-card" aria-label="Detected problem">
+            <div className="sp-row">
+              <div>
+                <strong>{pageMeta.title ?? "No active LeetCode problem"}</strong>
+                <div className="sp-muted sp-mono">
+                  {pageMeta.slug ? `slug: ${pageMeta.slug}` : "Enter slug manually if needed"}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={refreshActiveTab}
+                className="sp-btn sp-btn-secondary"
+                aria-label="Refresh active tab"
+              >
+                <ArrowClockwise size={14} aria-hidden="true" />
+              </button>
+            </div>
+            {!pageMeta.slug ? (
+              <input
+                aria-label="Problem slug fallback"
+                className="sp-input sp-mono"
+                value={manualSlug}
+                onChange={(e) => setManualSlug(e.target.value)}
+                placeholder="e.g. two-sum"
+              />
+            ) : null}
+
+            <div
+              className="sp-row"
+              style={{ borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "12px" }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <strong>Submission sync: </strong>
+                <span className="sp-muted">
+                  {syncState.status === "syncing"
+                    ? "Saving..."
+                    : syncState.lastSynced
+                      ? `${syncState.lastSynced.outcome} (${syncState.lastSynced.language})${syncState.status === "duplicate" ? " · already saved" : ""}`
+                      : "Waiting for LeetCode Submit"}
+                </span>
+                {syncState.pendingCount > 0 ? (
+                  <div className="sp-muted">
+                    {syncState.pendingCount} submission(s) waiting to retry
+                  </div>
+                ) : null}
+                {syncState.error ? (
+                  <div role="alert" style={{ color: "var(--danger)", marginTop: "2px" }}>
+                    {syncState.error}
+                  </div>
+                ) : null}
+              </div>
+              <div className="sp-row" style={{ gap: "6px" }}>
+                {syncState.pendingCount > 0 ? (
+                  <button
+                    type="button"
+                    disabled={syncBusy}
+                    onClick={handleRetryPendingSync}
+                    className="sp-btn sp-btn-secondary"
+                  >
+                    Retry
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={syncBusy || !pageMeta.supported}
+                  onClick={handleSyncLatestSubmission}
+                  className="sp-btn sp-btn-secondary"
+                  title="Fetch latest verdict from the open LeetCode problem tab"
+                >
+                  {syncBusy ? "Syncing..." : "Sync latest"}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncBusy || !pageMeta.supported}
+                  onClick={handleSync30Days}
+                  className="sp-btn sp-btn-secondary"
+                  title="Import past 30 days of submissions from your signed-in LeetCode tab"
+                >
+                  Sync 30d
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <div className="sp-tabs" role="tablist" aria-label="Companion actions">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "hint"}
+              className="sp-tab"
+              onClick={() => setActiveTab("hint")}
+            >
+              Get Hint
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "analyse"}
+              className="sp-tab"
+              onClick={() => setActiveTab("analyse")}
+            >
+              Analyse Code
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "explain"}
+              className="sp-tab"
+              onClick={() => setActiveTab("explain")}
+            >
+              Explain
+            </button>
+          </div>
+
+          {actionError ? (
+            <div role="alert" className="sp-banner sp-banner-err">
+              {actionError}
+            </div>
+          ) : null}
+
+          {activeTab === "hint" ? (
+            <section className="sp-card" aria-label="Progressive hints">
+              <div className="sp-row">
+                <strong>Progressive Mentor</strong>
+                <span className="sp-mono">Level {hintLevel} / 5</span>
+              </div>
+              <div>
+                <label htmlFor="mentor-q" className="sp-label">
+                  Where are you stuck? (optional)
+                </label>
+                <textarea
+                  id="mentor-q"
+                  rows={2}
+                  className="sp-textarea"
+                  value={hintQuestion}
+                  onChange={(e) => setHintQuestion(e.target.value)}
+                  placeholder="Describe your blocker without asking for full code..."
+                />
+              </div>
+
+              <details className="sp-details">
+                <summary>Include editor code (optional)</summary>
+                <div className="sp-details-body">
+                  <label style={{ display: "flex", gap: "6px", fontSize: "12px" }}>
+                    <input
+                      type="checkbox"
+                      checked={includeCodeForHint}
+                      onChange={(e) => setIncludeCodeForHint(e.target.checked)}
+                    />
+                    <span>Send editor code for review &amp; pattern tracking (not stored)</span>
+                  </label>
+                  {includeCodeForHint ? (
+                    <>
+                      <select
+                        aria-label="Review attempt outcome"
+                        className="sp-select"
+                        value={submissionOutcome}
+                        onChange={(e) => setSubmissionOutcome(e.target.value)}
+                      >
+                        <option value="Wrong Answer">Wrong Answer</option>
+                        <option value="Accepted">Accepted</option>
+                        <option value="Time Limit Exceeded">TLE</option>
+                        <option value="Unknown">In progress</option>
+                      </select>
+                      <textarea
+                        aria-label="Manual code fallback"
+                        rows={4}
+                        className="sp-textarea mono"
+                        value={manualCode}
+                        onChange={(e) => setManualCode(e.target.value)}
+                        placeholder="Captured on click, or paste fallback code..."
+                      />
+                    </>
+                  ) : null}
+                </div>
+              </details>
+
+              <div className="sp-row">
+                <button
+                  type="button"
+                  disabled={actionBusy || resolveBusy}
+                  onClick={() => handleGetHint({ advanceLevel: true })}
+                  className="sp-btn sp-btn-primary"
+                  style={{ flex: 1 }}
+                >
+                  <Lightbulb size={15} aria-hidden="true" />
+                  <span>{hintTurn ? "Next Hint" : "Get Hint"}</span>
+                </button>
+                {hintTurn ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleGetHint({ advanceLevel: false })}
+                    className="sp-btn sp-btn-secondary"
+                  >
+                    Clarify
+                  </button>
+                ) : null}
+              </div>
+
+              {hintTurn ? (
+                <div aria-live="polite" className="sp-card">
+                  <div className="sp-row">
+                    <strong>{hintTurn.summary}</strong>
+                    <span className="sp-mono">L{hintTurn.hint_level}</span>
+                  </div>
+                  {renderConciseHint(hintTurn.hint)}
+                  <p className="sp-muted" style={{ margin: 0 }}>
+                    Next check: {hintTurn.next_step_question}
+                  </p>
+                  {hintTurn.evidence.length > 0 ? (
+                    <details className="sp-details">
+                      <summary>Supporting evidence ({hintTurn.evidence.length})</summary>
+                      <div className="sp-details-body">
+                        {hintTurn.evidence.map((ev) => (
+                          <div key={`${ev.source_type}-${ev.source_id}`} className="sp-evidence-item">
+                            <strong>{ev.label}</strong>
+                            <div className="sp-muted">{ev.excerpt}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                  {hintTurn.uncertainties.length > 0 ? (
+                    <div className="sp-banner sp-banner-warn">
+                      Uncertainty: {hintTurn.uncertainties[0]}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {activeTab === "analyse" ? (
+            <section className="sp-card" aria-label="Transient code analysis">
+              <div className="sp-row">
+                <button
+                  type="button"
+                  onClick={handleReadEditorClick}
+                  className="sp-btn sp-btn-secondary"
+                >
+                  Read LeetCode editor
+                </button>
+                <select
+                  aria-label="Attempt outcome"
+                  className="sp-select"
+                  style={{ width: "auto" }}
+                  value={submissionOutcome}
+                  onChange={(e) => setSubmissionOutcome(e.target.value)}
+                >
+                  <option value="Wrong Answer">Wrong Answer</option>
+                  <option value="Accepted">Accepted</option>
+                  <option value="Time Limit Exceeded">TLE</option>
+                  <option value="Unknown">In progress</option>
+                </select>
+              </div>
+              {extractStatus ? <p className="sp-muted">{extractStatus}</p> : null}
+              <details className="sp-details">
+                <summary>Paste code manually (fallback)</summary>
+                <div className="sp-details-body">
+                  <textarea
+                    aria-label="Source code for transient analysis"
+                    rows={5}
+                    className="sp-textarea mono"
+                    value={manualCode}
+                    onChange={(e) => setManualCode(e.target.value)}
+                    placeholder="Optional fallback when editor access is unavailable..."
+                  />
+                </div>
+              </details>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleAnalyseCode}
+                className="sp-btn sp-btn-primary"
+              >
+                <Code size={15} aria-hidden="true" />
+                <span>{actionBusy ? "Analysing..." : "Analyse Code"}</span>
+              </button>
+
+              {analysisResult ? (
+                <div aria-live="polite" className="sp-card">
+                  <div className="sp-row sp-mono">
+                    <span>{analysisResult.parse_status}</span>
+                    <span>
+                      {analysisResult.line_count} lines · loop depth{" "}
+                      {analysisResult.features.max_loop_depth}
+                    </span>
+                  </div>
+                  {analysisResult.findings.length === 0 ? (
+                    <p className="sp-muted">No deterministic risk patterns flagged.</p>
+                  ) : (
+                    analysisResult.findings.map((f) => (
+                      <div key={f.finding_key} className="sp-card">
+                        <strong className="sp-mono">{f.pattern_code}</strong>
+                        <div>Observed: {f.observed_evidence}</div>
+                        <div className="sp-muted">Risk: {f.inferred_risk}</div>
+                        <div className="sp-muted">Uncertainty: {f.uncertainty_note}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {activeTab === "explain" ? (
+            <form onSubmit={handleExplainApproach} className="sp-card">
+              <strong>Explain My Approach</strong>
+              <textarea
+                aria-label="Approach summary"
+                rows={2}
+                className="sp-textarea"
+                value={approachSummary}
+                onChange={(e) => setApproachSummary(e.target.value)}
+                placeholder="Why does this data structure / pattern fit?"
+              />
+              <div className="sp-row">
+                <input
+                  aria-label="Time complexity"
+                  className="sp-input sp-mono"
+                  value={timeComplexity}
+                  onChange={(e) => setTimeComplexity(e.target.value)}
+                  placeholder="Time O(...)"
+                />
+                <input
+                  aria-label="Space complexity"
+                  className="sp-input sp-mono"
+                  value={spaceComplexity}
+                  onChange={(e) => setSpaceComplexity(e.target.value)}
+                  placeholder="Space O(...)"
+                />
+              </div>
+              <input
+                aria-label="Edge cases"
+                className="sp-input"
+                value={edgeCasesText}
+                onChange={(e) => setEdgeCasesText(e.target.value)}
+                placeholder="Edge cases (comma-separated)"
+              />
+              <details className="sp-details">
+                <summary>More details &amp; optional code check</summary>
+                <div className="sp-details-body">
+                  <textarea
+                    aria-label="Correctness invariant"
+                    rows={2}
+                    className="sp-textarea"
+                    value={correctnessInvariant}
+                    onChange={(e) => setCorrectnessInvariant(e.target.value)}
+                    placeholder="What loop invariant or base case holds?"
+                  />
+                  <textarea
+                    aria-label="Walkthrough notes"
+                    rows={2}
+                    className="sp-textarea"
+                    value={commNotes}
+                    onChange={(e) => setCommNotes(e.target.value)}
+                    placeholder="Communication sequence..."
+                  />
+                  <label style={{ display: "flex", gap: "6px", fontSize: "12px" }}>
+                    <input
+                      type="checkbox"
+                      checked={includeCodeForExplain}
+                      onChange={(e) => setIncludeCodeForExplain(e.target.checked)}
+                    />
+                    <span>Include transient code for readability check (never stored)</span>
+                  </label>
+                </div>
+              </details>
+              <button type="submit" disabled={actionBusy} className="sp-btn sp-btn-primary">
+                <Target size={15} aria-hidden="true" />
+                <span>{actionBusy ? "Assessing..." : "Explain My Approach"}</span>
+              </button>
+
+              {readinessResult ? (
+                <div aria-live="polite" className="sp-card">
+                  <div className="sp-mono">
+                    Ready {readinessResult.ready_count} · Developing{" "}
+                    {readinessResult.developing_count} · Needs work{" "}
+                    {readinessResult.needs_work_count}
+                  </div>
+                  {readinessResult.dimensions
+                    .filter((d) => d.status !== "insufficient_evidence")
+                    .slice(0, 4)
+                    .map((d) => (
+                      <div key={d.dimension} style={{ borderTop: "1px solid var(--border)", paddingTop: "6px" }}>
+                        <strong>
+                          {d.label} ({d.status})
+                        </strong>
+                        <div className="sp-muted">{d.recommended_next_action}</div>
+                      </div>
+                    ))}
+                </div>
+              ) : null}
+            </form>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}

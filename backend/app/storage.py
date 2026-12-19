@@ -19,6 +19,8 @@ from app.analysis.types import AnalysisArtifact, FeedbackTargetType
 from app.auth import AuthenticatedUser
 from app.config import Settings, is_configured
 from app.schemas import (
+    AccountDeleteResponse,
+    AccountExportResponse,
     ActionType,
     AnalyticsDailyPoint,
     AnalyticsResponse,
@@ -27,6 +29,8 @@ from app.schemas import (
     ConceptSummary,
     DetectedMistakeResponse,
     Difficulty,
+    ExtensionPairingClaimResponse,
+    ExtensionPairingCreateResponse,
     FeedbackCreateRequest,
     FeedbackResponse,
     HybridRetrievedChunk,
@@ -50,6 +54,8 @@ from app.schemas import (
     ProblemSummary,
     ProfileResponse,
     ProfileUpdate,
+    ReadinessAssessmentRecord,
+    ReadinessSourceTrigger,
     RecommendationResponse,
     RecommendationStatus,
     SubmissionAnalysisResponse,
@@ -75,6 +81,8 @@ class TrackwiseStore(Protocol):
         concept_key: str | None,
         limit: int,
         offset: int,
+        slug: str | None = None,
+        status_filter: ProblemStatus | None = None,
     ) -> tuple[list[ProblemSummary], int]: ...
     async def get_problem(self, user: AuthenticatedUser, problem_id: UUID) -> ProblemDetail: ...
     async def resolve_or_create_problem(
@@ -182,7 +190,7 @@ class TrackwiseStore(Protocol):
         cursor: str | None,
         status_value: str,
         last_error: str | None,
-        last_synced_at: datetime | None,
+        last_synced_at: datetime | str | None,
     ) -> dict[str, Any]: ...
     async def list_topic_tag_mappings(
         self, user: AuthenticatedUser, *, provider: str = "leetcode"
@@ -375,6 +383,47 @@ class TrackwiseStore(Protocol):
         self, user: AuthenticatedUser, since: datetime
     ) -> int: ...
     async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int: ...
+    async def list_readiness_assessments(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None = None,
+        limit: int = 20,
+    ) -> list[ReadinessAssessmentRecord]: ...
+    async def create_readiness_assessment(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None,
+        submission_id: UUID | None,
+        assessment_scope: str,
+        source_trigger: ReadinessSourceTrigger,
+        rubric_version: str,
+        dimension_scores: dict[str, dict[str, Any]],
+        explanation_summary: dict[str, Any],
+        strengths: list[str],
+        gaps: list[str],
+        recommended_actions: list[str],
+        disclaimer: str,
+    ) -> ReadinessAssessmentRecord: ...
+    async def create_extension_pairing_code(
+        self,
+        user: AuthenticatedUser,
+        *,
+        code_id_hash: str,
+        encrypted_session: str,
+        iv: str,
+        expires_at: datetime,
+    ) -> ExtensionPairingCreateResponse: ...
+    async def claim_extension_pairing_code(
+        self, *, code_id_hash: str
+    ) -> ExtensionPairingClaimResponse | None: ...
+    async def export_user_learning_history(
+        self, user: AuthenticatedUser
+    ) -> AccountExportResponse: ...
+    async def delete_user_account_data(
+        self, user: AuthenticatedUser, *, mode: str
+    ) -> AccountDeleteResponse: ...
 
 
 class SupabaseStore:
@@ -395,6 +444,7 @@ class SupabaseStore:
                 detail="Supabase URL and publishable key must be configured.",
             )
         self._rest_url = f"{settings.supabase_url.rstrip('/')}/rest/v1"
+        self._auth_admin_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/admin"
         self._publishable_key = settings.supabase_publishable_key
         self._service_role_key = settings.supabase_service_role_key
         self._transport = transport
@@ -512,6 +562,8 @@ class SupabaseStore:
         concept_key: str | None,
         limit: int,
         offset: int,
+        slug: str | None = None,
+        status_filter: ProblemStatus | None = None,
     ) -> tuple[list[ProblemSummary], int]:
         problem_select = (
             "id,provider,external_id,slug,title,difficulty,external_url,"
@@ -521,16 +573,20 @@ class SupabaseStore:
             problem_select = (
                 f"{problem_select},filter_pc:problem_concepts!inner(concepts!inner(key))"
             )
+        fetch_limit = 500 if status_filter is not None else limit
+        fetch_offset = 0 if status_filter is not None else offset
         params: dict[str, str] = {
             "select": problem_select,
             "order": "title.asc",
-            "limit": str(limit),
-            "offset": str(offset),
+            "limit": str(fetch_limit),
+            "offset": str(fetch_offset),
         }
         if difficulty:
             params["difficulty"] = f"eq.{difficulty.value}"
         if concept_key:
             params["filter_pc.concepts.key"] = f"eq.{concept_key}"
+        if slug:
+            params["slug"] = f"eq.{slug.strip().lower()}"
         if query:
             safe_q = query.replace(",", " ").strip()
             if safe_q:
@@ -575,6 +631,9 @@ class SupabaseStore:
                     user_status=status_map.get(row["id"], ProblemStatus.NEW),
                 )
             )
+        if status_filter is not None:
+            matched = [item for item in items if item.user_status == status_filter]
+            return matched[offset : offset + limit], len(matched)
         total = len(items)
         content_range = resp.headers.get("content-range", "")
         if "/" in content_range:
@@ -690,6 +749,11 @@ class SupabaseStore:
 
             # Upsert canonical problem record via server service role if unknown slug imported
             clean_title = title or problem_slug.replace("-", " ").title()
+            external_url = (
+                f"https://leetcode.com/problems/{problem_slug}/"
+                if provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+                else None
+            )
             upsert_resp = await client.post(
                 f"{self._rest_url}/problems",
                 headers=self._service_headers(
@@ -702,6 +766,7 @@ class SupabaseStore:
                     "slug": problem_slug,
                     "title": clean_title,
                     "difficulty": difficulty.value,
+                    "external_url": external_url,
                     "metadata": {"source": "import_resolved"},
                 },
             )
@@ -754,6 +819,21 @@ class SupabaseStore:
                     "metadata": metadata,
                 },
             )
+            if resp.status_code == 409 and external_submission_id:
+                existing = await client.get(
+                    f"{self._rest_url}/submissions",
+                    headers=self._user_headers(user),
+                    params={
+                        "user_id": f"eq.{user.user_id}",
+                        "provider": f"eq.{provider}",
+                        "external_submission_id": f"eq.{external_submission_id}",
+                        "select": "*",
+                    },
+                )
+                self._raise_for_supabase(existing)
+                existing_rows = existing.json()
+                if existing_rows:
+                    return SubmissionResponse(**existing_rows[0], deduplicated=True)
             self._raise_for_supabase(resp)
             return SubmissionResponse(**resp.json()[0], deduplicated=False)
 
@@ -935,8 +1015,14 @@ class SupabaseStore:
         cursor: str | None,
         status_value: str,
         last_error: str | None,
-        last_synced_at: datetime | None,
+        last_synced_at: datetime | str | None,
     ) -> dict[str, Any]:
+        if isinstance(last_synced_at, datetime):
+            formatted_last_synced: str | None = last_synced_at.astimezone(UTC).isoformat()
+        elif isinstance(last_synced_at, str) and last_synced_at.strip():
+            formatted_last_synced = last_synced_at.strip()
+        else:
+            formatted_last_synced = None
         async with self._client() as client:
             resp = await client.post(
                 f"{self._rest_url}/sync_state",
@@ -951,9 +1037,7 @@ class SupabaseStore:
                     "cursor": cursor,
                     "status": status_value,
                     "last_error": last_error,
-                    "last_synced_at": (
-                        last_synced_at.astimezone(UTC).isoformat() if last_synced_at else None
-                    ),
+                    "last_synced_at": formatted_last_synced,
                 },
             )
             self._raise_for_supabase(resp)
@@ -2259,6 +2343,268 @@ class SupabaseStore:
         mentor_calls = await self.count_user_mentor_calls_since(user, since)
         return llm_calls + mentor_calls
 
+    async def list_readiness_assessments(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None = None,
+        limit: int = 20,
+    ) -> list[ReadinessAssessmentRecord]:
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.user_id}",
+            "order": "created_at.desc",
+            "limit": str(limit),
+            "select": "*",
+        }
+        if problem_id is not None:
+            params["problem_id"] = f"eq.{problem_id}"
+        async with self._client() as client:
+            resp = await client.get(
+                f"{self._rest_url}/readiness_assessments",
+                headers=self._user_headers(user),
+                params=params,
+            )
+            self._raise_for_supabase(resp)
+            return [_row_to_readiness_assessment(r) for r in resp.json()]
+
+    async def create_readiness_assessment(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None,
+        submission_id: UUID | None,
+        assessment_scope: str,
+        source_trigger: ReadinessSourceTrigger,
+        rubric_version: str,
+        dimension_scores: dict[str, dict[str, Any]],
+        explanation_summary: dict[str, Any],
+        strengths: list[str],
+        gaps: list[str],
+        recommended_actions: list[str],
+        disclaimer: str,
+    ) -> ReadinessAssessmentRecord:
+        payload = {
+            "user_id": str(user.user_id),
+            "problem_id": str(problem_id) if problem_id else None,
+            "submission_id": str(submission_id) if submission_id else None,
+            "assessment_scope": assessment_scope,
+            "source_trigger": source_trigger.value,
+            "rubric_version": rubric_version,
+            "dimension_scores": dimension_scores,
+            "explanation_summary": explanation_summary,
+            "strengths": strengths,
+            "gaps": gaps,
+            "recommended_actions": recommended_actions,
+            "disclaimer": disclaimer,
+        }
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/readiness_assessments",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                json=payload,
+            )
+            self._raise_for_supabase(resp)
+            return _row_to_readiness_assessment(resp.json()[0])
+
+    async def create_extension_pairing_code(
+        self,
+        user: AuthenticatedUser,
+        *,
+        code_id_hash: str,
+        encrypted_session: str,
+        iv: str,
+        expires_at: datetime,
+    ) -> ExtensionPairingCreateResponse:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/extension_pairing_codes",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                json={
+                    "user_id": str(user.user_id),
+                    "code_id_hash": code_id_hash,
+                    "encrypted_session": encrypted_session,
+                    "iv": iv,
+                    "expires_at": expires_at.astimezone(UTC).isoformat(),
+                },
+            )
+            self._raise_for_supabase(resp)
+            row = resp.json()[0]
+            return ExtensionPairingCreateResponse(
+                id=UUID(str(row["id"])),
+                expires_at=_as_datetime(row["expires_at"]),
+            )
+
+    async def claim_extension_pairing_code(
+        self, *, code_id_hash: str
+    ) -> ExtensionPairingClaimResponse | None:
+        if not is_configured(self._service_role_key):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="One-time extension pairing requires SUPABASE_SERVICE_ROLE_KEY.",
+            )
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/claim_extension_pairing_code",
+                headers=self._service_headers(),
+                json={"p_code_id_hash": code_id_hash},
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            if not rows:
+                return None
+            row = rows[0]
+            return ExtensionPairingClaimResponse(
+                encrypted_session=str(row["encrypted_session"]),
+                iv=str(row["iv"]),
+                expires_at=_as_datetime(row["expires_at"]),
+            )
+
+    async def _get_user_rows(
+        self,
+        client: httpx.AsyncClient,
+        user: AuthenticatedUser,
+        table: str,
+        *,
+        order: str | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {"user_id": f"eq.{user.user_id}", "select": "*"}
+        if order:
+            params["order"] = order
+        resp = await client.get(
+            f"{self._rest_url}/{table}",
+            headers=self._user_headers(user),
+            params=params,
+        )
+        self._raise_for_supabase(resp)
+        rows = resp.json()
+        return rows if isinstance(rows, list) else []
+
+    async def export_user_learning_history(self, user: AuthenticatedUser) -> AccountExportResponse:
+        profile = await self.get_or_create_profile(user)
+        submissions, _ = await self.list_submissions(user, problem_id=None, limit=1000, offset=0)
+        mistakes = await self.list_detected_mistakes(user)
+        practice_events, _ = await self.list_practice_events(
+            user, problem_id=None, limit=1000, offset=0
+        )
+        concept_mastery = await self.list_concept_masteries(user)
+        recommendations = await self.list_recommendations(user)
+        sync_states = await self.list_sync_states(user)
+        mentor_sessions, _ = await self.list_mentor_sessions(user, limit=100)
+        readiness_assessments = await self.list_readiness_assessments(user, limit=100)
+
+        async with self._client() as client:
+            prob_status_rows = await self._get_user_rows(client, user, "user_problem_status")
+            analysis_rows = await self._get_user_rows(
+                client, user, "submission_analyses", order="created_at.desc"
+            )
+            history_rows = await self._get_user_rows(
+                client, user, "concept_mastery_history", order="recorded_at.desc"
+            )
+            outcome_rows = await self._get_user_rows(
+                client, user, "recommendation_outcomes", order="recorded_at.desc"
+            )
+            mentor_msg_rows = await self._get_user_rows(
+                client, user, "mentor_messages", order="created_at.asc"
+            )
+            feedback_rows = await self._get_user_rows(
+                client, user, "feedback_labels", order="created_at.desc"
+            )
+
+        return AccountExportResponse(
+            exported_at=datetime.now(UTC),
+            user_id=user.user_id,
+            profile=profile,
+            problem_statuses=prob_status_rows,
+            submissions=submissions,
+            submission_analyses=[_row_to_analysis(r) for r in analysis_rows],
+            detected_mistakes=mistakes,
+            practice_events=practice_events,
+            concept_mastery=concept_mastery,
+            concept_mastery_history=[
+                ConceptMasteryHistoryEntry(
+                    id=UUID(str(r["id"])),
+                    previous_state=MasteryState(r["previous_state"])
+                    if r.get("previous_state")
+                    else None,
+                    new_state=MasteryState(r["new_state"]),
+                    reason=str(r["reason"]),
+                    evidence_refs=[str(x) for x in (r.get("evidence_refs") or [])],
+                    rule_version=str(r["rule_version"]),
+                    trigger_source_type=r.get("trigger_source_type"),
+                    trigger_source_id=UUID(str(r["trigger_source_id"]))
+                    if r.get("trigger_source_id")
+                    else None,
+                    recorded_at=r["recorded_at"],
+                )
+                for r in history_rows
+            ],
+            recommendations=recommendations,
+            recommendation_outcomes=outcome_rows,
+            mentor_sessions=mentor_sessions,
+            mentor_messages=[_row_to_mentor_message(r) for r in mentor_msg_rows],
+            readiness_assessments=readiness_assessments,
+            feedback_labels=[FeedbackResponse(**r) for r in feedback_rows],
+            sync_states=sync_states,
+        )
+
+    async def delete_user_account_data(
+        self, user: AuthenticatedUser, *, mode: str
+    ) -> AccountDeleteResponse:
+        if mode == "full_account" and not is_configured(self._service_role_key):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Full account deletion requires SUPABASE_SERVICE_ROLE_KEY on the server. "
+                    "Use learning_data_only mode to clear your learning history."
+                ),
+            )
+
+        deleted_tables: list[str] = []
+        failed_steps: list[str] = []
+        auth_deleted = False
+
+        async with self._client() as client:
+            for table in _USER_OWNED_DELETE_ORDER:
+                try:
+                    resp = await client.delete(
+                        f"{self._rest_url}/{table}",
+                        headers=self._user_headers(user),
+                        params={"user_id": f"eq.{user.user_id}"},
+                    )
+                    if resp.status_code >= 400:
+                        failed_steps.append(f"{table}:{resp.status_code}")
+                    else:
+                        deleted_tables.append(table)
+                except httpx.HTTPError as exc:
+                    failed_steps.append(f"{table}:{exc.__class__.__name__}")
+
+            if mode == "full_account":
+                try:
+                    auth_resp = await client.delete(
+                        f"{self._auth_admin_url}/users/{user.user_id}",
+                        headers={
+                            "apikey": self._service_role_key,
+                            "Authorization": f"Bearer {self._service_role_key}",
+                        },
+                    )
+                    if auth_resp.status_code in {200, 204, 404}:
+                        auth_deleted = True
+                    else:
+                        failed_steps.append(f"auth_user_delete:{auth_resp.status_code}")
+                except httpx.HTTPError as exc:
+                    failed_steps.append(f"auth_user_delete:{exc.__class__.__name__}")
+
+        limitations = _build_deletion_limitations(mode=mode, auth_deleted=auth_deleted)
+        status_value = "partial_failure" if failed_steps else "completed"
+        return AccountDeleteResponse(
+            status=status_value,
+            mode="full_account" if mode == "full_account" else "learning_data_only",
+            deleted_tables=deleted_tables,
+            failed_steps=failed_steps,
+            auth_deleted=auth_deleted,
+            limitations=limitations,
+        )
+
 
 def _row_to_knowledge_chunk(row: dict[str, Any]) -> KnowledgeChunkResponse:
     return KnowledgeChunkResponse(
@@ -2330,6 +2676,73 @@ def _row_to_mentor_message(row: dict[str, Any]) -> MentorMessageResponse:
         latency_ms=int(row["latency_ms"]) if row.get("latency_ms") is not None else None,
         created_at=row["created_at"],
     )
+
+
+def _row_to_readiness_assessment(row: dict[str, Any]) -> ReadinessAssessmentRecord:
+    return ReadinessAssessmentRecord(
+        id=UUID(str(row["id"])),
+        user_id=UUID(str(row["user_id"])),
+        problem_id=UUID(str(row["problem_id"])) if row.get("problem_id") else None,
+        submission_id=UUID(str(row["submission_id"])) if row.get("submission_id") else None,
+        assessment_scope=(
+            "overall" if row["assessment_scope"] == "overall" else "problem_explanation"
+        ),
+        source_trigger=ReadinessSourceTrigger(row["source_trigger"]),
+        rubric_version=str(row["rubric_version"]),
+        dimension_scores=row.get("dimension_scores")
+        if isinstance(row.get("dimension_scores"), dict)
+        else {},
+        explanation_summary=row.get("explanation_summary")
+        if isinstance(row.get("explanation_summary"), dict)
+        else {},
+        strengths=[str(x) for x in (row.get("strengths") or [])],
+        gaps=[str(x) for x in (row.get("gaps") or [])],
+        recommended_actions=[str(x) for x in (row.get("recommended_actions") or [])],
+        disclaimer=str(row["disclaimer"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+_USER_OWNED_DELETE_ORDER: tuple[str, ...] = (
+    "extension_pairing_codes",
+    "readiness_assessments",
+    "mentor_messages",
+    "mentor_sessions",
+    "knowledge_chunks",
+    "llm_feedback",
+    "recommendation_outcomes",
+    "recommendations",
+    "concept_mastery_history",
+    "concept_mastery",
+    "mastery_evidence_events",
+    "feedback_labels",
+    "detected_mistakes",
+    "submission_analyses",
+    "practice_events",
+    "submissions",
+    "user_problem_status",
+    "sync_state",
+    "profiles",
+)
+
+
+def _build_deletion_limitations(*, mode: str, auth_deleted: bool) -> list[str]:
+    notes = [
+        "External submissions hosted on LeetCode remain on LeetCode and are not modified.",
+        "Trackwise never stores raw source code; historical transient Gemini calls (if triggered) "
+        "remain subject to Google Gemini API retention terms.",
+    ]
+    if mode == "learning_data_only":
+        notes.append(
+            "Authentication credentials remain active; signing in starts with a clean history."
+        )
+    elif not auth_deleted:
+        notes.append(
+            "Application records were processed, but deleting your auth identity encountered an "
+            "external provider error and should be retried."
+        )
+    return notes
 
 
 _STOPWORDS = frozenset(
@@ -2582,6 +2995,10 @@ class InMemoryStore:
     )
     mentor_sessions: dict[UUID, MentorSessionResponse] = field(default_factory=dict)
     mentor_messages: list[MentorMessageResponse] = field(default_factory=list)
+    readiness_assessments: list[ReadinessAssessmentRecord] = field(default_factory=list)
+    extension_pairing_codes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    simulate_delete_failures: set[str] = field(default_factory=set)
+    simulate_auth_delete_failure: bool = False
 
     def __post_init__(self) -> None:
         if not self.problems:
@@ -2669,17 +3086,25 @@ class InMemoryStore:
         concept_key: str | None,
         limit: int,
         offset: int,
+        slug: str | None = None,
+        status_filter: ProblemStatus | None = None,
     ) -> tuple[list[ProblemSummary], int]:
         filtered: list[ProblemSummary] = []
         q_lower = query.lower().strip() if query else None
+        slug_lower = slug.lower().strip() if slug else None
         for prob in self.problems.values():
             if difficulty and prob.difficulty != difficulty:
                 continue
             if concept_key and all(c.key != concept_key for c in prob.concepts):
                 continue
+            if slug_lower and prob.slug.lower() != slug_lower:
+                continue
             if q_lower and q_lower not in prob.title.lower() and q_lower not in prob.slug.lower():
                 continue
             st = self.user_problem_status.get((user.user_id, prob.id), {})
+            resolved_status = ProblemStatus(st["status"]) if st else ProblemStatus.NEW
+            if status_filter is not None and resolved_status != status_filter:
+                continue
             filtered.append(
                 ProblemSummary(
                     id=prob.id,
@@ -2690,7 +3115,7 @@ class InMemoryStore:
                     difficulty=prob.difficulty,
                     external_url=prob.external_url,
                     concepts=prob.concepts,
-                    user_status=ProblemStatus(st["status"]) if st else ProblemStatus.NEW,
+                    user_status=resolved_status,
                 )
             )
         filtered.sort(key=lambda item: item.title)
@@ -2739,6 +3164,9 @@ class InMemoryStore:
             slug=problem_slug,
             title=title or problem_slug.replace("-", " ").title(),
             difficulty=difficulty,
+            external_url=f"https://leetcode.com/problems/{problem_slug}/"
+            if provider == "leetcode"
+            else None,
         )
         self.problems[new_id] = new_prob
         return ProblemSummary(**new_prob.model_dump())
@@ -2876,7 +3304,7 @@ class InMemoryStore:
         cursor: str | None,
         status_value: str,
         last_error: str | None,
-        last_synced_at: datetime | None,
+        last_synced_at: datetime | str | None,
     ) -> dict[str, Any]:
         state = {
             "user_id": str(user.user_id),
@@ -4185,3 +4613,325 @@ class InMemoryStore:
         llm_calls = await self.count_user_llm_calls_since(user, since)
         mentor_calls = await self.count_user_mentor_calls_since(user, since)
         return llm_calls + mentor_calls
+
+    async def list_readiness_assessments(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None = None,
+        limit: int = 20,
+    ) -> list[ReadinessAssessmentRecord]:
+        items = [
+            rec
+            for rec in self.readiness_assessments
+            if rec.user_id == user.user_id and (problem_id is None or rec.problem_id == problem_id)
+        ]
+        items.sort(key=lambda r: r.created_at, reverse=True)
+        return items[:limit]
+
+    async def create_readiness_assessment(
+        self,
+        user: AuthenticatedUser,
+        *,
+        problem_id: UUID | None,
+        submission_id: UUID | None,
+        assessment_scope: str,
+        source_trigger: ReadinessSourceTrigger,
+        rubric_version: str,
+        dimension_scores: dict[str, dict[str, Any]],
+        explanation_summary: dict[str, Any],
+        strengths: list[str],
+        gaps: list[str],
+        recommended_actions: list[str],
+        disclaimer: str,
+    ) -> ReadinessAssessmentRecord:
+        now = datetime.now(UTC)
+        rec = ReadinessAssessmentRecord(
+            id=uuid4(),
+            user_id=user.user_id,
+            problem_id=problem_id,
+            submission_id=submission_id,
+            assessment_scope="overall" if assessment_scope == "overall" else "problem_explanation",
+            source_trigger=source_trigger,
+            rubric_version=rubric_version,
+            dimension_scores=dimension_scores,
+            explanation_summary=explanation_summary,
+            strengths=strengths,
+            gaps=gaps,
+            recommended_actions=recommended_actions,
+            disclaimer=disclaimer,
+            created_at=now,
+            updated_at=now,
+        )
+        self.readiness_assessments.append(rec)
+        return rec
+
+    async def create_extension_pairing_code(
+        self,
+        user: AuthenticatedUser,
+        *,
+        code_id_hash: str,
+        encrypted_session: str,
+        iv: str,
+        expires_at: datetime,
+    ) -> ExtensionPairingCreateResponse:
+        now = datetime.now(UTC)
+        row_id = uuid4()
+        self.extension_pairing_codes[code_id_hash] = {
+            "id": row_id,
+            "user_id": user.user_id,
+            "code_id_hash": code_id_hash,
+            "encrypted_session": encrypted_session,
+            "iv": iv,
+            "expires_at": expires_at,
+            "consumed_at": None,
+            "created_at": now,
+        }
+        return ExtensionPairingCreateResponse(id=row_id, expires_at=expires_at)
+
+    async def claim_extension_pairing_code(
+        self, *, code_id_hash: str
+    ) -> ExtensionPairingClaimResponse | None:
+        now = datetime.now(UTC)
+        row = self.extension_pairing_codes.get(code_id_hash)
+        if not row or row["consumed_at"] is not None or row["expires_at"] <= now:
+            return None
+        enc = str(row["encrypted_session"])
+        iv = str(row["iv"])
+        expires_at = row["expires_at"]
+        row["consumed_at"] = now
+        row["encrypted_session"] = ""
+        row["iv"] = ""
+        return ExtensionPairingClaimResponse(
+            encrypted_session=enc,
+            iv=iv,
+            expires_at=expires_at,
+        )
+
+    async def export_user_learning_history(self, user: AuthenticatedUser) -> AccountExportResponse:
+        profile = self.profiles.get(user.user_id)
+        prob_statuses = [
+            {"problem_id": str(pid), **val}
+            for (uid, pid), val in self.user_problem_status.items()
+            if uid == user.user_id
+        ]
+        submissions, _ = await self.list_submissions(user, problem_id=None, limit=1000, offset=0)
+        analyses = [a for a in self.analyses if a.user_id == user.user_id]
+        mistakes = await self.list_detected_mistakes(user)
+        practice_events, _ = await self.list_practice_events(
+            user, problem_id=None, limit=1000, offset=0
+        )
+        concept_mastery = await self.list_concept_masteries(user)
+        history = [
+            entry for uid, _cid, entry in self.concept_mastery_history if uid == user.user_id
+        ]
+        recommendations = await self.list_recommendations(user)
+        outcomes = [
+            val
+            for val in self.recommendation_outcomes.values()
+            if val.get("user_id") == str(user.user_id)
+        ]
+        sessions, _ = await self.list_mentor_sessions(user, limit=100)
+        mentor_msgs = sorted(
+            [m for m in self.mentor_messages if m.user_id == user.user_id],
+            key=lambda m: m.created_at,
+        )
+        readiness = await self.list_readiness_assessments(user, limit=100)
+        feedbacks = [f for f in self.feedback_labels.values() if f.user_id == user.user_id]
+        sync_states = await self.list_sync_states(user)
+
+        return AccountExportResponse(
+            exported_at=datetime.now(UTC),
+            user_id=user.user_id,
+            profile=profile,
+            problem_statuses=prob_statuses,
+            submissions=submissions,
+            submission_analyses=analyses,
+            detected_mistakes=mistakes,
+            practice_events=practice_events,
+            concept_mastery=concept_mastery,
+            concept_mastery_history=history,
+            recommendations=recommendations,
+            recommendation_outcomes=outcomes,
+            mentor_sessions=sessions,
+            mentor_messages=mentor_msgs,
+            readiness_assessments=readiness,
+            feedback_labels=feedbacks,
+            sync_states=sync_states,
+        )
+
+    async def delete_user_account_data(
+        self, user: AuthenticatedUser, *, mode: str
+    ) -> AccountDeleteResponse:
+        deleted_tables: list[str] = []
+        failed_steps: list[str] = []
+
+        def _run_step(table: str, fn: Any) -> None:
+            if table in self.simulate_delete_failures:
+                failed_steps.append(f"{table}:simulated_error")
+                return
+            fn()
+            deleted_tables.append(table)
+
+        _run_step(
+            "extension_pairing_codes",
+            lambda: [
+                self.extension_pairing_codes.pop(k)
+                for k, v in list(self.extension_pairing_codes.items())
+                if v.get("user_id") == user.user_id
+            ],
+        )
+        _run_step(
+            "readiness_assessments",
+            lambda: setattr(
+                self,
+                "readiness_assessments",
+                [r for r in self.readiness_assessments if r.user_id != user.user_id],
+            ),
+        )
+        _run_step(
+            "mentor_messages",
+            lambda: setattr(
+                self,
+                "mentor_messages",
+                [m for m in self.mentor_messages if m.user_id != user.user_id],
+            ),
+        )
+        _run_step(
+            "mentor_sessions",
+            lambda: [
+                self.mentor_sessions.pop(sid)
+                for sid, s in list(self.mentor_sessions.items())
+                if s.user_id == user.user_id
+            ],
+        )
+        _run_step(
+            "knowledge_chunks",
+            lambda: [
+                self.knowledge_chunks.pop(k)
+                for k in list(self.knowledge_chunks.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step(
+            "llm_feedback",
+            lambda: setattr(
+                self,
+                "llm_feedback",
+                [f for f in self.llm_feedback if f.user_id != user.user_id],
+            ),
+        )
+        _run_step(
+            "recommendation_outcomes",
+            lambda: [
+                self.recommendation_outcomes.pop(k)
+                for k, v in list(self.recommendation_outcomes.items())
+                if v.get("user_id") == str(user.user_id)
+            ],
+        )
+        _run_step(
+            "recommendations",
+            lambda: [
+                self.recommendations.pop(k)
+                for k, v in list(self.recommendations.items())
+                if v.get("user_id") == str(user.user_id)
+            ],
+        )
+        _run_step(
+            "concept_mastery_history",
+            lambda: setattr(
+                self,
+                "concept_mastery_history",
+                [row for row in self.concept_mastery_history if row[0] != user.user_id],
+            ),
+        )
+        _run_step(
+            "concept_mastery",
+            lambda: [
+                self.concept_mastery.pop(k)
+                for k in list(self.concept_mastery.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step(
+            "mastery_evidence_events",
+            lambda: [
+                self.mastery_evidence.pop(k)
+                for k in list(self.mastery_evidence.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step(
+            "feedback_labels",
+            lambda: [
+                self.feedback_labels.pop(k)
+                for k in list(self.feedback_labels.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step(
+            "detected_mistakes",
+            lambda: [
+                self.detected_mistakes.pop(k)
+                for k in list(self.detected_mistakes.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step(
+            "submission_analyses",
+            lambda: setattr(
+                self,
+                "analyses",
+                [a for a in self.analyses if a.user_id != user.user_id],
+            ),
+        )
+        _run_step(
+            "practice_events",
+            lambda: setattr(
+                self,
+                "practice_events",
+                [e for e in self.practice_events if e.user_id != user.user_id],
+            ),
+        )
+        _run_step(
+            "submissions",
+            lambda: setattr(
+                self,
+                "submissions",
+                [s for s in self.submissions if s.user_id != user.user_id],
+            ),
+        )
+        _run_step(
+            "user_problem_status",
+            lambda: [
+                self.user_problem_status.pop(k)
+                for k in list(self.user_problem_status.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step(
+            "sync_state",
+            lambda: [
+                self.sync_states.pop(k)
+                for k in list(self.sync_states.keys())
+                if k[0] == user.user_id
+            ],
+        )
+        _run_step("profiles", lambda: self.profiles.pop(user.user_id, None))
+
+        auth_deleted = False
+        if mode == "full_account":
+            if self.simulate_auth_delete_failure:
+                failed_steps.append("auth_user_delete:simulated_provider_error")
+            else:
+                auth_deleted = True
+
+        limitations = _build_deletion_limitations(mode=mode, auth_deleted=auth_deleted)
+        return AccountDeleteResponse(
+            status="partial_failure" if failed_steps else "completed",
+            mode="full_account" if mode == "full_account" else "learning_data_only",
+            deleted_tables=deleted_tables,
+            failed_steps=failed_steps,
+            auth_deleted=auth_deleted,
+            limitations=limitations,
+        )

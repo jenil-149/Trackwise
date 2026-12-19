@@ -8,16 +8,19 @@ import asyncio
 import logging
 import secrets
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from datetime import time as dt_time
 from typing import Any
 from uuid import UUID
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 
 from app.analysis.adapter import normalize_language
 from app.analysis.cpp_adapter import CppTreeSitterAdapter
+from app.analysis.persistence import persist_transient_analysis_and_mistakes
+from app.analysis.pipeline import utc_now
 from app.analysis.types import AnalysisArtifact
 from app.auth import AuthenticatedUser
 from app.config import Settings
@@ -28,8 +31,10 @@ from app.mentor.policy import (
     MAX_NOTE_CHARS,
     MAX_QUESTION_CHARS,
     MENTOR_PROMPT_VERSION,
+    MentorAskDraft,
     MentorModelDraft,
     detect_solution_leakage,
+    format_concise_hint,
     merge_and_bound_evidence,
     resolve_target_hint_level,
     sanitize_untrusted_text,
@@ -40,12 +45,15 @@ from app.mentor.provider import (
     MentorProvider,
     build_optional_mentor_provider,
 )
+from app.rag.embeddings import EmbeddingProvider
 from app.rag.retriever import HybridRetrievalResult, HybridRetriever
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import (
     DetectedMistakeResponse,
     HybridRetrievedChunk,
     MasteryState,
+    MentorAskHistoryTurn,
+    MentorAskResponse,
     MentorEvidenceItem,
     MentorEvidenceSourceType,
     MentorGuardrailFlags,
@@ -54,6 +62,7 @@ from app.schemas import (
     MentorSessionStatus,
     MentorTurnResponse,
     ProblemDetail,
+    SubmissionOutcome,
     SubmissionResponse,
 )
 from app.storage import TrackwiseStore
@@ -258,9 +267,12 @@ def _build_deterministic_fallback_draft(
             "single-element, and upper-bound cases before committing to loops."
         )
 
-    hint_text = " ".join(hint_parts).strip()
+    hint_text = format_concise_hint(
+        "\n".join(f"- {part}" for part in hint_parts),
+        hint_level=target_level,
+    )
     if len(hint_text) < 10:
-        hint_text = f"Review the core invariant for {ctx.problem.title} and verify boundary inputs."
+        hint_text = f"- Review the core invariant for {ctx.problem.title} and test boundary inputs."
 
     uncertainties = [
         reason_note,
@@ -294,12 +306,18 @@ class MentorService:
         settings: Settings | None = None,
         retriever: HybridRetriever | None = None,
         mentor_provider: MentorProvider | None = _AUTO_DEPENDENCY,
+        embedding_provider: EmbeddingProvider | None = None,
         rate_limiter: SlidingWindowRateLimiter | None = None,
         cpp_adapter: CppTreeSitterAdapter | None = None,
     ) -> None:
         self._store = store
         self._settings = settings or Settings()
-        self._retriever = retriever or HybridRetriever(store, settings=self._settings)
+        self._embedding_provider = embedding_provider
+        self._retriever = retriever or HybridRetriever(
+            store,
+            settings=self._settings,
+            embedding_provider=embedding_provider,
+        )
         if mentor_provider is _AUTO_DEPENDENCY:
             self._mentor_provider = build_optional_mentor_provider(self._settings)
         else:
@@ -693,11 +711,13 @@ class MentorService:
             limit=8,
         )
 
+        concise_hint = format_concise_hint(selected_draft.hint, hint_level=target_level)
+
         # Level <= 3 never reveals full implementation solutions by deterministic policy
         if target_level <= 3:
             solution_revealed = False
         else:
-            code_check = detect_solution_leakage(selected_draft.hint, hint_level=3)
+            code_check = detect_solution_leakage(concise_hint, hint_level=3)
             solution_revealed = bool(
                 selected_draft.solution_revealed or code_check.contains_substantial_code
             )
@@ -711,7 +731,7 @@ class MentorService:
 
         response_payload: dict[str, Any] = {
             "summary": selected_draft.summary,
-            "hint": selected_draft.hint,
+            "hint": concise_hint,
             "evidence": [ev.model_dump(mode="json") for ev in merged_evidence],
             "uncertainties": list(dict.fromkeys(uncertainties))[:6],
             "next_step_question": selected_draft.next_step_question,
@@ -748,7 +768,7 @@ class MentorService:
             hint_level=turn_result.mentor_message.hint_level,
             max_hint_level=MAX_HINT_LEVEL,
             summary=selected_draft.summary,
-            hint=selected_draft.hint,
+            hint=concise_hint,
             evidence=merged_evidence,
             uncertainties=response_payload["uncertainties"],
             next_step_question=selected_draft.next_step_question,
@@ -797,13 +817,15 @@ class MentorService:
         language: str = "cpp",
         submission_id: UUID | None = None,
         session_id: UUID | None = None,
+        outcome: SubmissionOutcome | None = None,
         question: str | None = None,
         consent_confirmed: bool = False,
         advance_level: bool = True,
         start_new_session: bool = False,
         idempotency_key: UUID | None = None,
+        background_tasks: BackgroundTasks | None = None,
     ) -> MentorTurnResponse:
-        """Perform transient Option C AST + Mentor code review (never saves raw code)."""
+        """Perform transient Option C AST + Mentor code review while persisting findings."""
         if not consent_confirmed:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -812,6 +834,16 @@ class MentorService:
                     "before sending code for Mentor review."
                 ),
             )
+
+        problem = await self._store.get_problem(user, problem_id)
+        attached_submission: SubmissionResponse | None = None
+        if submission_id is not None:
+            attached_submission = await self._store.get_submission(user, submission_id)
+            if attached_submission.problem_id != problem_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Referenced submission_id does not belong to problem_id.",
+                )
 
         code_buffer: bytearray | None = None
         try:
@@ -835,11 +867,47 @@ class MentorService:
             if norm_lang == "cpp":
                 artifact = self._cpp_adapter.analyse(canonical_bytes)
 
+            if attached_submission is None:
+                now = utc_now()
+                resolved_outcome = outcome or SubmissionOutcome.UNKNOWN
+                attached_submission = await self._store.insert_submission_idempotent(
+                    user,
+                    problem_id=problem_id,
+                    provider="mentor_review",
+                    external_submission_id=str(idempotency_key) if idempotency_key else None,
+                    language=norm_lang,
+                    outcome=resolved_outcome,
+                    submitted_at=now,
+                    ingestion_status="recorded",
+                    metadata={"source": "mentor_review", "line_count": line_count},
+                )
+                if not attached_submission.deduplicated:
+                    await self._store.update_problem_status_from_submission(
+                        user,
+                        problem_id=problem_id,
+                        outcome=resolved_outcome,
+                        submitted_at=now,
+                    )
+
+            if artifact is not None and not attached_submission.deduplicated:
+                await persist_transient_analysis_and_mistakes(
+                    self._store,
+                    user,
+                    analysis_id=uuid.uuid4(),
+                    submission=attached_submission,
+                    problem=problem,
+                    artifact=artifact,
+                    settings=self._settings,
+                    embedding_provider=self._embedding_provider,
+                    background_tasks=background_tasks,
+                    trigger_source_type="mentor_review",
+                )
+
             transient_text = canonical_bytes.decode("utf-8", errors="replace")
             return await self._run_turn(
                 user,
                 problem_id=problem_id,
-                submission_id=submission_id,
+                submission_id=attached_submission.id,
                 session_id=session_id,
                 question=question,
                 advance_level=advance_level,
@@ -853,3 +921,286 @@ class MentorService:
         finally:
             if code_buffer is not None:
                 code_buffer[:] = b"\x00" * len(code_buffer)
+
+    async def answer_rag_question(
+        self,
+        user: AuthenticatedUser,
+        *,
+        question: str,
+        concept_key: str | None = None,
+        problem_id: UUID | None = None,
+        history: list[MentorAskHistoryTurn] | None = None,
+    ) -> MentorAskResponse:
+        """Answer cross-concept/mistake questions grounded in Hybrid RAG and user telemetry."""
+        started = time.monotonic()
+        self._rate_limiter.check_and_record(user.user_id)
+
+        clean_question = sanitize_untrusted_text(question, max_chars=MAX_QUESTION_CHARS)
+        if len(clean_question) < 3:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Question must contain at least 3 non-whitespace characters.",
+            )
+
+        clean_concept = (
+            sanitize_untrusted_text(concept_key, max_chars=80).lower() if concept_key else None
+        )
+        scoped_problem: ProblemDetail | None = None
+        if problem_id is not None:
+            scoped_problem = await self._store.get_problem(user, problem_id)
+
+        all_mistakes, all_masteries = await asyncio.gather(
+            self._store.list_detected_mistakes(user),
+            self._store.list_concept_masteries(user),
+        )
+
+        active_mistakes = [
+            m
+            for m in all_mistakes
+            if m.status in {"open", "reopened", "improving", "observing"}
+            and (not clean_concept or clean_concept in {c.lower() for c in m.affected_concept_keys})
+        ]
+        active_mistakes.sort(
+            key=lambda m: (
+                0 if m.status in {"open", "reopened"} else 1,
+                -m.occurrence_count,
+                m.pattern_code,
+            )
+        )
+        active_mistakes = active_mistakes[:6]
+
+        filtered_masteries = [
+            m for m in all_masteries if not clean_concept or m.concept_key.lower() == clean_concept
+        ]
+        concept_keys: list[str] = []
+        if clean_concept:
+            concept_keys.append(clean_concept)
+        if scoped_problem is not None:
+            for c in scoped_problem.concepts:
+                if c.key not in concept_keys:
+                    concept_keys.append(c.key)
+        if not concept_keys:
+            for m in filtered_masteries:
+                if m.mastery_state in {MasteryState.WEAK, MasteryState.DEVELOPING}:
+                    concept_keys.append(m.concept_key)
+                if len(concept_keys) >= 4:
+                    break
+
+        retrieval = await self._retriever.retrieve(
+            user,
+            query_text=clean_question,
+            problem_id=problem_id,
+            problem_title=scoped_problem.title if scoped_problem else None,
+            concept_keys=concept_keys or None,
+            active_mistake_patterns=[m.pattern_code for m in active_mistakes],
+            match_count=6,
+        )
+        chunks_by_id = {str(c.chunk_id): c for c in retrieval.chunks}
+        guardrail_flags = MentorGuardrailFlags(sparse_only_retrieval=retrieval.sparse_only)
+
+        context_evidence: list[MentorEvidenceItem] = []
+        for mk in active_mistakes[:3]:
+            context_evidence.append(
+                MentorEvidenceItem(
+                    source_type=MentorEvidenceSourceType.MISTAKE_PATTERN,
+                    source_id=str(mk.id),
+                    label=f"Recurring mistake: {mk.pattern_code} ({mk.status})",
+                    excerpt=(
+                        f"{mk.occurrence_count} occurrence(s) across "
+                        f"{mk.distinct_submission_count} submission(s)."
+                    )[:280],
+                )
+            )
+        for ms in filtered_masteries[:4]:
+            if ms.mastery_state == MasteryState.INSUFFICIENT_EVIDENCE and not clean_concept:
+                continue
+            conf_label = f"{ms.confidence:.2f}" if ms.confidence is not None else "n/a"
+            context_evidence.append(
+                MentorEvidenceItem(
+                    source_type=MentorEvidenceSourceType.CONCEPT_MASTERY,
+                    source_id=str(ms.concept_id),
+                    label=f"Concept mastery: {ms.concept_name} ({ms.mastery_state.value})",
+                    excerpt=(
+                        f"Status={ms.mastery_state.value}; confidence={conf_label}; "
+                        f"verified_evidence={ms.verified_evidence_count}."
+                    )[:280],
+                )
+            )
+
+        selected_draft: MentorAskDraft | None = None
+        used_model_version = "deterministic-fallback"
+        used_prompt_version = "rag-qa-v1"
+        ask_fn = getattr(self._mentor_provider, "generate_rag_answer", None)
+
+        if self._mentor_provider is not None and callable(ask_fn):
+            await self._enforce_daily_quotas(user)
+            nonce = secrets.token_hex(4)
+            prompt_lines = [
+                f"Scoped Concept: {clean_concept or 'all'}",
+                f"Scoped Problem: {scoped_problem.title if scoped_problem else 'none'}",
+                "Concept Mastery:\n"
+                + (
+                    "\n".join(
+                        f"- {m.concept_name} ({m.concept_key}): {m.mastery_state.value} "
+                        f"(verified={m.verified_evidence_count})"
+                        for m in filtered_masteries[:6]
+                    )
+                    or "- insufficient_evidence"
+                ),
+                "Active / Recurring Mistakes:\n"
+                + (
+                    "\n".join(
+                        f"- {m.pattern_code} (status={m.status}, occurrences={m.occurrence_count})"
+                        for m in active_mistakes
+                    )
+                    or "- none"
+                ),
+            ]
+            if history:
+                hist_text = "\n".join(
+                    f"{turn.role.value}: {sanitize_untrusted_text(turn.text, max_chars=240)}"
+                    for turn in history[-4:]
+                )
+                prompt_lines.append(
+                    wrap_untrusted_block("CHAT_HISTORY", hist_text, nonce=nonce, max_chars=1200)
+                )
+            if retrieval.chunks:
+                chunk_blocks = [
+                    wrap_untrusted_block(
+                        f"RETRIEVED_CHUNK_{idx}",
+                        (
+                            f"[{idx}] chunk_id={chunk.chunk_id} "
+                            f"source_type={chunk.source_type.value} "
+                            "title="
+                            + sanitize_untrusted_text(
+                                chunk.title or chunk.category,
+                                max_chars=96,
+                            )
+                            + f"\n{chunk.content}"
+                        ),
+                        nonce=nonce,
+                        max_chars=MAX_CHUNK_CONTEXT_CHARS,
+                    )
+                    for idx, chunk in enumerate(retrieval.chunks[:6], start=1)
+                ]
+                prompt_lines.append("Retrieved Knowledge Chunks:\n" + "\n".join(chunk_blocks))
+            prompt_lines.append(
+                wrap_untrusted_block(
+                    "USER_QUESTION",
+                    clean_question,
+                    nonce=nonce,
+                    max_chars=MAX_QUESTION_CHARS,
+                )
+            )
+            prompt_payload = "\n\n".join(prompt_lines)
+
+            result = await ask_fn(prompt_payload=prompt_payload, corrective_retry=False)
+            used_prompt_version = result.prompt_version or "rag-qa-v1"
+            if result.status_value == "succeeded" and result.draft is not None:
+                combined = "\n".join(
+                    [result.draft.answer, *result.draft.key_points, result.draft.follow_up_question]
+                )
+                leak = detect_solution_leakage(combined, hint_level=3)
+                if not leak.leaked:
+                    selected_draft = result.draft
+                    used_model_version = result.model_version
+                else:
+                    guardrail_flags = guardrail_flags.model_copy(
+                        update={"leakage_blocked_and_rewritten": True}
+                    )
+                    retry_res = await ask_fn(prompt_payload=prompt_payload, corrective_retry=True)
+                    if retry_res.status_value == "succeeded" and retry_res.draft is not None:
+                        retry_combined = "\n".join(
+                            [
+                                retry_res.draft.answer,
+                                *retry_res.draft.key_points,
+                                retry_res.draft.follow_up_question,
+                            ]
+                        )
+                        if not detect_solution_leakage(retry_combined, hint_level=3).leaked:
+                            selected_draft = retry_res.draft
+                            used_model_version = retry_res.model_version
+
+        if selected_draft is None:
+            has_evidence = bool(retrieval.chunks or active_mistakes or context_evidence)
+            if not has_evidence:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        "AI Mentor is unavailable and no curated or personal knowledge "
+                        "matched this question yet."
+                    ),
+                )
+            cited_ids: list[str] = []
+            bullets: list[str] = []
+            for chunk in retrieval.chunks[:2]:
+                cited_ids.append(str(chunk.chunk_id))
+                snippet = " ".join(chunk.content.split()).strip()
+                if len(snippet) > 135:
+                    snippet = snippet[:132].rstrip() + "..."
+                bullets.append(snippet)
+            for mk in active_mistakes[:2]:
+                bullets.append(
+                    f"Mistake '{mk.pattern_code.replace('_', ' ')}' ({mk.status}): "
+                    f"{mk.occurrence_count} occurrence(s)."
+                )
+            if not bullets and filtered_masteries:
+                top_m = filtered_masteries[0]
+                bullets.append(
+                    f"{top_m.concept_name} mastery is '{top_m.mastery_state.value}' "
+                    f"({top_m.verified_evidence_count} verified check(s))."
+                )
+            summary_answer = (
+                "Based on your stored mistakes and knowledge chunks, focus on these checks:"
+            )
+            selected_draft = MentorAskDraft(
+                answer=summary_answer,
+                key_points=bullets[:3],
+                cited_chunk_ids=cited_ids,
+                uncertainties=[
+                    "External Gemini Mentor was unavailable or redacted; "
+                    "served deterministic RAG summary."
+                ],
+                follow_up_question=(
+                    "Which recurring pattern would you like to inspect on a practice problem?"
+                ),
+            )
+            guardrail_flags = guardrail_flags.model_copy(update={"degraded_fallback": True})
+
+        _valid_ids, cited_evidence, stripped = validate_cited_chunk_ids(
+            selected_draft.cited_chunk_ids,
+            allowed_chunk_ids=retrieval.allowed_chunk_ids,
+            chunks_by_id=chunks_by_id,
+        )
+        if stripped:
+            guardrail_flags = guardrail_flags.model_copy(
+                update={"unverified_citations_stripped": True}
+            )
+
+        uncertainties = [u.strip() for u in selected_draft.uncertainties if u and u.strip()]
+        if stripped:
+            uncertainties.append(
+                "One or more model citation references could not be verified and were removed."
+            )
+        if retrieval.sparse_only and retrieval.embedding_failed:
+            uncertainties.append(
+                "Semantic vector search fell back to keyword matching for this query."
+            )
+
+        merged_evidence = merge_and_bound_evidence(
+            cited_evidence=cited_evidence,
+            context_evidence=context_evidence,
+            limit=8,
+        )
+        latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        return MentorAskResponse(
+            answer=selected_draft.answer.strip(),
+            key_points=[p.strip()[:160] for p in selected_draft.key_points if p.strip()][:4],
+            evidence=merged_evidence,
+            uncertainties=list(dict.fromkeys(uncertainties))[:5],
+            follow_up_question=selected_draft.follow_up_question.strip(),
+            guardrail_flags=guardrail_flags,
+            model_version=used_model_version,
+            prompt_version=used_prompt_version,
+            latency_ms=latency_ms,
+        )

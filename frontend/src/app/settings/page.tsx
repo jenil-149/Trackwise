@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation";
+import { AccountPrivacyPanel } from "@/components/account-privacy-panel";
+import { ExtensionConnectPanel } from "@/components/extension-connect-panel";
 import { PublicSyncPanel } from "@/components/public-sync-panel";
 import { SettingsForm } from "@/components/settings-form";
 import { ThemeControl } from "@/components/theme-control";
@@ -44,9 +46,12 @@ export default async function SettingsPage() {
   const leetcodeSync = syncStates.find((item) => item.provider === "leetcode_public") ?? null;
 
   return (
-    <AppShell userEmail={session.user.email}>
-      <main className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
-        <PageHeader title="Profile & Settings" meta={session.user.email ?? undefined} />
+    <AppShell>
+      <main className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
+        <PageHeader
+          title="Profile & Settings"
+          meta={profile?.display_name?.trim() ? `Signed in as ${profile.display_name.trim()}` : undefined}
+        />
 
         <PublicSyncPanel accessToken={session.access_token} initialState={leetcodeSync} />
 
@@ -76,6 +81,10 @@ export default async function SettingsPage() {
             metrics, detected mistake patterns, and your learning history are stored.
           </p>
         </section>
+
+        <ExtensionConnectPanel accessToken={session.access_token} />
+
+        <AccountPrivacyPanel accessToken={session.access_token} />
       </main>
     </AppShell>
   );

@@ -1,0 +1,10 @@
+title = "Trackwise gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "The extension manifest contains a public Chrome RSA key, not a private credential."
+paths = [
+  '''(?:^|/)extension/public/manifest\.template\.json$''',
+]

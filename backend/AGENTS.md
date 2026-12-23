@@ -6,9 +6,9 @@ Domain-specific rules for the Trackwise Python 3.13 + FastAPI analysis, ML, RAG,
 
 - **Runtime & tooling:** Python 3.13, `uv` (`pyproject.toml`, `uv.lock`), `ruff` (lint + format), `pytest` + coverage.
 - **Web & validation:** FastAPI + Pydantic v2 typed request/response contracts.
-- **Parsing & ML:** Tree-sitter behind language adapters, `scikit-learn` for interpretable baseline models.
-- **Database & RAG:** Supabase PostgreSQL + `pgvector` (no separate vector DB).
-- **LLM provider:** Gemini behind an internal provider adapter interface (easily swappable, server-side secrets only).
+- **Parsing & ML:** Tree-sitter (`tree-sitter-cpp`) behind language adapters; `scikit-learn` baseline ML is deferred (not yet implemented).
+- **Database & RAG:** Supabase PostgreSQL + `pgvector` (`VECTOR(768)`) + English FTS (no separate vector DB).
+- **LLM provider:** Gemini (`google-genai`, lazy import) behind `LLMProvider` / `MentorProvider` adapters (optional, server-side secrets only).
 
 ## 2. Required Skills
 
@@ -30,7 +30,5 @@ Domain-specific rules for the Trackwise Python 3.13 + FastAPI analysis, ML, RAG,
 
 ## 4. Verification Before Done
 
-Run in `backend/` after edits (once scaffolded):
-- Lint & format check: `uv run ruff check .` and `uv run ruff format --check .`
-- Tests & coverage: `uv run pytest`
-- Security/regression checks for IDOR, cross-user RAG isolation, hint leakage, duplicate sync, and provider failure fallback.
+- **Mentor persistence & parity:** Reuse `mentor_sessions` (`session_type`: `'hint'` | `'chat'`) and `mentor_messages` with atomic RPCs (`append_mentor_turn`, `append_mentor_chat_turn`), keeping `SupabaseStore` and `InMemoryStore` strictly in parity. Never persist raw source code in either table.
+- **Verification commands:** Run in `backend/`: `uv run ruff check .`, `uv run ruff format --check .`, and `uv run pytest -q`.

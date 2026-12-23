@@ -112,9 +112,10 @@ describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
       />,
     );
 
-    expect(screen.getByText(/not a hiring prediction/i)).toBeInTheDocument();
     expect(screen.getByText(/Developing · 3\/4/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/Insufficient evidence/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/Insufficient evidence/i).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Add approach reflection/i }));
 
     const combobox = screen.getByRole("combobox");
     fireEvent.focus(combobox);

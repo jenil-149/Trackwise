@@ -5,7 +5,9 @@ Universal engineering rules for all coding agents and contributors working in th
 ## 1. Source of Truth & Repository Scope
 
 - **Product specification:** [docs/Trackwise_PRD.md](./docs/Trackwise_PRD.md). Do not invent product behaviour that contradicts it, and do not assume planned PRD features already exist in code.
-- **Engineering docs:** [docs/engineering/](./docs/engineering/) (`GIT_WORKFLOW.md`, `BRANCHING_STRATEGY.md`, `CI_CD.md`, `CODING_STANDARDS.md`, `TESTING_STANDARDS.md`, `SECURITY_STANDARDS.md`, `ARCHITECTURE_DECISIONS.md`).
+- **Architecture docs:** [docs/architecture/](./docs/architecture/) (`SYSTEM_ARCHITECTURE.md`, `DATABASE_DESIGN.md`, `AI_RAG_ARCHITECTURE.md`, `WORKFLOWS.md`).
+- **Engineering docs:** [docs/engineering/](./docs/engineering/) (`IMPLEMENTATION_STATUS.md`, `TESTING_AND_EVALUATION.md`, `DEVELOPMENT_SETUP.md`, `DEPLOYMENT_AND_CI.md`, `GIT_WORKFLOW.md`, `BRANCHING_STRATEGY.md`, `CODING_STANDARDS.md`, `SECURITY_STANDARDS.md`, `ARCHITECTURE_DECISIONS.md`).
+- **Known limitations:** [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md).
 - **Tooling baseline:** `npm` (`package-lock.json`) for Node/TypeScript (`frontend/`, `extension/`); `uv` (`pyproject.toml`, `uv.lock`) and `ruff` for Python (`backend/`).
 
 ## 2. Installed Skills (Read Before Acting)

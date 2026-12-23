@@ -1,6 +1,6 @@
 # Frontend Agent Instructions (`frontend/`)
 
-Domain-specific rules for the Trackwise Next.js + TypeScript web application. Inherit all universal rules from root [AGENTS.md](../AGENTS.md) and visual/token rules from [DESIGN_SYSTEM.md](../docs/design/DESIGN_SYSTEM.md) ([tokens.json](../docs/design/tokens.json)).
+Domain-specific rules for the Trackwise Next.js + TypeScript web application. Inherit all universal rules from root [AGENTS.md](../AGENTS.md) and visual/token rules from [DESIGN_SYSTEM.md](../docs/DESIGN_SYSTEM.md) ([tokens.css](./src/app/tokens.css)).
 
 ## 1. Locked Frontend Stack
 
@@ -49,6 +49,9 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
   - Use spacing, `border-t`, and `divide-y` instead of wrapping every metric in bordered shadow cards.
   - Handle the full state cycle: shape-matched loading skeletons (`role="status"` + `aria-busy="true"`, never generic spinners), composed empty states with next actions, inline error feedback (never `window.alert`), success, and permission states.
   - Animate only `transform` and `opacity`; never attach `window.addEventListener("scroll", ...)`.
+- **Brand color restraint:** Use neutral surfaces/ink plus Trackwise's single-hue orange brand ramp (`--brand-soft`, `--brand-muted`, `--brand-mid`, `--brand-strong`, `--accent`). Reserve semantic colors (`--ok`, `--warn`, `--danger`) strictly for judge verdicts, errors, destructive actions, and high-risk patterns.
+- **Radius & elevation consistency:** Use `--radius-sm`/`--radius-md`/`--radius-lg` (avoid `rounded-full`/`rounded-3xl` except deliberate icon circles) and `--shadow-card` / `--shadow-elevated` tokens for stacked layers.
+- **Persistent `/mentor` chat:** Use server-backed `mentor_sessions?session_type=chat` endpoints (`RagChatWorkspace`), never reverting to `localStorage` as primary storage.
 - **Trackwise product semantics (PRD Section 18):**
   - Distinguish **Problem Status** (`New`, `Attempted`, `Solved`, `Mastered`) from **Concept Mastery** (`Unknown / Insufficient Evidence`, `Weak`, `Developing`, `Proficient`, `Strong`).
   - Distinguish overdue, due, suggested, and future tasks on the Workout page.
@@ -57,7 +60,7 @@ Domain-specific rules for the Trackwise Next.js + TypeScript web application. In
 
 ## 4. Verification Before Done
 
-Run in `frontend/` after edits (once scaffolded):
+Run in `frontend/` after edits:
 - Lint (`npm run lint`)
 - Type check (`npx tsc --noEmit`)
 - Component/unit tests (`npm test`)

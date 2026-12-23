@@ -1,6 +1,42 @@
 "use client";
 
-import { Code, Eye, EyeSlash, ShieldCheck } from "@phosphor-icons/react";
+import {
+  Brain,
+  ChartBar,
+  Code,
+  Eye,
+  EyeSlash,
+  Flame,
+  ShieldCheck,
+  WarningCircle,
+} from "@phosphor-icons/react";
+
+const PLATFORM_HIGHLIGHTS = [
+  {
+    icon: ChartBar,
+    title: "Track real mastery",
+    description:
+      "Sync your LeetCode history and measure concept mastery separately from solved counts.",
+  },
+  {
+    icon: WarningCircle,
+    title: "Spot recurring mistakes",
+    description:
+      "Check solutions for repeating bugs like off-by-one or boundary errors before they stick.",
+  },
+  {
+    icon: Flame,
+    title: "Follow a daily workout",
+    description:
+      "Get a focused practice queue ranked by weak concepts, overdue reviews, and recent mistakes.",
+  },
+  {
+    icon: Brain,
+    title: "Get guided AI hints",
+    description:
+      "Step through progressive hints (Levels 1–5) and readiness checks without spoiling the solution.",
+  },
+] as const;
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -67,9 +103,9 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] text-[var(--text)] lg:grid lg:grid-cols-12">
+    <div className="min-h-dvh text-[var(--text)] lg:grid lg:h-dvh lg:grid-cols-12 lg:overflow-hidden">
       {/* Left context panel on subtle hairline grid */}
-      <aside className="bg-hero-gradient flex flex-col justify-between border-b border-[var(--border)] px-6 py-8 lg:col-span-6 lg:border-b-0 lg:border-r lg:px-14 lg:py-12">
+      <aside className="bg-hero-gradient flex flex-col justify-between border-b border-[var(--border)] px-6 py-6 lg:col-span-6 lg:h-dvh lg:overflow-hidden lg:border-b-0 lg:border-r lg:px-12 lg:py-8">
         <Link
           href="/"
           className="inline-flex items-center gap-2 text-[length:var(--text-lg)] font-bold tracking-tight text-[var(--text)]"
@@ -78,39 +114,52 @@ export default function LoginPage() {
           <span>Trackwise</span>
         </Link>
 
-        <div className="my-10 max-w-md space-y-6">
+        <div className="my-4 max-w-lg space-y-5 lg:my-0">
           <div className="space-y-2">
-            <h1 className="text-3xl font-bold tracking-tight leading-tight sm:text-4xl">
-              Continue your coding practice
+            <h1 className="text-2xl font-bold tracking-tight leading-tight sm:text-3xl lg:text-4xl">
+              Know what you&apos;ve mastered and what to fix next
             </h1>
-            <p className="text-[length:var(--text-base)] text-[var(--text-secondary)]">
-              Review concept mastery separately from solved counts, inspect code patterns, and
-              work through today&apos;s recommended queue.
+            <p className="text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)] sm:text-[length:var(--text-base)]">
+              Trackwise turns your coding submissions into a clear picture of what you know, what
+              keeps tripping you up, and what to solve next.
             </p>
           </div>
 
-          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-sm">
-            <div className="h-1 w-full bg-[var(--accent)]" aria-hidden="true" />
-            <div className="space-y-2 p-5">
-              <p className="flex items-center gap-1.5 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--ok)]">
-                <ShieldCheck size={16} weight="bold" aria-hidden="true" />
-                <span>Private code analysis</span>
-              </p>
-              <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                Your code is checked in memory during analysis and never saved. All practice
-                records and reflections stay private to your account.
-              </p>
-            </div>
-          </div>
+          <ul className="space-y-2.5">
+            {PLATFORM_HIGHLIGHTS.map(({ icon: Icon, title, description }) => (
+              <li
+                key={title}
+                className="flex items-start gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]/80 p-3 backdrop-blur-sm"
+              >
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--accent)]">
+                  <Icon size={17} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="space-y-0.5">
+                  <p className="text-[length:var(--text-sm)] font-semibold text-[var(--text)]">
+                    {title}
+                  </p>
+                  <p className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)] sm:text-[length:var(--text-sm)]">
+                    {description}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-          Evidence-backed mastery tracking for coding interview preparation.
+        <p className="flex items-center gap-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+          <ShieldCheck
+            size={16}
+            weight="bold"
+            className="shrink-0 text-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <span>Your code is analyzed in memory and never saved.</span>
         </p>
       </aside>
 
       {/* Right auth card */}
-      <main className="flex items-center justify-center bg-[var(--surface)] px-4 py-12 sm:px-8 lg:col-span-6">
+      <main className="flex items-center justify-center bg-[var(--surface)] px-4 py-8 sm:px-8 lg:col-span-6 lg:h-dvh lg:overflow-hidden lg:py-6">
         <div className="w-full max-w-md space-y-6 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)] sm:p-[var(--space-8)]">
           {mode !== "reset" ? (
             <div
@@ -222,7 +271,7 @@ export default function LoginPage() {
                       setError(null);
                       setNotice(null);
                     }}
-                    className="text-[length:var(--text-xs)] font-medium text-[var(--info)] hover:underline"
+                    className="text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)] hover:underline"
                   >
                     Forgot password?
                   </button>
@@ -297,7 +346,7 @@ export default function LoginPage() {
                     setError(null);
                     setNotice(null);
                   }}
-                  className="font-semibold text-[var(--info)] hover:underline"
+                  className="font-semibold text-[var(--brand-strong)] hover:underline"
                 >
                   Create one
                 </button>
@@ -310,7 +359,7 @@ export default function LoginPage() {
                   setError(null);
                   setNotice(null);
                 }}
-                className="font-semibold text-[var(--info)] hover:underline"
+                className="font-semibold text-[var(--brand-strong)] hover:underline"
               >
                 Back to Sign in
               </button>

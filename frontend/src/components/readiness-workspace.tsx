@@ -5,15 +5,16 @@ import {
   Check,
   CheckCircle,
   Clock,
-  Info,
+  Plus,
   Question,
   Target,
   WarningCircle,
+  X,
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
-import { EmptyState, InfoHint, MetricStrip } from "@/components/ui/primitives";
+import { EmptyState, InfoHint } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import type {
   ProblemSummary,
@@ -323,6 +324,7 @@ export function ReadinessWorkspace({
   const [sourceCode, setSourceCode] = useState("");
   const [consentConfirmed, setConsentConfirmed] = useState(false);
 
+  const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -429,67 +431,60 @@ export function ReadinessWorkspace({
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-2.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-[var(--space-4)] py-2.5 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
-        <Info size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-        <p>{overview.disclaimer}</p>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="rubric-dimensions-heading"
+          className="flex items-center gap-2 text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
+        >
+          <span>Readiness dimensions</span>
+          <InfoHint
+            label="Scoring scale"
+            text="0-4 scale: 0-1 Needs work, 2-3 Developing, 4 Ready. Insufficient evidence means no explanation is logged yet."
+          />
+        </h2>
+        <button
+          type="button"
+          aria-expanded={formOpen}
+          aria-controls="explain-approach-panel"
+          onClick={() => setFormOpen((prev) => !prev)}
+          className={`inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] px-4 py-2 text-[length:var(--text-sm)] font-semibold transition ${
+            formOpen
+              ? "border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-muted)]"
+              : "bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+          }`}
+        >
+          {formOpen ? (
+            <>
+              <X size={15} weight="bold" aria-hidden="true" />
+              <span>Close form</span>
+            </>
+          ) : (
+            <>
+              <Plus size={15} weight="bold" aria-hidden="true" />
+              <span>Add approach reflection</span>
+            </>
+          )}
+        </button>
       </div>
 
-      <MetricStrip
-        items={[
-          { label: "Ready", value: overview.ready_count, tone: "ok" },
-          { label: "Developing", value: overview.developing_count, tone: "accent" },
-          {
-            label: "Needs work",
-            value: overview.needs_work_count,
-            tone: overview.needs_work_count > 0 ? "warn" : "default",
-          },
-          {
-            label: "Insufficient evidence",
-            value: overview.insufficient_evidence_count,
-            tone: "default",
-          },
-        ]}
-      />
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <section aria-labelledby="rubric-dimensions-heading" className="space-y-3 xl:col-span-7">
-          <div className="flex items-center justify-between gap-2">
+      {formOpen ? (
+        <section
+          id="explain-approach-panel"
+          aria-labelledby="explain-approach-heading"
+          className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-5 shadow-[var(--shadow-elevated)]"
+        >
+          <div className="mb-4 flex items-center gap-2">
+            <Target size={18} className="text-[var(--accent)]" aria-hidden="true" />
             <h2
-              id="rubric-dimensions-heading"
-              className="flex items-center gap-2 text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
+              id="explain-approach-heading"
+              className="text-[length:var(--text-base)] font-semibold text-[var(--text)]"
             >
-              <span>Readiness dimensions</span>
-              <InfoHint
-                label="Scoring scale"
-                text="0-4 scale: 0-1 Needs work, 2-3 Developing, 4 Ready. Insufficient evidence means no explanation is logged yet—not poor performance."
-              />
+              Explain my approach
             </h2>
           </div>
 
-          <div className="divide-y divide-[var(--border)] rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
-            {overview.dimensions.map((dim) => (
-              <DimensionRow key={dim.dimension} item={dim} />
-            ))}
-          </div>
-        </section>
-
-        <div className="space-y-5 xl:col-span-5">
-          <section
-            aria-labelledby="explain-approach-heading"
-            className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 xl:sticky xl:top-5"
-          >
-            <div className="mb-3 flex items-center gap-2">
-              <Target size={18} className="text-[var(--accent)]" aria-hidden="true" />
-              <h2
-                id="explain-approach-heading"
-                className="text-[length:var(--text-base)] font-semibold text-[var(--text)]"
-              >
-                Explain my approach
-              </h2>
-            </div>
-
-            <form onSubmit={handleAssessSubmit} className="space-y-3">
+          <form onSubmit={handleAssessSubmit} className="space-y-4">
               {/* 1. Problem understanding and selection */}
               <fieldset className="space-y-2 border-0 p-0">
                 <legend className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -670,62 +665,74 @@ export function ReadinessWorkspace({
                 </p>
               ) : null}
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={handleSaveDraft}
                   disabled={!problemId}
-                  className="min-h-[38px] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-[length:var(--text-sm)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+                  className="min-h-[38px] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-4 py-1.5 text-[length:var(--text-sm)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
                 >
                   Save explanation
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || !problemId}
-                  className="min-h-[38px] rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  className="min-h-[38px] rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-1.5 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
                 >
                   {submitting ? "Evaluating..." : "Save & assess"}
                 </button>
               </div>
             </form>
-          </section>
+        </section>
+      ) : null}
 
-          <section aria-labelledby="recent-assessments-heading" className="space-y-3">
-            <h2
-              id="recent-assessments-heading"
-              className="text-[length:var(--text-base)] font-semibold text-[var(--text)]"
+      <section aria-labelledby="rubric-dimensions-heading">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {overview.dimensions.map((dim) => (
+            <div
+              key={dim.dimension}
+              className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)] transition duration-150 hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-elevated)]"
             >
-              Recent explanation assessments
-            </h2>
-            {overview.recent_assessments.length === 0 ? (
-              <EmptyState title="No explanation assessments recorded yet" />
-            ) : (
-              <div className="divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)]">
-                {overview.recent_assessments.slice(0, 5).map((rec) => (
-                  <div
-                    key={rec.id}
-                    className="space-y-1 px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-xs)]"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[var(--text-muted)]">
-                      <span>{rec.source_trigger.replace(/_/g, " ")}</span>
-                      <FormattedTimestamp iso={rec.created_at} />
-                    </div>
-                    {rec.gaps.length > 0 ? (
-                      <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                        Top gap: {rec.gaps[0]}
-                      </p>
-                    ) : (
-                      <p className="text-[length:var(--text-sm)] text-[var(--ok)]">
-                        All evaluated dimensions solid
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+              <DimensionRow item={dim} />
+            </div>
+          ))}
         </div>
-      </div>
+      </section>
+
+      <section aria-labelledby="recent-assessments-heading" className="space-y-3">
+        <h2
+          id="recent-assessments-heading"
+          className="text-[length:var(--text-base)] font-semibold text-[var(--text)]"
+        >
+          Recent explanation assessments
+        </h2>
+        {overview.recent_assessments.length === 0 ? (
+          <EmptyState title="No explanation assessments recorded yet" />
+        ) : (
+          <div className="divide-y divide-[var(--border)] rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
+            {overview.recent_assessments.slice(0, 5).map((rec) => (
+              <div
+                key={rec.id}
+                className="space-y-1 px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-xs)]"
+              >
+                <div className="flex items-center justify-between gap-2 text-[var(--text-muted)]">
+                  <span className="capitalize">{rec.source_trigger.replace(/_/g, " ")}</span>
+                  <FormattedTimestamp iso={rec.created_at} />
+                </div>
+                {rec.gaps.length > 0 ? (
+                  <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
+                    Top gap: {rec.gaps[0]}
+                  </p>
+                ) : (
+                  <p className="text-[length:var(--text-sm)] text-[var(--brand-strong)]">
+                    All evaluated dimensions solid
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 # Trackwise Chrome Extension (Manifest V3)
 
-In-editor Chrome Side-Panel companion for progressive Level `1–5` hints, Option C deterministic C++ code inspection, and 8-dimension explanation readiness on LeetCode — built for zero-cost unpacked installation and strict source-code privacy.
+In-editor Chrome Side-Panel companion for progressive Level `1–5` hints, transient in-memory C++ code inspection, and 8-dimension explanation readiness on LeetCode — built for zero-cost unpacked installation and strict source-code privacy.
 
 ---
 
@@ -49,7 +49,7 @@ In-editor Chrome Side-Panel companion for progressive Level `1–5` hints, Optio
 
 ## 4. Supported Side-Panel Actions
 
-- **Get Hint:** Requests backend-gated Level `1–5` hints (`POST /api/v1/mentor/hint`) or Clarify turns, renders concise bulleted guidance and collapsible RAG Evidence chips, and optionally runs a consented Option C code review (`POST /api/v1/mentor/review`) that also records structured submission & mistake patterns.
+- **Get Hint:** Requests backend-gated Level `1–5` hints (`POST /api/v1/mentor/hint`) or Clarify turns, renders concise bulleted guidance and collapsible RAG Evidence chips, and optionally runs a consented transient code review (`POST /api/v1/mentor/review`) that also records structured submission & mistake patterns.
 - **Analyse Code:** Reads the editor **only on click**, submits transient code to `POST /api/v1/submissions` (`leetcode_extension`) + `POST /api/v1/submissions/{id}/analyse`, and displays Tree-sitter C++ findings (`Observed`, `Risk`, `Uncertainty`).
 - **Explain:** Submits structured reasoning (`approach`, `time/space complexity`, `edge cases`, plus collapsible invariant/walkthrough/optional consented code check) to `POST /api/v1/readiness/assess` across the 8 Interview Readiness dimensions.
 - **Manual Paste Fallback:** Each code flow keeps a collapsible fallback textarea so you can paste code directly whenever LeetCode's editor instance is inaccessible.
@@ -59,7 +59,7 @@ In-editor Chrome Side-Panel companion for progressive Level `1–5` hints, Optio
 ## 5. Privacy, Permissions & Limitations
 
 - **Minimal Permissions:** `sidePanel`, `tabs` (active URL slug only), `storage` (local session/hint levels), and `scripting` (explicit-action fallback injection). No `activeTab`, `<all_urls>`, `cookies`, or background keystroke listeners.
-- **Zero Code Retention:** Raw source code is never captured automatically, never written to extension logs or storage, and immediately discarded after FastAPI inspection (`Option C`).
+- **Zero Code Retention:** Raw source code is never captured automatically, never written to extension logs or storage, and immediately discarded after FastAPI inspection.
 - **Known LeetCode Limitations:**
   - If LeetCode updates its React/Monaco internals or mounts an out-of-viewport virtualized file, `.view-lines` DOM fallback reads only rendered viewport lines — use **Paste code manually (fallback)** for long solutions.
   - Non-C++ languages skip deterministic Tree-sitter rules cleanly with explicit `unsupported_language` limitations while Mentor/Readiness flows still run.

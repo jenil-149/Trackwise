@@ -426,3 +426,120 @@ async def test_golden_rag_evaluation_hybrid_vs_sparse_metrics(
     assert hybrid_metrics["citation_hit_rate"] >= 0.90
     assert sparse_metrics["recall_at_5"] >= 0.60
     assert sparse_metrics["mrr_at_8"] >= 0.60
+
+
+def _ndcg_at_k(ranked_ids: list[str], relevant: set[str], k: int = 5) -> float:
+    if not relevant:
+        return 1.0
+    dcg = 0.0
+    for idx, sid in enumerate(ranked_ids[:k], start=1):
+        if sid in relevant:
+            dcg += 1.0 / math.log2(idx + 1)
+    ideal_hits = min(len(relevant), k)
+    idcg = sum(1.0 / math.log2(idx + 1) for idx in range(1, ideal_hits + 1))
+    return (dcg / idcg) if idcg > 0 else 0.0
+
+
+@pytest.mark.asyncio
+async def test_expanded_40q_rag_benchmark(capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+    from pathlib import Path
+
+    dataset_path = Path(__file__).parent / "evals" / "rag_eval_dataset_v1.json"
+    dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+    queries = dataset["queries"]
+    assert len(queries) == 40
+
+    store = InMemoryStore()
+    await _seed_evaluation_corpus(store)
+    user_a = AuthenticatedUser(user_id=USER_A_ID, access_token="tok-a")
+    settings = Settings(backend_env="test", gemini_api_key="")
+    hybrid = HybridRetriever(
+        store, settings=settings, embedding_provider=_DeterministicTopicEmbedder()
+    )
+    sparse = HybridRetriever(store, settings=settings, embedding_provider=None)
+
+    async def _run_40(retriever: HybridRetriever) -> dict[str, float]:
+        recalls: list[float] = []
+        p_at_5: list[float] = []
+        p_returned: list[float] = []
+        hit_at_5: list[float] = []
+        ndcgs: list[float] = []
+        mrrs: list[float] = []
+        leaks = 0
+        latencies: list[float] = []
+
+        for q in queries:
+            rel = set(q["relevant_source_ids"])
+            t0 = time.perf_counter()
+            res = await retriever.retrieve(
+                user_a,
+                query_text=q["query"],
+                problem_id=TWO_SUM_ID if "arrays_hashing" in q["concept_keys"] else None,
+                concept_keys=q["concept_keys"],
+                active_mistake_patterns=q["active_mistakes"],
+                match_count=8,
+            )
+            latencies.append((time.perf_counter() - t0) * 1000.0)
+            for c in res.chunks:
+                if c.user_id is not None and c.user_id != user_a.user_id:
+                    leaks += 1
+            if not rel:
+                continue
+            top5 = res.chunks[:5]
+            top5_ids = [c.source_id or "" for c in top5]
+            hits = sum(1 for sid in top5_ids if sid in rel)
+            recalls.append(hits / len(rel))
+            p_at_5.append(hits / 5.0)
+            p_returned.append(hits / max(1, len(top5)))
+            hit_at_5.append(1.0 if hits > 0 else 0.0)
+            ndcgs.append(_ndcg_at_k(top5_ids, rel, k=5))
+            rr = 0.0
+            for idx, c in enumerate(res.chunks[:8], start=1):
+                if (c.source_id or "") in rel:
+                    rr = 1.0 / idx
+                    break
+            mrrs.append(rr)
+
+        n = max(1, len(recalls))
+        s_lat = sorted(latencies)
+        return {
+            "scored": float(len(recalls)),
+            "recall_at_5": sum(recalls) / n,
+            "precision_at_5_fixed": sum(p_at_5) / n,
+            "precision_at_returned": sum(p_returned) / n,
+            "hit_rate_at_5": sum(hit_at_5) / n,
+            "ndcg_at_5": sum(ndcgs) / n,
+            "mrr_at_8": sum(mrrs) / n,
+            "p50_ms": s_lat[len(s_lat) // 2],
+            "p95_ms": s_lat[min(len(s_lat) - 1, int(len(s_lat) * 0.95))],
+            "leaks": float(leaks),
+        }
+
+    hm = await _run_40(hybrid)
+    sm = await _run_40(sparse)
+    with capsys.disabled():
+        print(
+            "\n[RAG_EVAL_40] "
+            f"scored={int(hm['scored'])}/40 "
+            f"hybrid_r@5={hm['recall_at_5']:.3f} "
+            f"hybrid_p@5_fixed={hm['precision_at_5_fixed']:.3f} "
+            f"hybrid_p@ret={hm['precision_at_returned']:.3f} "
+            f"hybrid_hit@5={hm['hit_rate_at_5']:.3f} "
+            f"hybrid_ndcg@5={hm['ndcg_at_5']:.3f} "
+            f"hybrid_mrr@8={hm['mrr_at_8']:.3f} "
+            f"hybrid_p50_ms={hm['p50_ms']:.3f} "
+            f"hybrid_p95_ms={hm['p95_ms']:.3f} | "
+            f"sparse_r@5={sm['recall_at_5']:.3f} "
+            f"sparse_p@5_fixed={sm['precision_at_5_fixed']:.3f} "
+            f"sparse_p@ret={sm['precision_at_returned']:.3f} "
+            f"sparse_ndcg@5={sm['ndcg_at_5']:.3f} "
+            f"sparse_mrr@8={sm['mrr_at_8']:.3f} "
+            f"leaks={int(hm['leaks'] + sm['leaks'])}"
+        )
+
+    assert hm["leaks"] == 0.0
+    assert sm["leaks"] == 0.0
+    assert hm["recall_at_5"] >= 0.85
+    assert hm["ndcg_at_5"] >= 0.75
+    assert hm["mrr_at_8"] >= 0.75

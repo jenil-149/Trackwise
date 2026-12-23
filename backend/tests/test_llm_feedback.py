@@ -34,6 +34,8 @@ class FakeLlmProvider:
         deterministic_summary: str,
         source_code: str,
         line_count: int,
+        concept_keys: tuple[str, ...] = (),
+        use_few_shot: bool = True,
     ) -> LlmProviderResult:
         self.calls.append(
             {
@@ -41,6 +43,8 @@ class FakeLlmProvider:
                 "deterministic_summary": deterministic_summary,
                 "source_code": source_code,
                 "line_count": line_count,
+                "concept_keys": concept_keys,
+                "use_few_shot": use_few_shot,
             }
         )
         if self.mode == "timeout":

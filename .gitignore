@@ -42,3 +42,8 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Live eval reports (generated locally, never committed)
+backend/tests/evals/reports/
+frontend/playwright-report/
+frontend/test-results/

@@ -454,11 +454,16 @@ export interface MentorTurnResponse {
   idempotent_replay: boolean;
 }
 
+export type MentorSessionType = "hint" | "chat";
+
 export interface MentorSessionResponse {
   id: string;
   user_id: string;
-  problem_id: string;
+  problem_id: string | null;
   submission_id?: string | null;
+  session_type?: MentorSessionType;
+  title?: string | null;
+  concept_key?: string | null;
   current_hint_level: number;
   status: MentorSessionStatus;
   created_at: string;
@@ -468,6 +473,9 @@ export interface MentorSessionResponse {
 export interface MentorMessagePayload {
   summary?: string;
   hint?: string;
+  answer?: string;
+  key_points?: string[];
+  follow_up_question?: string;
   evidence?: MentorEvidenceItem[];
   uncertainties?: string[];
   next_step_question?: string;
@@ -480,7 +488,7 @@ export interface MentorMessageResponse {
   session_id: string;
   user_id: string;
   role: MentorMessageRole;
-  hint_level: number;
+  hint_level: number | null;
   question_preview?: string | null;
   response_payload: MentorMessagePayload;
   cited_chunk_ids: string[];
@@ -596,6 +604,8 @@ export interface MentorAskRequest {
 }
 
 export interface MentorAskResponse {
+  session_id?: string | null;
+  session_title?: string | null;
   answer: string;
   key_points: string[];
   evidence: MentorEvidenceItem[];

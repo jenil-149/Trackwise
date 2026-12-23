@@ -14,6 +14,7 @@ from app.analysis.providers.llm_gemini import is_gemini_sdk_available
 from app.config import Settings, is_llm_configured
 from app.mentor.policy import (
     MENTOR_PROMPT_VERSION,
+    RAG_QA_PROMPT_VERSION,
     MentorAskDraft,
     MentorModelDraft,
     build_mentor_system_instruction,
@@ -40,7 +41,7 @@ class MentorAskProviderResult:
     status_value: str  # "succeeded" | "failed" | "timeout" | "validation_failed"
     draft: MentorAskDraft | None
     model_version: str
-    prompt_version: str = "rag-qa-v1"
+    prompt_version: str = RAG_QA_PROMPT_VERSION
     error_code: str | None = None
     latency_ms: int = 0
 

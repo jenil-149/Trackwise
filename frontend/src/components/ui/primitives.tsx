@@ -41,10 +41,10 @@ export function MetricStrip({
 }) {
   const toneClass: Record<string, string> = {
     default: "text-[var(--text)]",
-    ok: "text-[var(--ok)]",
-    warn: "text-[var(--warn)]",
+    ok: "text-[var(--text)]",
+    warn: "text-[var(--brand-strong)]",
     danger: "text-[var(--danger)]",
-    accent: "text-[var(--accent)]",
+    accent: "text-[var(--brand-strong)]",
   };
 
   return (

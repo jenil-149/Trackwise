@@ -10,6 +10,12 @@ import type { DetectedMistake, MistakeListResponse, MistakeStatus } from "@/type
 
 type FilterOption = "all" | Exclude<MistakeStatus, "observing">;
 
+function humanizeToken(raw: string): string {
+  const cleaned = raw.replace(/_+/g, " ").trim();
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
 function MistakeCard({ mistake }: { mistake: DetectedMistake }) {
   const evidenceItems = mistake.evidence_entries as Array<{
     submission_id?: string;
@@ -24,69 +30,48 @@ function MistakeCard({ mistake }: { mistake: DetectedMistake }) {
     evidenceItems.find((ev) => typeof ev.concept_key === "string" && ev.concept_key.length > 0)
       ?.concept_key ?? null;
 
+  const displayTitle = mistake.pattern_label
+    ? humanizeToken(mistake.pattern_label)
+    : humanizeToken(mistake.pattern_code);
+  const categoryLabel = mistake.pattern_category ? humanizeToken(mistake.pattern_category) : null;
+  const metaParts = [
+    categoryLabel,
+    `${mistake.distinct_submission_count} submission${mistake.distinct_submission_count === 1 ? "" : "s"}`,
+    `${mistake.occurrence_count} occurrence${mistake.occurrence_count === 1 ? "" : "s"}`,
+    mistake.consecutive_clean_count > 0 ? `${mistake.consecutive_clean_count} clean` : null,
+  ].filter(Boolean);
+
   return (
-    <article className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-[length:var(--text-base)] font-semibold text-[var(--text)]">
-            {mistake.pattern_label ?? mistake.pattern_code}
+    <article className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-card)] transition duration-150 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-elevated)]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h3 className="text-[length:var(--text-base)] font-semibold leading-snug tracking-[-0.01em] text-[var(--text)]">
+            {displayTitle}
           </h3>
-          <p className="mt-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-            {mistake.pattern_category ? `${mistake.pattern_category} · ` : ""}
-            <span className="font-mono">{mistake.pattern_code}</span>
+          <p className="text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
+            {metaParts.join(" · ")}
           </p>
         </div>
         <MistakeStatusBadge status={mistake.status} />
       </div>
 
-      {mistake.pattern_description ? (
-        <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-          {mistake.pattern_description}
-        </p>
-      ) : null}
-
-      <dl className="grid grid-cols-2 gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-[length:var(--text-xs)] sm:grid-cols-4">
-        <div>
-          <dt className="text-[var(--text-muted)]">Affected submissions</dt>
-          <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text)]">
-            {mistake.distinct_submission_count}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[var(--text-muted)]">Total occurrences</dt>
-          <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text)]">
-            {mistake.occurrence_count}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[var(--text-muted)]">Clean streak</dt>
-          <dd className="mt-0.5 font-semibold tabular-nums text-[var(--ok)]">
-            {mistake.consecutive_clean_count}
-          </dd>
-        </div>
-        <div>
-          <dt className="flex items-center gap-1 text-[var(--text-muted)]">
-            <span>Detection confidence</span>
-            <InfoHint
-              label="Detection confidence"
-              text="Static rule confidence in identifying this structural pattern, separate from severity or self-confidence."
-            />
-          </dt>
-          <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text)]">
-            {Math.round(mistake.confidence * 100)}%
-          </dd>
-        </div>
-      </dl>
-
-      {latestEvidence?.observed_evidence ? (
-        <p className="text-[length:var(--text-sm)] text-[var(--text)]">
-          <span className="font-medium text-[var(--text-secondary)]">Latest finding: </span>
-          {latestEvidence.observed_evidence}
-        </p>
+      {mistake.pattern_description || latestEvidence?.observed_evidence ? (
+        <ul className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-snug">
+          {mistake.pattern_description ? (
+            <li className="line-clamp-1 text-[var(--text-secondary)]">
+              {mistake.pattern_description}
+            </li>
+          ) : null}
+          {latestEvidence?.observed_evidence ? (
+            <li className="line-clamp-1 font-medium text-[var(--text)]">
+              {latestEvidence.observed_evidence}
+            </li>
+          ) : null}
+        </ul>
       ) : null}
 
       {evidenceItems.length > 0 ? (
-        <details className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[length:var(--text-xs)]">
+        <details className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 py-2 text-[length:var(--text-xs)]">
           <summary className="cursor-pointer font-medium text-[var(--text-secondary)] hover:text-[var(--text)]">
             View evidence ({evidenceItems.length})
           </summary>

@@ -550,8 +550,12 @@ class LlmIssueItem(BaseModel):
     line_start: int | None = Field(default=None, ge=1)
     line_end: int | None = Field(default=None, ge=1)
     category: str = Field(min_length=1, max_length=60)
+    severity: Literal["low", "medium", "high"] | None = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=6)
     title: str = Field(min_length=1, max_length=120)
     explanation: str = Field(min_length=1, max_length=600)
+    causal_explanation: str | None = Field(default=None, max_length=600)
     suggestion: str = Field(min_length=1, max_length=600)
 
 
@@ -559,6 +563,8 @@ class LlmStructuredFeedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     summary: str = Field(min_length=1, max_length=800)
+    prerequisite_check: str | None = Field(default=None, max_length=500)
+    root_cause_hypothesis: str | None = Field(default=None, max_length=600)
     time_complexity_note: str = Field(min_length=1, max_length=400)
     space_complexity_note: str = Field(min_length=1, max_length=400)
     readability_and_style: list[str] = Field(default_factory=list, max_length=8)
@@ -662,6 +668,11 @@ class MentorSessionStatus(StrEnum):
     ABANDONED = "abandoned"
 
 
+class MentorSessionType(StrEnum):
+    HINT = "hint"
+    CHAT = "chat"
+
+
 class MentorMessageRole(StrEnum):
     USER = "user"
     MENTOR = "mentor"
@@ -708,8 +719,11 @@ class HybridRetrievedChunk(BaseModel):
 class MentorSessionResponse(BaseModel):
     id: UUID
     user_id: UUID
-    problem_id: UUID
+    problem_id: UUID | None = None
     submission_id: UUID | None = None
+    session_type: MentorSessionType = MentorSessionType.HINT
+    title: str | None = None
+    concept_key: str | None = None
     current_hint_level: int = Field(ge=1, le=5)
     status: MentorSessionStatus
     created_at: datetime
@@ -721,7 +735,7 @@ class MentorMessageResponse(BaseModel):
     session_id: UUID
     user_id: UUID
     role: MentorMessageRole
-    hint_level: int = Field(ge=1, le=5)
+    hint_level: int | None = Field(default=None, ge=1, le=5)
     question_preview: str | None = None
     response_payload: dict[str, Any] = Field(default_factory=dict)
     cited_chunk_ids: list[UUID] = Field(default_factory=list)
@@ -799,14 +813,18 @@ class MentorAskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(min_length=3, max_length=1000)
+    session_id: UUID | None = None
     concept_key: str | None = Field(default=None, max_length=80)
     problem_id: UUID | None = None
     history: list[MentorAskHistoryTurn] = Field(default_factory=list, max_length=6)
+    idempotency_key: UUID | None = None
 
 
 class MentorAskResponse(BaseModel):
     """Response from global cross-concept Hybrid RAG Q&A chat."""
 
+    session_id: UUID | None = None
+    session_title: str | None = None
     answer: str
     key_points: list[str] = Field(default_factory=list)
     evidence: list[MentorEvidenceItem] = Field(default_factory=list)
@@ -821,7 +839,14 @@ class MentorAskResponse(BaseModel):
 class MentorSessionUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal[MentorSessionStatus.COMPLETED, MentorSessionStatus.ABANDONED]
+    status: Literal[MentorSessionStatus.COMPLETED, MentorSessionStatus.ABANDONED] | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def _require_any_field(self) -> "MentorSessionUpdateRequest":
+        if self.status is None and self.title is None:
+            raise ValueError("Provide at least one of status or title to update.")
+        return self
 
 
 class MentorSessionListResponse(BaseModel):

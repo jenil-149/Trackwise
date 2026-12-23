@@ -206,8 +206,8 @@ Requirements are uniquely numbered so they can be converted into implementation 
 | FR-001 | MVP | Users must be able to register, sign in, sign out, and manage their authenticated session. | Authentication works through the existing Supabase Auth integration; protected pages reject unauthenticated users. |
 | FR-002 | MVP | Each user's practice history, settings, analyses, and recommendations must be associated with that user. | Queries and mutations operate only on the authenticated user's records. |
 | FR-003 | MVP | Users must be able to view and update basic learning preferences. | Preferences persist and are applied by the recommendation service. |
-| FR-004 | MVP *(Implemented locally — pending Cloud 0010 push)* | Users must be able to request deletion of their account data, subject to platform/legal retention requirements. | `POST /api/v1/me/delete-account` and Settings `<dialog>` support `learning_data_only` and `full_account` modes, report partial failures safely, and disclose LeetCode/Gemini limitations. |
-| FR-005 | Later *(Implemented locally)* | Users should be able to export their learning history. | `GET /api/v1/me/export` downloads user-scoped JSON including `mentor_messages` and readiness assessments with zero raw source code. |
+| FR-004 | MVP *(Implemented — Cloud `0010` applied)* | Users must be able to request deletion of their account data, subject to platform/legal retention requirements. | `POST /api/v1/me/delete-account` and Settings `<dialog>` support `learning_data_only` and `full_account` modes, report partial failures safely, and disclose LeetCode/Gemini limitations. |
+| FR-005 | Later *(Implemented — Cloud `0010`–`0011` applied)* | Users should be able to export their learning history. | `GET /api/v1/me/export` downloads user-scoped JSON including `mentor_messages` (`hint` + `chat`) and readiness assessments with zero raw source code. |
 
 ### 7.2 Problem catalogue and topic taxonomy
 
@@ -370,11 +370,13 @@ The system should prefer transfer practice when the goal is to test generalisati
 
 | ID | Priority | Requirement | Acceptance condition |
 |---|---|---|---|
-| FR-080 | MVP | The workout page must present a manageable set of recommended actions. | Recommendations are drawn from the adaptive engine and include a clear reason. |
+| FR-080 | MVP | The workout page must present a manageable set of recommended actions. | Recommendations are drawn from the adaptive engine; supporting rationale is accessible via progressive disclosure (`?` tooltip) to keep queue rows scannable. |
 | FR-081 | MVP | Users must be able to start, complete, skip, or defer an assigned action. | Action state and completion history persist. |
 | FR-082 | MVP | The workout must distinguish overdue, due, suggested, and future work. | The UI does not label future tasks as overdue. |
-| FR-083 | MVP | Users must be able to see why an action was recommended. | The explanation references actual user evidence or clearly states that the recommendation is exploratory. |
+| FR-083 | MVP | Users must be able to see why an action was recommended. | The explanation (referencing actual user evidence or exploratory flag) is available on demand without cluttering the problem row. |
 | FR-084 | Later | The workout should support daily workload and time preferences. | Scheduling uses preferences without silently changing mastery evidence. |
+
+> **Current UI implementation note (2026-12-23):** `/analytics` is consolidated into `/dashboard` with a fixed-height current-month default activity heatmap (`Month | Year` toggle, zero horizontal scroll) and a single **Start workout** CTA in the header. General `/mentor` RAG chat conversations are persisted in `mentor_sessions` (`session_type='chat'`) via `0011_mentor_chat_persistence.sql` with deterministic titles, pagination (`limit=30`), rename/delete, and a 4-turn server-side context window.
 
 ### 7.10 AI mentor and progressive hints
 
@@ -771,7 +773,7 @@ This is a target logical model, not a mandate to create every table exactly as n
 
 ### Illustrative knowledge table
 
-The following is an example shape, not a migration to apply without reconciling the existing schema. `VECTOR(768)` is only an example; use the actual dimension of the selected embedding model.
+The schema below reflects the locked production configuration (`0007_knowledge_chunks_pgvector.sql` + `0008_fix_vector_search_path.sql`): `gemini-embedding-001` with explicit **`VECTOR(768)`** dimensions and generated English `TSVECTOR`.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -1346,13 +1348,13 @@ The improved Trackwise MVP can be considered ready for a controlled user test wh
 - [x] Recommendations choose among retry, concept revision, transfer practice, and explanation practice.
 - [x] A confident independent solve is not automatically assigned unnecessary repetition.
 - [x] The workout page can start, complete, skip, or defer actions.
-- [x] Users can understand why each recommendation was made.
+- [x] Users can understand why each recommendation was made. *(Available on demand via the subtle `?` tooltip on each workout row.)*
 - [x] The mentor uses progressive hints and enforces hint level on the backend.
 - [x] RAG retrieval is user-scoped and does not treat retrieved content as instructions.
-- [x] Private data is protected by RLS and tested for cross-user leakage. *(Verified on live Supabase Cloud via `test_rls_cloud_sprint5.py` after `0009_mentor_sessions.sql` deployment; local Docker Supabase RLS test remains skipped without local stack.)*
+- [x] Private data is protected by RLS and tested for cross-user leakage. *(All migrations `0001`–`0011` are applied on Supabase Cloud `pboswzutagzaxtqbbgvs` as of `2026-12-23`. `test_rls_cloud_sprint5.py` passed against `0009`; live two-account Cloud RLS smoke verification for `0010`–`0011` remains recommended.)*
 - [x] AI failures do not discard underlying user activity.
 - [x] Core rules, permissions, sync behaviour, and AI guardrails have automated tests.
-- [x] A small evaluation set exists for analysis, retrieval, and recommendation quality.
+- [x] A small evaluation set exists for analysis, retrieval, and recommendation quality. *(Offline deterministic `[RAG_EVAL]` 10-query benchmark and `prompt-eval-v1` 4-case suite pass in CI; see [TESTING_AND_EVALUATION.md](./engineering/TESTING_AND_EVALUATION.md).)*
 - [x] Deployment secrets are server-side and `.env.example` is documented.
 - [x] Documentation accurately describes implemented features and known limitations.
 

@@ -23,6 +23,8 @@ const PROBLEMS: ProblemSummary[] = [
 
 function makeAskResponse(overrides: Partial<MentorAskResponse> = {}): MentorAskResponse {
   return {
+    session_id: "sess-1",
+    session_title: "Why do I keep getting off-by-one errors?",
     answer: "Use a strict upper bound (< size()) when iterating 0-based containers.",
     key_points: [
       "Avoid <= nums.size() in C++ loops.",
@@ -45,9 +47,17 @@ function makeAskResponse(overrides: Partial<MentorAskResponse> = {}): MentorAskR
       unverified_citations_stripped: false,
     },
     model_version: "gemini-2.5-flash-lite",
-    prompt_version: "rag-qa-v1",
+    prompt_version: "rag-qa-v2",
     latency_ms: 42,
     ...overrides,
+  };
+}
+
+function emptySessionsResponse() {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ items: [], total: 0 }),
   };
 }
 
@@ -57,12 +67,15 @@ describe("RagChatWorkspace", () => {
     window.localStorage.clear();
   });
 
-  it("renders starter prompts, sends scoped RAG question, and shows key points & evidence", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => makeAskResponse(),
-    });
+  it("renders starter prompts, sends scoped RAG question, persists session_id, and shows evidence", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(emptySessionsResponse())
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => makeAskResponse(),
+      });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<RagChatWorkspace accessToken="tok" concepts={CONCEPTS} problems={PROBLEMS} />);
@@ -81,22 +94,142 @@ describe("RagChatWorkspace", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText("Use a strict upper bound (< size()) when iterating 0-based containers.")
+        screen.getByText("Use a strict upper bound (< size()) when iterating 0-based containers."),
       ).toBeInTheDocument();
     });
 
     expect(screen.getByText("Avoid <= nums.size() in C++ loops.")).toBeInTheDocument();
-    expect(screen.getByText(/Observed & cited evidence \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sources \(1\)/i)).toBeInTheDocument();
 
-    const [, init] = fetchMock.mock.calls[0];
-    const parsedBody = JSON.parse(String((init as RequestInit).body));
+    const askCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/api/v1/mentor/ask"));
+    expect(askCall).toBeTruthy();
+    const parsedBody = JSON.parse(String((askCall?.[1] as RequestInit).body));
     expect(parsedBody.concept_key).toBe("arrays_hashing");
     expect(parsedBody.problem_id).toBe("p1");
+    expect(parsedBody.session_id).toBeNull();
   });
 
-  it("handles 429 and 503 API errors cleanly with accessible alerts", async () => {
+  it("loads persisted chat metadata, lazily loads thread messages, renames, and deletes", async () => {
     const fetchMock = vi
       .fn()
+      // Initial list
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [
+            {
+              id: "sess-1",
+              user_id: "u1",
+              problem_id: null,
+              session_type: "chat",
+              title: "Binary search review",
+              current_hint_level: 1,
+              status: "active",
+              created_at: "2026-12-20T10:00:00Z",
+              updated_at: "2026-12-20T10:05:00Z",
+            },
+          ],
+          total: 1,
+        }),
+      })
+      // Lazy thread fetch
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          session: {
+            id: "sess-1",
+            user_id: "u1",
+            problem_id: null,
+            session_type: "chat",
+            title: "Binary search review",
+            current_hint_level: 1,
+            status: "active",
+            created_at: "2026-12-20T10:00:00Z",
+            updated_at: "2026-12-20T10:05:00Z",
+          },
+          messages: [
+            {
+              id: "m1",
+              session_id: "sess-1",
+              user_id: "u1",
+              role: "user",
+              hint_level: null,
+              question_preview: "Why does my binary search loop forever?",
+              response_payload: {},
+              cited_chunk_ids: [],
+              created_at: "2026-12-20T10:00:00Z",
+            },
+            {
+              id: "m2",
+              session_id: "sess-1",
+              user_id: "u1",
+              role: "mentor",
+              hint_level: null,
+              response_payload: {
+                answer: "Check your mid rounding when updating lo = mid.",
+                key_points: ["Use mid = lo + (hi - lo) / 2"],
+              },
+              cited_chunk_ids: [],
+              created_at: "2026-12-20T10:00:02Z",
+            },
+          ],
+          citations: [],
+        }),
+      })
+      // Rename PATCH
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: "sess-1",
+          user_id: "u1",
+          problem_id: null,
+          session_type: "chat",
+          title: "DP Revision",
+          current_hint_level: 1,
+          status: "active",
+          created_at: "2026-12-20T10:00:00Z",
+          updated_at: "2026-12-20T10:06:00Z",
+        }),
+      })
+      // Delete DELETE
+      .mockResolvedValueOnce({ ok: true, status: 204 });
+
+    vi.stubGlobal("fetch", fetchMock);
+    render(<RagChatWorkspace accessToken="tok" concepts={CONCEPTS} problems={PROBLEMS} />);
+
+    const threadBtn = await screen.findByRole("button", { name: "Binary search review" });
+    fireEvent.click(threadBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Check your mid rounding when updating lo = mid."),
+      ).toBeInTheDocument();
+    });
+
+    // Rename
+    fireEvent.click(screen.getByRole("button", { name: "Rename Binary search review" }));
+    const renameInput = screen.getByLabelText("Rename conversation");
+    fireEvent.change(renameInput, { target: { value: "DP Revision" } });
+    fireEvent.blur(renameInput);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "DP Revision" })).toBeInTheDocument();
+    });
+
+    // Delete
+    fireEvent.click(screen.getByRole("button", { name: "Delete DP Revision" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "DP Revision" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("handles 429 and 503 API errors cleanly with accessible alerts and rolls back optimistic user bubble", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(emptySessionsResponse())
       .mockResolvedValueOnce({
         ok: false,
         status: 429,
@@ -119,6 +252,7 @@ describe("RagChatWorkspace", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/Rate limit or daily Mentor quota/i);
     });
+    expect(screen.queryByText("Test quota")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/Ask a question grounded/i), {
       target: { value: "Test unavailable" },
@@ -130,15 +264,25 @@ describe("RagChatWorkspace", () => {
     });
   });
 
-  it("supports creating a new chat session and Trackwise Mentor intro without RAG jargon", () => {
+  it("supports creating a new chat session and offers optional legacy localStorage import", async () => {
+    window.localStorage.setItem(
+      "trackwise:mentor-chat:conversations:v2",
+      JSON.stringify([
+        { id: "old-1", title: "Old chat", messages: [{ role: "user", text: "How do heaps work?" }] },
+      ]),
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(emptySessionsResponse()));
+
     render(<RagChatWorkspace accessToken="tok" concepts={CONCEPTS} problems={PROBLEMS} />);
 
-    expect(screen.getByText("Previous conversations")).toBeInTheDocument();
+    expect(screen.getByText("Recent")).toBeInTheDocument();
     expect(
-      screen.getByText("Understand your mistakes. Improve your problem-solving approach."),
+      screen.getByText(
+        "Ask about your mistakes, recent submissions, or what concept to tackle next.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Analyze my recurring mistakes.")).toBeInTheDocument();
     expect(screen.queryByText(/RAG Mentor/i)).toBeNull();
+    expect(await screen.findByRole("button", { name: /Import local chats/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /New chat/i }));
     expect(

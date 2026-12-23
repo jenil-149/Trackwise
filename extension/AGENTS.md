@@ -28,7 +28,8 @@ Per [docs/Trackwise_PRD.md](../docs/Trackwise_PRD.md) (Phase 6 / Section 11 & 25
 
 ## 4. Verification Before Done
 
-Run in `extension/` after edits (once scaffolded):
+Run in `extension/` after edits:
 - Lint (`npm run lint`)
 - Type check (`npx tsc --noEmit`)
-- Build (`npm run build`) and verify `manifest.json` references only real generated icons/assets.
+- Tests (`npm test`)
+- Build & package (`npm run build`, `npm run package`) and verify `manifest.json` references only real generated icons/assets.

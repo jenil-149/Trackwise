@@ -7,7 +7,8 @@ from typing import Protocol
 
 from app.schemas import LlmFeedbackStatus, LlmStructuredFeedback
 
-LLM_PROMPT_VERSION = "llm-v1"
+LLM_PROMPT_VERSION = "llm-v2"
+LEGACY_LLM_PROMPT_VERSION = "llm-v1"
 
 
 @dataclass(frozen=True)
@@ -35,4 +36,6 @@ class LLMProvider(Protocol):
         deterministic_summary: str,
         source_code: str,
         line_count: int,
+        concept_keys: tuple[str, ...] = (),
+        use_few_shot: bool = True,
     ) -> LlmProviderResult: ...

@@ -14,15 +14,18 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SkeletonRows } from "@/components/ui/primitives";
 import { ApiError } from "@/lib/api";
 import type {
   ConceptSummary,
-  MentorAskHistoryTurn,
   MentorAskResponse,
   MentorEvidenceItem,
   MentorEvidenceSourceType,
+  MentorMessageResponse,
+  MentorSessionDetailResponse,
+  MentorSessionListResponse,
+  MentorSessionResponse,
   ProblemSummary,
 } from "@/types/api";
 
@@ -42,9 +45,12 @@ interface StoredConversation {
   title: string;
   updatedAt: string;
   messages: RagChatMessage[];
+  persisted: boolean;
+  loaded: boolean;
 }
 
 const STORAGE_KEY = "trackwise:mentor-chat:conversations:v2";
+const PAGE_SIZE = 30;
 
 const SOURCE_META: Record<
   MentorEvidenceSourceType,
@@ -85,11 +91,36 @@ function resolveBackendBaseUrl(): string {
 
 function createEmptyConversation(): StoredConversation {
   return {
-    id: `conv-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+    id: `draft-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
     title: "New conversation",
     updatedAt: new Date().toISOString(),
     messages: [],
+    persisted: false,
+    loaded: true,
   };
+}
+
+function hydrateSessionMessages(rows: MentorMessageResponse[]): RagChatMessage[] {
+  return rows.map((msg) => {
+    if (msg.role === "user") {
+      return {
+        id: msg.id,
+        role: "user",
+        text: msg.question_preview ?? "",
+      };
+    }
+    const payload = msg.response_payload ?? {};
+    return {
+      id: msg.id,
+      role: "mentor",
+      text: payload.answer ?? payload.hint ?? payload.summary ?? "",
+      keyPoints: Array.isArray(payload.key_points) ? payload.key_points : undefined,
+      evidence: Array.isArray(payload.evidence) ? payload.evidence : undefined,
+      uncertainties: Array.isArray(payload.uncertainties) ? payload.uncertainties : undefined,
+      followUpQuestion: payload.follow_up_question ?? payload.next_step_question,
+      degradedFallback: Boolean(payload.guardrail_flags?.degraded_fallback),
+    };
+  });
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -202,6 +233,11 @@ export function RagChatWorkspace({
   const [activeId, setActiveId] = useState<string>(() => conversations[0].id);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
+  const [totalSessions, setTotalSessions] = useState<number>(0);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [hasLegacyLocal, setHasLegacyLocal] = useState(false);
+  const [importingLocal, setImportingLocal] = useState(false);
 
   const [selectedConcept, setSelectedConcept] = useState("");
   const [selectedProblem, setSelectedProblem] = useState("");
@@ -211,34 +247,166 @@ export function RagChatWorkspace({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedCodeKey, setCopiedCodeKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const threadCacheRef = useRef<Map<string, RagChatMessage[]>>(new Map());
+
+  const fetchSessions = useCallback(
+    async (offset = 0, append = false) => {
+      setLoadingSessions(true);
+      try {
+        const resp = await fetch(
+          `${resolveBackendBaseUrl()}/api/v1/mentor/sessions?session_type=chat&limit=${PAGE_SIZE}&offset=${offset}`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          },
+        );
+        if (!resp.ok) return;
+        const data = (await resp.json()) as MentorSessionListResponse;
+        setTotalSessions(data.total);
+        const mapped: StoredConversation[] = data.items.map((s) => ({
+          id: s.id,
+          title: s.title?.trim() || "New conversation",
+          updatedAt: s.updated_at,
+          messages: threadCacheRef.current.get(s.id) ?? [],
+          persisted: true,
+          loaded: threadCacheRef.current.has(s.id),
+        }));
+        setConversations((prev) => {
+          if (append) {
+            const seen = new Set(prev.map((c) => c.id));
+            return [...prev, ...mapped.filter((c) => !seen.has(c.id))];
+          }
+          const mappedIds = new Set(mapped.map((c) => c.id));
+          const preserved = prev.filter((c) => !mappedIds.has(c.id) && (!c.persisted || c.messages.length > 0));
+          const merged = [...preserved, ...mapped];
+          if (merged.length === 0) {
+            const fresh = createEmptyConversation();
+            setActiveId(fresh.id);
+            return [fresh];
+          }
+          return merged;
+        });
+      } catch {
+        // Keep current sidebar cleanly on transient network issues.
+      } finally {
+        setLoadingSessions(false);
+      }
+    },
+    [accessToken],
+  );
 
   useEffect(() => {
+    void fetchSessions(0, false);
     if (typeof window === "undefined") return;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as StoredConversation[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setConversations(parsed);
-          setActiveId(parsed[0].id);
+        const parsed = JSON.parse(raw) as Array<{ messages?: unknown[] }>;
+        if (
+          Array.isArray(parsed) &&
+          parsed.some((c) => Array.isArray(c.messages) && c.messages.length > 0)
+        ) {
+          setHasLegacyLocal(true);
         }
       }
     } catch {
       // Ignore storage errors cleanly.
     }
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations.slice(0, 15)));
-    } catch {
-      // Ignore quota errors cleanly.
-    }
-  }, [conversations]);
+  }, [fetchSessions]);
 
   const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0];
   const messages = activeConv?.messages ?? [];
+
+  async function handleSelectConversation(conv: StoredConversation) {
+    setActiveId(conv.id);
+    setError(null);
+    setLastFailedQuestion(null);
+    if (!conv.persisted || conv.loaded) return;
+
+    const cached = threadCacheRef.current.get(conv.id);
+    if (cached) {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === conv.id ? { ...c, messages: cached, loaded: true } : c)),
+      );
+      return;
+    }
+
+    setLoadingThread(true);
+    try {
+      const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/sessions/${conv.id}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!resp.ok) {
+        throw new ApiError(resp.status, "Failed to load conversation history.");
+      }
+      const detail = (await resp.json()) as MentorSessionDetailResponse;
+      const hydrated = hydrateSessionMessages(detail.messages);
+      threadCacheRef.current.set(conv.id, hydrated);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conv.id
+            ? {
+                ...c,
+                title: detail.session.title?.trim() || c.title,
+                messages: hydrated,
+                loaded: true,
+              }
+            : c,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load conversation.");
+    } finally {
+      setLoadingThread(false);
+    }
+  }
+
+  async function handleImportLegacyChats() {
+    if (typeof window === "undefined" || importingLocal) return;
+    setImportingLocal(true);
+    setError(null);
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        setHasLegacyLocal(false);
+        return;
+      }
+      const parsed = JSON.parse(raw) as Array<{
+        title?: string;
+        messages?: Array<{ role?: string; text?: string }>;
+      }>;
+      if (!Array.isArray(parsed)) {
+        setHasLegacyLocal(false);
+        return;
+      }
+      for (const conv of parsed.slice(0, 10)) {
+        const firstUser = conv.messages?.find(
+          (m) => m.role === "user" && typeof m.text === "string" && m.text.trim().length >= 3,
+        );
+        if (!firstUser?.text) continue;
+        const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/ask`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            question: firstUser.text.trim().slice(0, 1000),
+            session_id: null,
+          }),
+        });
+        if (!resp.ok) {
+          throw new ApiError(resp.status, "Legacy chat import failed.");
+        }
+      }
+      window.localStorage.removeItem(STORAGE_KEY);
+      setHasLegacyLocal(false);
+      await fetchSessions(0, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to import local chats.");
+    } finally {
+      setImportingLocal(false);
+    }
+  }
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
@@ -258,9 +426,10 @@ export function RagChatWorkspace({
         if (conv.id !== activeConv.id) return conv;
         const nextMessages = updater(conv.messages);
         const nextTitle =
-          conv.title === "New conversation" && titleSeed
-            ? titleSeed.slice(0, 44)
-            : conv.title;
+          conv.title === "New conversation" && titleSeed ? titleSeed.slice(0, 44) : conv.title;
+        if (conv.persisted) {
+          threadCacheRef.current.set(conv.id, nextMessages);
+        }
         return {
           ...conv,
           title: nextTitle,
@@ -281,30 +450,72 @@ export function RagChatWorkspace({
     setLoading(false);
   }
 
-  function handleDeleteConversation(id: string) {
+  async function handleDeleteConversation(conv: StoredConversation) {
+    if (conv.persisted) {
+      try {
+        const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/sessions/${conv.id}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!resp.ok && resp.status !== 204) {
+          throw new ApiError(resp.status, "Failed to delete conversation.");
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to delete conversation.");
+        return;
+      }
+      threadCacheRef.current.delete(conv.id);
+      setTotalSessions((t) => Math.max(0, t - 1));
+    }
+
     setConversations((prev) => {
-      const remaining = prev.filter((c) => c.id !== id);
+      const remaining = prev.filter((c) => c.id !== conv.id);
       if (remaining.length === 0) {
         const fresh = createEmptyConversation();
         setActiveId(fresh.id);
         return [fresh];
       }
-      if (activeId === id) {
+      if (activeId === conv.id) {
         setActiveId(remaining[0].id);
       }
       return remaining;
     });
   }
 
-  function handleSaveRename(id: string) {
-    const clean = titleDraft.trim();
-    if (clean) {
-      setConversations((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, title: clean.slice(0, 60) } : c)),
-      );
-    }
+  async function handleSaveRename(conv: StoredConversation) {
+    const clean = titleDraft.trim().slice(0, 80);
     setEditingTitleId(null);
     setTitleDraft("");
+    if (!clean || clean === conv.title) return;
+
+    const prevTitle = conv.title;
+    setConversations((prev) => prev.map((c) => (c.id === conv.id ? { ...c, title: clean } : c)));
+    if (!conv.persisted) return;
+
+    try {
+      const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/sessions/${conv.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ title: clean }),
+      });
+      if (!resp.ok) {
+        throw new ApiError(resp.status, "Failed to rename conversation.");
+      }
+      const updated = (await resp.json()) as MentorSessionResponse;
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conv.id ? { ...c, title: updated.title?.trim() || clean } : c,
+        ),
+      );
+    } catch (err) {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === conv.id ? { ...c, title: prevTitle } : c)),
+      );
+      setError(err instanceof Error ? err.message : "Failed to rename conversation.");
+    }
   }
 
   async function handleCopyMessage(msg: RagChatMessage) {
@@ -334,9 +545,11 @@ export function RagChatWorkspace({
     setLastFailedQuestion(null);
     setLoading(true);
 
+    const tempUserId = `user-${Date.now()}`;
+    const targetConv = activeConv;
     if (!isRetry) {
       const userMsg: RagChatMessage = {
-        id: `user-${Date.now()}`,
+        id: tempUserId,
         role: "user",
         text: trimmed,
       };
@@ -347,11 +560,6 @@ export function RagChatWorkspace({
       }
     }
 
-    const nextHistory: MentorAskHistoryTurn[] = messages.slice(-4).map((m) => ({
-      role: m.role,
-      text: m.text.slice(0, 500),
-    }));
-
     try {
       const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/ask`, {
         method: "POST",
@@ -361,9 +569,9 @@ export function RagChatWorkspace({
         },
         body: JSON.stringify({
           question: trimmed,
+          session_id: targetConv.persisted ? targetConv.id : null,
           concept_key: selectedConcept || null,
           problem_id: selectedProblem || null,
-          history: nextHistory,
         }),
         signal: controller.signal,
       });
@@ -384,8 +592,46 @@ export function RagChatWorkspace({
         followUpQuestion: data.follow_up_question,
         degradedFallback: data.guardrail_flags.degraded_fallback,
       };
-      updateActiveMessages((prev) => [...prev, mentorMsg]);
+      const resolvedId = data.session_id || targetConv.id;
+      const resolvedTitle = data.session_title?.trim() || targetConv.title;
+
+      setConversations((prev) => {
+        const next = prev.map((conv) => {
+          if (conv.id !== targetConv.id) return conv;
+          const nextMessages = [...conv.messages, mentorMsg];
+          if (data.session_id) {
+            threadCacheRef.current.set(data.session_id, nextMessages);
+          }
+          return {
+            ...conv,
+            id: resolvedId,
+            title: resolvedTitle,
+            persisted: Boolean(data.session_id) || conv.persisted,
+            loaded: true,
+            updatedAt: new Date().toISOString(),
+            messages: nextMessages,
+          };
+        });
+        return next;
+      });
+      if (data.session_id && data.session_id !== targetConv.id) {
+        setActiveId(data.session_id);
+        setTotalSessions((t) => t + 1);
+      }
     } catch (err) {
+      if (!isRetry) {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConv.id
+              ? {
+                  ...c,
+                  title: c.persisted ? c.title : targetConv.title,
+                  messages: c.messages.filter((m) => m.id !== tempUserId),
+                }
+              : c,
+          ),
+        );
+      }
       setLastFailedQuestion(trimmed);
       if (err instanceof DOMException && err.name === "AbortError") {
         setError("Generation stopped.");
@@ -409,24 +655,24 @@ export function RagChatWorkspace({
   const problemTitle = problems.find((p) => p.id === selectedProblem)?.title ?? null;
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Left sidebar: conversation management */}
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      {/* Left rail: minimal conversation history */}
       <aside
         aria-label="Conversation history"
-        className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-3.5 lg:col-span-3"
+        className="flex shrink-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--sidebar)]/50 px-3 py-3 lg:w-64 lg:border-b-0 lg:border-r lg:py-4"
       >
         <button
           type="button"
           onClick={handleNewChat}
-          className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[length:var(--text-xs)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+          className="inline-flex min-h-[38px] w-full items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[length:var(--text-xs)] font-semibold text-[var(--text)] transition hover:bg-[var(--surface-elevated)]"
         >
-          <Plus size={14} weight="bold" aria-hidden="true" />
+          <Plus size={15} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
           <span>New chat</span>
         </button>
 
-        <div className="space-y-1">
-          <p className="px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Previous conversations
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+          <p className="px-2.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+            Recent
           </p>
           <ul className="space-y-0.5">
             {conversations.map((conv) => {
@@ -434,91 +680,114 @@ export function RagChatWorkspace({
               return (
                 <li
                   key={conv.id}
-                  className={`group flex items-center justify-between gap-1 rounded-[var(--radius-sm)] px-2 py-1.5 text-[length:var(--text-xs)] ${
+                  className={`group flex items-center justify-between gap-1 rounded-[var(--radius-sm)] px-3 py-1.5 text-[length:var(--text-xs)] transition ${
                     isActive
-                      ? "bg-[var(--surface-elevated)] font-semibold text-[var(--text)]"
+                      ? "bg-[var(--accent-soft)] font-semibold text-[var(--text)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
                   }`}
                 >
                   {editingTitleId === conv.id ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleSaveRename(conv.id);
-                      }}
-                      className="flex flex-1 gap-1"
-                    >
-                      <input
-                        aria-label="Rename conversation"
-                        value={titleDraft}
-                        onChange={(e) => setTitleDraft(e.target.value)}
-                        onBlur={() => handleSaveRename(conv.id)}
-                        autoFocus
-                        className="w-full rounded border border-[var(--border-strong)] bg-[var(--bg)] px-1.5 py-0.5 text-[length:var(--text-xs)] text-[var(--text)]"
-                      />
-                    </form>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setActiveId(conv.id)}
-                        className="min-w-0 flex-1 truncate text-left"
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSaveRename(conv);
+                        }}
+                        className="flex flex-1 gap-1"
                       >
-                        {conv.title}
-                      </button>
-                      <div className="flex shrink-0 items-center gap-0.5">
+                        <input
+                          aria-label="Rename conversation"
+                          value={titleDraft}
+                          onChange={(e) => setTitleDraft(e.target.value)}
+                          onBlur={() => void handleSaveRename(conv)}
+                          autoFocus
+                          className="w-full rounded border border-[var(--border-strong)] bg-[var(--bg)] px-1.5 py-0.5 text-[length:var(--text-xs)] text-[var(--text)]"
+                        />
+                      </form>
+                    ) : (
+                      <>
                         <button
                           type="button"
-                          aria-label={`Rename ${conv.title}`}
-                          onClick={() => {
-                            setEditingTitleId(conv.id);
-                            setTitleDraft(conv.title);
-                          }}
-                          className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text)]"
+                          onClick={() => void handleSelectConversation(conv)}
+                          className="min-w-0 flex-1 truncate text-left"
                         >
-                          <PencilSimple size={12} aria-hidden="true" />
+                          {conv.title}
                         </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${conv.title}`}
-                          onClick={() => handleDeleteConversation(conv.id)}
-                          className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)]"
-                        >
-                          <Trash size={12} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </>
-                  )}
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`Rename ${conv.title}`}
+                            onClick={() => {
+                              setEditingTitleId(conv.id);
+                              setTitleDraft(conv.title);
+                            }}
+                            className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            <PencilSimple size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${conv.title}`}
+                            onClick={() => void handleDeleteConversation(conv)}
+                            className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                          >
+                            <Trash size={12} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                 </li>
               );
             })}
           </ul>
+
+          {conversations.filter((c) => c.persisted).length < totalSessions ? (
+            <button
+              type="button"
+              disabled={loadingSessions}
+              onClick={() =>
+                void fetchSessions(conversations.filter((c) => c.persisted).length, true)
+              }
+              className="mt-1 w-full rounded-[var(--radius-sm)] border border-[var(--border)] px-2.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+            >
+              {loadingSessions ? "Loading..." : "Load more"}
+            </button>
+          ) : null}
+
+          {hasLegacyLocal ? (
+            <button
+              type="button"
+              disabled={importingLocal}
+              onClick={() => void handleImportLegacyChats()}
+              className="mt-2 w-full rounded-[var(--radius-sm)] border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)] hover:opacity-90 disabled:opacity-50"
+            >
+              {importingLocal ? "Importing..." : "Import local chats"}
+            </button>
+          ) : null}
         </div>
       </aside>
 
-      {/* Main conventional chat area */}
-      <div className="flex min-h-[540px] flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] lg:col-span-9">
-        {/* Compact chat header with expandable scope controls */}
-        <header className="border-b border-[var(--border)] bg-[var(--bg)]/60 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Brain size={17} className="text-[var(--accent)]" aria-hidden="true" />
-              <span className="truncate text-[length:var(--text-sm)] font-semibold text-[var(--text)]">
-                {activeConv.title === "New conversation" ? "Trackwise Mentor" : activeConv.title}
+      {/* Open Gemini-style chat canvas */}
+      <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg)]">
+        {/* Minimal top bar */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2">
+            <Brain size={18} className="text-[var(--accent)]" aria-hidden="true" />
+            <span className="truncate text-[length:var(--text-sm)] font-semibold text-[var(--text)]">
+              {activeConv.title === "New conversation" ? "Trackwise Mentor" : activeConv.title}
+            </span>
+          </div>
+
+          <details className="relative">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)] transition hover:bg-[var(--surface-muted)] hover:text-[var(--text)]">
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              <span>
+                {conceptName || problemTitle
+                  ? [conceptName, problemTitle].filter(Boolean).join(" · ")
+                  : "All history"}
               </span>
-            </div>
+            </summary>
 
-            <details className="relative">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[length:var(--text-xs)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text)]">
-                <SlidersHorizontal size={13} aria-hidden="true" />
-                <span>
-                  {conceptName || problemTitle
-                    ? [conceptName, problemTitle].filter(Boolean).join(" · ")
-                    : "Scope: All history"}
-                </span>
-              </summary>
-
-              <div className="mt-2 flex flex-wrap items-end gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-elevated)] p-3 text-[length:var(--text-xs)]">
+            <div className="absolute right-0 z-20 mt-2 flex min-w-[260px] flex-col gap-3 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-3.5 text-[length:var(--text-xs)] shadow-lg">
                 <div className="space-y-1">
                   <label
                     htmlFor={conceptSelectId}
@@ -570,14 +839,13 @@ export function RagChatWorkspace({
                       setSelectedConcept("");
                       setSelectedProblem("");
                     }}
-                    className="font-medium text-[var(--accent)] hover:underline"
-                  >
-                    Clear scope
-                  </button>
-                ) : null}
-              </div>
-            </details>
-          </div>
+                  className="self-start font-medium text-[var(--accent)] hover:underline"
+                >
+                  Clear scope
+                </button>
+              ) : null}
+            </div>
+          </details>
         </header>
 
         {/* Scrollable messages stream */}
@@ -585,27 +853,29 @@ export function RagChatWorkspace({
           role="log"
           aria-live="polite"
           aria-label="Trackwise Mentor conversation"
-          className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"
         >
-          {messages.length === 0 ? (
-            <div className="mx-auto flex max-w-xl flex-col items-center justify-center py-10 text-center">
-              <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
-                <Brain size={20} aria-hidden="true" />
-              </div>
-              <h2 className="text-[length:var(--text-xl)] font-semibold text-[var(--text)]">
-                Trackwise Mentor
-              </h2>
-              <p className="mt-1.5 text-[length:var(--text-sm)] text-[var(--text-muted)]">
-                Understand your mistakes. Improve your problem-solving approach.
+          {loadingThread ? (
+            <div className="mx-auto max-w-3xl py-6">
+              <SkeletonRows rows={3} />
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-8 text-center">
+              <Brain size={32} className="mb-3 text-[var(--accent)]" aria-hidden="true" />
+              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
+                What should we work on?
+              </h1>
+              <p className="mt-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
+                Ask about your mistakes, recent submissions, or what concept to tackle next.
               </p>
 
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
+              <div className="mt-7 flex flex-wrap justify-center gap-2">
                 {SUGGESTED_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void submitQuestion(prompt)}
-                    className="rounded-full border border-[var(--border-strong)] bg-[var(--bg)] px-3.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
+                    className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]"
                   >
                     {prompt}
                   </button>
@@ -613,112 +883,110 @@ export function RagChatWorkspace({
               </div>
             </div>
           ) : (
-            <ul className="mx-auto max-w-3xl space-y-5">
+            <ul className="mx-auto max-w-3xl space-y-6">
               {messages.map((msg) => (
                 <li
                   key={msg.id}
                   className={
                     msg.role === "user"
-                      ? "ml-auto w-fit max-w-[85%] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2.5 text-[length:var(--text-sm)] text-[var(--text)]"
-                      : "space-y-3 border-b border-[var(--border)]/60 pb-5 text-[length:var(--text-sm)] last:border-b-0"
+                      ? "ml-auto w-fit max-w-[82%] rounded-[var(--radius-lg)] bg-[var(--surface-elevated)] px-5 py-3 text-[length:var(--text-sm)] text-[var(--text)]"
+                      : "flex gap-3.5 text-[length:var(--text-sm)]"
                   }
                 >
                   {msg.role === "user" ? (
-                    <p className="whitespace-pre-wrap">{msg.text}</p>
+                    <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
                   ) : (
                     <>
-                      <div className="flex items-center justify-between gap-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
-                          <Brain size={14} aria-hidden="true" />
-                          <span>Trackwise Mentor</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyMessage(msg)}
-                          aria-label="Copy response"
-                          className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
-                        >
-                          {copiedId === msg.id ? (
-                            <>
-                              <Check size={12} aria-hidden="true" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={12} aria-hidden="true" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <Brain size={15} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-3">
+                        <ChatMarkdownBlock
+                          text={msg.text}
+                          copiedCodeKey={copiedCodeKey}
+                          onCopyCode={(k, c) => void handleCopyCode(k, c)}
+                        />
 
-                      <ChatMarkdownBlock
-                        text={msg.text}
-                        copiedCodeKey={copiedCodeKey}
-                        onCopyCode={(k, c) => void handleCopyCode(k, c)}
-                      />
-
-                      {msg.keyPoints && msg.keyPoints.length > 0 ? (
-                        <ul className="list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
-                          {msg.keyPoints.map((point, idx) => (
-                            <li key={`${msg.id}-kp-${idx}`}>{point}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-
-                      {msg.followUpQuestion ? (
-                        <button
-                          type="button"
-                          onClick={() => void submitQuestion(msg.followUpQuestion ?? "")}
-                          className="inline-block rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-left text-[length:var(--text-xs)] text-[var(--text-secondary)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
-                        >
-                          Follow up: <span className="text-[var(--text)]">{msg.followUpQuestion}</span>
-                        </button>
-                      ) : null}
-
-                      {msg.evidence && msg.evidence.length > 0 ? (
-                        <details className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[length:var(--text-xs)]">
-                          <summary className="cursor-pointer font-medium text-[var(--ok)]">
-                            Observed &amp; cited evidence ({msg.evidence.length})
-                          </summary>
-                          <ul className="mt-2 space-y-2">
-                            {msg.evidence.map((ev) => {
-                              const meta = SOURCE_META[ev.source_type];
-                              const href = meta.href ? meta.href(ev) : null;
-                              return (
-                                <li
-                                  key={`${ev.source_type}-${ev.source_id}`}
-                                  className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-2.5"
-                                >
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-semibold text-[var(--text)]">
-                                      {ev.label}
-                                    </span>
-                                    <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
-                                      {meta.group} · {meta.label}
-                                    </span>
-                                  </div>
-                                  <p className="mt-1 text-[var(--text-secondary)]">{ev.excerpt}</p>
-                                  {href ? (
-                                    <Link
-                                      href={href}
-                                      className="mt-1 inline-block font-medium text-[var(--accent)] hover:underline"
-                                    >
-                                      Open record
-                                    </Link>
-                                  ) : null}
-                                </li>
-                              );
-                            })}
+                        {msg.keyPoints && msg.keyPoints.length > 0 ? (
+                          <ul className="list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
+                            {msg.keyPoints.map((point, idx) => (
+                              <li key={`${msg.id}-kp-${idx}`}>{point}</li>
+                            ))}
                           </ul>
-                        </details>
-                      ) : null}
+                        ) : null}
 
-                      {msg.uncertainties && msg.uncertainties.length > 0 ? (
-                        <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                          Note: {msg.uncertainties[0]}
-                        </p>
-                      ) : null}
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMessage(msg)}
+                            aria-label="Copy response"
+                            className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-2.5 py-1 text-[var(--text-muted)] transition hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check size={13} aria-hidden="true" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={13} aria-hidden="true" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+
+                          {msg.followUpQuestion ? (
+                            <button
+                              type="button"
+                              onClick={() => void submitQuestion(msg.followUpQuestion ?? "")}
+                              className="rounded-[var(--radius-sm)] bg-[var(--surface)] px-3 py-1 text-left text-[var(--text-secondary)] transition hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]"
+                            >
+                              {msg.followUpQuestion}
+                            </button>
+                          ) : null}
+                        </div>
+
+                        {msg.evidence && msg.evidence.length > 0 ? (
+                          <details className="text-[length:var(--text-xs)]">
+                            <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
+                              Sources ({msg.evidence.length})
+                            </summary>
+                            <ul className="mt-2 space-y-2 border-l-2 border-[var(--border)] pl-3">
+                              {msg.evidence.map((ev) => {
+                                const meta = SOURCE_META[ev.source_type];
+                                const href = meta.href ? meta.href(ev) : null;
+                                return (
+                                  <li key={`${ev.source_type}-${ev.source_id}`} className="space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-semibold text-[var(--text)]">
+                                        {ev.label}
+                                      </span>
+                                      <span className="text-[11px] text-[var(--text-muted)]">
+                                        {meta.group} · {meta.label}
+                                      </span>
+                                    </div>
+                                    <p className="text-[var(--text-secondary)]">{ev.excerpt}</p>
+                                    {href ? (
+                                      <Link
+                                        href={href}
+                                        className="inline-block font-medium text-[var(--accent)] hover:underline"
+                                      >
+                                        Open record
+                                      </Link>
+                                    ) : null}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </details>
+                        ) : null}
+
+                        {msg.uncertainties && msg.uncertainties.length > 0 ? (
+                          <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                            Note: {msg.uncertainties[0]}
+                          </p>
+                        ) : null}
+                      </div>
                     </>
                   )}
                 </li>
@@ -757,15 +1025,15 @@ export function RagChatWorkspace({
           <div ref={streamEndRef} />
         </div>
 
-        {/* Sticky bottom composer */}
+        {/* Gemini-style pill composer */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void submitQuestion(question);
           }}
-          className="border-t border-[var(--border)] bg-[var(--bg)]/80 px-4 py-3"
+          className="shrink-0 px-4 pb-4 pt-2 sm:px-6"
         >
-          <div className="mx-auto flex max-w-3xl items-end gap-2.5">
+          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2 shadow-sm transition focus-within:border-[var(--accent)]">
             <div className="min-w-0 flex-1">
               <label htmlFor={inputId} className="sr-only">
                 Ask a question grounded in your Trackwise data
@@ -785,33 +1053,36 @@ export function RagChatWorkspace({
                     void submitQuestion(question);
                   }
                 }}
-                placeholder="Message Trackwise Mentor (Enter to send, Shift+Enter for new line)..."
+                placeholder="Ask Trackwise Mentor..."
                 minLength={3}
                 maxLength={1000}
-                className="block max-h-44 min-h-[44px] w-full resize-none rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-6 text-[var(--text)] placeholder:text-[var(--text-muted)]"
+                className="block max-h-40 min-h-[36px] w-full resize-none bg-transparent py-1.5 text-[length:var(--text-sm)] leading-6 text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus-visible:!outline-none focus-visible:!shadow-none"
               />
             </div>
 
             {loading ? (
               <button
                 type="button"
+                aria-label="Stop generation"
                 onClick={() => abortRef.current?.abort()}
-                className="inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 text-[length:var(--text-sm)] font-semibold text-[var(--danger)]"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--danger-soft)] text-[var(--danger)] transition hover:opacity-90"
               >
-                <Stop size={16} aria-hidden="true" />
-                <span>Stop</span>
+                <Stop size={16} weight="fill" aria-hidden="true" />
               </button>
             ) : (
               <button
                 type="submit"
+                aria-label="Ask Mentor"
                 disabled={question.trim().length < 3}
-                className="inline-flex h-[44px] shrink-0 items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-4 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] disabled:opacity-50"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
               >
-                <PaperPlaneRight size={16} aria-hidden="true" />
-                <span>Ask Mentor</span>
+                <PaperPlaneRight size={16} weight="fill" aria-hidden="true" />
               </button>
             )}
           </div>
+          <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-[var(--text-muted)]">
+            Answers are grounded in your Trackwise history. Verify important details before relying on them.
+          </p>
         </form>
       </div>
     </div>

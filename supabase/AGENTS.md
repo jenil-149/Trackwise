@@ -28,3 +28,4 @@ Read and apply these skills before writing or modifying any SQL, migration, RLS 
 4. **Updates require `SELECT`, `USING`, and `WITH CHECK`:** Include both `USING` and `WITH CHECK` on `UPDATE` policies so rows cannot be reassigned to another `user_id`.
 5. **Views & functions:** Create views with `WITH (security_invoker = true)`. Prefer `SECURITY INVOKER` functions; never place `SECURITY DEFINER` helpers in `public` without explicit `auth.uid()` enforcement and non-exposed schema placement.
 6. **Mandatory RLS tests:** Every new user-owned table must ship with tests proving User A cannot read, insert, update, or delete User B's rows.
+7. **Current schema state:** Migrations `0001`–`0011` exist in `supabase/migrations/` (see [DATABASE_DESIGN.md](../docs/architecture/DATABASE_DESIGN.md)). Never claim a migration is applied on Supabase Cloud without explicit verification.

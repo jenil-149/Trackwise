@@ -269,7 +269,7 @@ describe("Sprint 3 Frontend UI", () => {
     );
 
     render(<DashboardPanel accessToken="tok" profile={profile} analytics={initial} />);
-    expect(screen.getByLabelText(/Annual learning activity heatmap/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Learning activity heatmap/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Problem activity/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Learning independence/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Learning trends/i })).toBeInTheDocument();

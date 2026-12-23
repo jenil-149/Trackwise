@@ -182,14 +182,7 @@ export function WorkoutPanel({
         key={rec.id}
         className="flex flex-col justify-between gap-4 px-5 py-4 transition hover:bg-[var(--surface-muted)]/60 md:flex-row md:items-center"
       >
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-[length:var(--text-xs)]">
-            <WorkoutActionBadge action={rec.action_type} />
-            <span className="font-medium tabular-nums text-[var(--text-muted)]">
-              Priority tier {rec.priority_tier}
-            </span>
-          </div>
-
+        <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-baseline gap-2.5">
             <h3 className="text-[length:var(--text-base)] font-semibold text-[var(--text)]">
               {rec.problem_id ? (
@@ -203,12 +196,13 @@ export function WorkoutPanel({
                 title
               )}
             </h3>
-            <span className="text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
-              {metaParts.join(" · ")}
-            </span>
+            <WorkoutActionBadge action={rec.action_type} />
+            {rec.reason ? <InfoHint label="Why recommended" text={rec.reason} /> : null}
           </div>
 
-          <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">{rec.reason}</p>
+          <p className="text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
+            {metaParts.join(" · ")}
+          </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -266,7 +260,7 @@ export function WorkoutPanel({
         items={[
           { label: "Daily capacity", value: workout.daily_workload_limit, tone: "default" },
           { label: "Due today", value: workout.due_today_count, tone: "accent" },
-          { label: "Completed today", value: workout.completed_today_count, tone: "ok" },
+          { label: "Completed today", value: workout.completed_today_count, tone: "default" },
           {
             label: "Overdue backlog",
             value: workout.overdue_count,
@@ -300,9 +294,6 @@ export function WorkoutPanel({
               text="Daily capacity limits today's active queue separately from older overdue items."
             />
           </div>
-          <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-            Schedule timezone: {workout.timezone}
-          </span>
         </div>
 
         {workout.due_today.length === 0 ? (

@@ -106,8 +106,10 @@ export function HeroAstShowcase() {
 
         <pre className="overflow-x-auto px-4 py-4 font-mono text-[length:var(--text-xs)] leading-6 text-[var(--text)]">
           <code>
-            {"int countPairs(vector<int>& nums, int target) {\n"}
-            {"  for (int i = 0; "}
+            {"int subsetMax(vector<int>& w, int W) {\n"}
+            {"  vector<int> dp(W + 1, 0);\n"}
+            {"  for (int x : w)\n"}
+            {"    "}
             <span
               className={
                 analysed
@@ -115,15 +117,13 @@ export function HeroAstShowcase() {
                   : undefined
               }
             >
-              {"i <= nums.size()"}
+              {"for (int c = x; c <= W; ++c)"}
             </span>
             {analysed ? (
-              <span className="ml-2 font-medium text-[var(--info)]">{"<- use <"}</span>
+              <span className="ml-2 font-medium text-[var(--brand-strong)]">{"<- reverse"}</span>
             ) : null}
-            {"; ++i) {\n"}
-            {"    if (find(nums.begin(), nums.end(), target - nums[i]) != nums.end()) return i;\n"}
-            {"  }\n"}
-            {"  return -1;\n"}
+            {"\n      dp[c] = max(dp[c], dp[c - x] + x);\n"}
+            {"  return dp[W];\n"}
             {"}"}
           </code>
         </pre>
@@ -132,11 +132,12 @@ export function HeroAstShowcase() {
           {analysed ? (
             <div className="space-y-1">
               <p className="font-semibold text-[var(--danger)]">
-                Boundary issue detected · Off-by-one loop condition (lines 2–5)
+                DP transition bug · Forward loop reuses items (lines 4–5)
               </p>
-              <p className="text-[var(--info)]">
-                Loop checks <code>&lt;= nums.size()</code> and performs a linear scan inside the
-                loop. Checked in memory; raw code is never saved.
+              <p className="text-[var(--text-secondary)]">
+                Iterating <code>c</code> from <code>x</code> to <code>W</code> reads updated{" "}
+                <code>dp[c - x]</code> from the same item, turning 0/1 knapsack into unbounded.
+                Checked in memory; raw code is never saved.
               </p>
             </div>
           ) : (
@@ -149,16 +150,16 @@ export function HeroAstShowcase() {
       </div>
 
       {analysed ? (
-        <div className="mt-4 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 shadow-md sm:ml-auto sm:mt-[-1.5rem] sm:mr-3 sm:max-w-sm">
+        <div className="relative z-10 mt-4 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 shadow-[var(--shadow-elevated)] sm:ml-auto sm:mt-[-1.5rem] sm:mr-3 sm:max-w-sm">
           <p className="text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--accent)]">
             Next in your workout
           </p>
           <p className="mt-1 text-[length:var(--text-base)] font-semibold text-[var(--text)]">
-            Targeted boundary practice
+            0/1 vs. unbounded DP
           </p>
           <p className="mt-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-            Picked because repeated loop-bound mistakes and reflection confidence point to an open
-            concept gap.
+            Picked because repeated state-transition mistakes and low reflection confidence point
+            to an open DP gap.
           </p>
         </div>
       ) : null}

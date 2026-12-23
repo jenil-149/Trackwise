@@ -44,6 +44,7 @@ from app.schemas import (
     MentorMessageRole,
     MentorSessionResponse,
     MentorSessionStatus,
+    MentorSessionType,
     MentorTurnResult,
     MistakeStatus,
     PracticeEventCreate,
@@ -352,15 +353,40 @@ class TrackwiseStore(Protocol):
         *,
         problem_id: UUID | None = None,
         status_value: MentorSessionStatus | None = None,
+        session_type: MentorSessionType | None = None,
         limit: int = 20,
+        offset: int = 0,
     ) -> tuple[list[MentorSessionResponse], int]: ...
+    async def create_chat_session(
+        self,
+        user: AuthenticatedUser,
+        *,
+        title: str,
+        concept_key: str | None = None,
+        problem_id: UUID | None = None,
+    ) -> MentorSessionResponse: ...
     async def update_mentor_session_status(
         self,
         user: AuthenticatedUser,
         *,
         session_id: UUID,
-        status_value: MentorSessionStatus,
+        status_value: MentorSessionStatus | None = None,
+        title: str | None = None,
     ) -> MentorSessionResponse | None: ...
+    async def delete_mentor_session(self, user: AuthenticatedUser, *, session_id: UUID) -> bool: ...
+    async def append_chat_turn(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        question_preview: str,
+        response_payload: dict[str, Any],
+        cited_chunk_ids: list[UUID],
+        idempotency_key: UUID | None,
+        model_version: str | None,
+        prompt_version: str | None,
+        latency_ms: int | None,
+    ) -> MentorTurnResult: ...
     async def append_mentor_turn(
         self,
         user: AuthenticatedUser,
@@ -2193,18 +2219,23 @@ class SupabaseStore:
         *,
         problem_id: UUID | None = None,
         status_value: MentorSessionStatus | None = None,
+        session_type: MentorSessionType | None = None,
         limit: int = 20,
+        offset: int = 0,
     ) -> tuple[list[MentorSessionResponse], int]:
         params: dict[str, str] = {
             "select": "*",
             "user_id": f"eq.{user.user_id}",
-            "order": "updated_at.desc",
+            "order": "updated_at.desc,id.desc",
             "limit": str(max(1, min(limit, 100))),
+            "offset": str(max(0, offset)),
         }
         if problem_id is not None:
             params["problem_id"] = f"eq.{problem_id}"
         if status_value is not None:
             params["status"] = f"eq.{status_value.value}"
+        if session_type is not None:
+            params["session_type"] = f"eq.{session_type.value}"
         async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/mentor_sessions",
@@ -2222,23 +2253,110 @@ class SupabaseStore:
                     total = len(items)
             return items, total
 
+    async def create_chat_session(
+        self,
+        user: AuthenticatedUser,
+        *,
+        title: str,
+        concept_key: str | None = None,
+        problem_id: UUID | None = None,
+    ) -> MentorSessionResponse:
+        clean_title = title.strip()[:80] or "New conversation"
+        payload: dict[str, Any] = {
+            "user_id": str(user.user_id),
+            "session_type": MentorSessionType.CHAT.value,
+            "title": clean_title,
+            "concept_key": concept_key,
+            "problem_id": str(problem_id) if problem_id else None,
+            "current_hint_level": 1,
+            "status": MentorSessionStatus.ACTIVE.value,
+        }
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/mentor_sessions",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                json=payload,
+            )
+            self._raise_for_supabase(resp)
+            rows = resp.json()
+            return _row_to_mentor_session(rows[0])
+
     async def update_mentor_session_status(
         self,
         user: AuthenticatedUser,
         *,
         session_id: UUID,
-        status_value: MentorSessionStatus,
+        status_value: MentorSessionStatus | None = None,
+        title: str | None = None,
     ) -> MentorSessionResponse | None:
+        patch: dict[str, Any] = {}
+        if status_value is not None:
+            patch["status"] = status_value.value
+        if title is not None:
+            patch["title"] = title.strip()[:80]
+        if not patch:
+            return await self.get_mentor_session(user, session_id)
         async with self._client() as client:
             resp = await client.patch(
                 f"{self._rest_url}/mentor_sessions",
                 headers=self._user_headers(user, {"Prefer": "return=representation"}),
                 params={"id": f"eq.{session_id}", "user_id": f"eq.{user.user_id}"},
-                json={"status": status_value.value},
+                json=patch,
             )
             self._raise_for_supabase(resp)
             rows = resp.json()
             return _row_to_mentor_session(rows[0]) if rows else None
+
+    async def delete_mentor_session(self, user: AuthenticatedUser, *, session_id: UUID) -> bool:
+        async with self._client() as client:
+            resp = await client.delete(
+                f"{self._rest_url}/mentor_sessions",
+                headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                params={"id": f"eq.{session_id}", "user_id": f"eq.{user.user_id}"},
+            )
+            self._raise_for_supabase(resp)
+            return bool(resp.json())
+
+    async def append_chat_turn(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        question_preview: str,
+        response_payload: dict[str, Any],
+        cited_chunk_ids: list[UUID],
+        idempotency_key: UUID | None,
+        model_version: str | None,
+        prompt_version: str | None,
+        latency_ms: int | None,
+    ) -> MentorTurnResult:
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._rest_url}/rpc/append_mentor_chat_turn",
+                headers=self._user_headers(user),
+                json={
+                    "p_session_id": str(session_id),
+                    "p_question_preview": question_preview,
+                    "p_response_payload": response_payload,
+                    "p_cited_chunk_ids": [str(cid) for cid in cited_chunk_ids],
+                    "p_idempotency_key": str(idempotency_key) if idempotency_key else None,
+                    "p_model_version": model_version,
+                    "p_prompt_version": prompt_version,
+                    "p_latency_ms": latency_ms,
+                },
+            )
+            if resp.status_code in {400, 404} and "not found" in resp.text.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Chat session not found.",
+                )
+            self._raise_for_supabase(resp)
+            data = resp.json()
+            return MentorTurnResult(
+                session=_row_to_mentor_session(data["session"]),
+                mentor_message=_row_to_mentor_message(data["mentor_message"]),
+                idempotent_replay=bool(data.get("idempotent_replay", False)),
+            )
 
     async def append_mentor_turn(
         self,
@@ -2645,11 +2763,15 @@ def _row_to_hybrid_chunk(row: dict[str, Any]) -> HybridRetrievedChunk:
 
 
 def _row_to_mentor_session(row: dict[str, Any]) -> MentorSessionResponse:
+    raw_type = row.get("session_type") or MentorSessionType.HINT.value
     return MentorSessionResponse(
         id=UUID(str(row["id"])),
         user_id=UUID(str(row["user_id"])),
-        problem_id=UUID(str(row["problem_id"])),
+        problem_id=UUID(str(row["problem_id"])) if row.get("problem_id") else None,
         submission_id=UUID(str(row["submission_id"])) if row.get("submission_id") else None,
+        session_type=MentorSessionType(raw_type),
+        title=row.get("title"),
+        concept_key=row.get("concept_key"),
         current_hint_level=int(row["current_hint_level"]),
         status=MentorSessionStatus(row["status"]),
         created_at=row["created_at"],
@@ -2664,7 +2786,7 @@ def _row_to_mentor_message(row: dict[str, Any]) -> MentorMessageResponse:
         session_id=UUID(str(row["session_id"])),
         user_id=UUID(str(row["user_id"])),
         role=MentorMessageRole(row["role"]),
-        hint_level=int(row["hint_level"]),
+        hint_level=int(row["hint_level"]) if row.get("hint_level") is not None else None,
         question_preview=row.get("question_preview"),
         response_payload=row.get("response_payload")
         if isinstance(row.get("response_payload"), dict)
@@ -4461,7 +4583,9 @@ class InMemoryStore:
         *,
         problem_id: UUID | None = None,
         status_value: MentorSessionStatus | None = None,
+        session_type: MentorSessionType | None = None,
         limit: int = 20,
+        offset: int = 0,
     ) -> tuple[list[MentorSessionResponse], int]:
         rows = [
             s
@@ -4469,23 +4593,137 @@ class InMemoryStore:
             if s.user_id == user.user_id
             and (problem_id is None or s.problem_id == problem_id)
             and (status_value is None or s.status == status_value)
+            and (session_type is None or s.session_type == session_type)
         ]
-        rows.sort(key=lambda s: s.updated_at, reverse=True)
-        return rows[: max(1, min(limit, 100))], len(rows)
+        rows.sort(key=lambda s: (s.updated_at, str(s.id)), reverse=True)
+        bounded_offset = max(0, offset)
+        bounded_limit = max(1, min(limit, 100))
+        return rows[bounded_offset : bounded_offset + bounded_limit], len(rows)
+
+    async def create_chat_session(
+        self,
+        user: AuthenticatedUser,
+        *,
+        title: str,
+        concept_key: str | None = None,
+        problem_id: UUID | None = None,
+    ) -> MentorSessionResponse:
+        now = datetime.now(UTC)
+        session = MentorSessionResponse(
+            id=uuid4(),
+            user_id=user.user_id,
+            problem_id=problem_id,
+            submission_id=None,
+            session_type=MentorSessionType.CHAT,
+            title=title.strip()[:80] or "New conversation",
+            concept_key=concept_key,
+            current_hint_level=1,
+            status=MentorSessionStatus.ACTIVE,
+            created_at=now,
+            updated_at=now,
+        )
+        self.mentor_sessions[session.id] = session
+        return session
 
     async def update_mentor_session_status(
         self,
         user: AuthenticatedUser,
         *,
         session_id: UUID,
-        status_value: MentorSessionStatus,
+        status_value: MentorSessionStatus | None = None,
+        title: str | None = None,
     ) -> MentorSessionResponse | None:
         sess = self.mentor_sessions.get(session_id)
         if sess is None or sess.user_id != user.user_id:
             return None
-        updated = sess.model_copy(update={"status": status_value, "updated_at": datetime.now(UTC)})
+        updates: dict[str, Any] = {"updated_at": datetime.now(UTC)}
+        if status_value is not None:
+            updates["status"] = status_value
+        if title is not None:
+            updates["title"] = title.strip()[:80]
+        updated = sess.model_copy(update=updates)
         self.mentor_sessions[session_id] = updated
         return updated
+
+    async def delete_mentor_session(self, user: AuthenticatedUser, *, session_id: UUID) -> bool:
+        sess = self.mentor_sessions.get(session_id)
+        if sess is None or sess.user_id != user.user_id:
+            return False
+        del self.mentor_sessions[session_id]
+        self.mentor_messages = [m for m in self.mentor_messages if m.session_id != session_id]
+        return True
+
+    async def append_chat_turn(
+        self,
+        user: AuthenticatedUser,
+        *,
+        session_id: UUID,
+        question_preview: str,
+        response_payload: dict[str, Any],
+        cited_chunk_ids: list[UUID],
+        idempotency_key: UUID | None,
+        model_version: str | None,
+        prompt_version: str | None,
+        latency_ms: int | None,
+    ) -> MentorTurnResult:
+        sess = self.mentor_sessions.get(session_id)
+        if (
+            sess is None
+            or sess.user_id != user.user_id
+            or sess.session_type != MentorSessionType.CHAT
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat session not found.",
+            )
+        if idempotency_key is not None:
+            for msg in self.mentor_messages:
+                if (
+                    msg.session_id == session_id
+                    and msg.idempotency_key == idempotency_key
+                    and msg.role == MentorMessageRole.MENTOR
+                ):
+                    return MentorTurnResult(
+                        session=sess,
+                        mentor_message=msg,
+                        idempotent_replay=True,
+                    )
+        now = datetime.now(UTC)
+        clean_q = question_preview.strip()[:1000]
+        user_msg = MentorMessageResponse(
+            id=uuid4(),
+            session_id=session_id,
+            user_id=user.user_id,
+            role=MentorMessageRole.USER,
+            hint_level=None,
+            question_preview=clean_q,
+            response_payload={},
+            cited_chunk_ids=[],
+            created_at=now,
+        )
+        mentor_msg = MentorMessageResponse(
+            id=uuid4(),
+            session_id=session_id,
+            user_id=user.user_id,
+            role=MentorMessageRole.MENTOR,
+            hint_level=None,
+            question_preview=None,
+            response_payload=response_payload,
+            cited_chunk_ids=list(cited_chunk_ids),
+            idempotency_key=idempotency_key,
+            model_version=model_version,
+            prompt_version=prompt_version,
+            latency_ms=latency_ms,
+            created_at=now,
+        )
+        self.mentor_messages.extend([user_msg, mentor_msg])
+        updated_sess = sess.model_copy(update={"updated_at": now})
+        self.mentor_sessions[session_id] = updated_sess
+        return MentorTurnResult(
+            session=updated_sess,
+            mentor_message=mentor_msg,
+            idempotent_replay=False,
+        )
 
     async def append_mentor_turn(
         self,

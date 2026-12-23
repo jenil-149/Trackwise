@@ -1,13 +1,12 @@
 "use client";
 
-import { ArrowSquareOut, Brain, ChartLineUp, Fire, WarningOctagon } from "@phosphor-icons/react";
+import { Brain, ChartLineUp, WarningOctagon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
 import {
   ConceptMasteryBadge,
   MistakeStatusBadge,
-  WorkoutActionBadge,
 } from "@/components/status-badge";
 import { EmptyState, InfoHint, MetricStrip } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
@@ -50,10 +49,10 @@ function BreakdownBar({
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   const colors: Record<string, string> = {
     accent: "bg-[var(--accent)]",
-    ok: "bg-[var(--ok)]",
-    warn: "bg-[var(--warn)]",
+    ok: "bg-[var(--brand-strong)]",
+    warn: "bg-[var(--brand-mid)]",
     danger: "bg-[var(--danger)]",
-    muted: "bg-[var(--text-muted)]",
+    muted: "bg-[var(--text-muted)]/60",
   };
   return (
     <div className="space-y-1">
@@ -187,7 +186,6 @@ function LearningTrendsChart({ dailySeries }: { dailySeries: AnalyticsDailyPoint
 export function DashboardPanel({
   accessToken,
   profile,
-  workout,
   analytics: initialAnalytics,
 }: {
   accessToken?: string;
@@ -225,7 +223,6 @@ export function DashboardPanel({
       a.concept_name.localeCompare(b.concept_name),
   );
   const visibleConcepts = showAllConcepts ? sortedConcepts : sortedConcepts.slice(0, 6);
-  const nextTasks = workout?.due_today.slice(0, 3) ?? [];
 
   const independentSolved = analytics?.solve_independence_breakdown.independent_reflections ?? 0;
   const assistedSolved = analytics?.solve_independence_breakdown.assisted_reflections ?? 0;
@@ -263,12 +260,12 @@ export function DashboardPanel({
     {
       label: "Problems solved",
       value: String(profile.solved_problem_count),
-      toneClass: "text-[var(--accent)]",
+      toneClass: "text-[var(--text)]",
     },
     {
       label: "Mastered",
       value: String(profile.mastered_problem_count),
-      toneClass: "text-[var(--ok)]",
+      toneClass: "text-[var(--text)]",
     },
     {
       label: "Proficient concepts",
@@ -444,88 +441,29 @@ export function DashboardPanel({
           )}
         </section>
 
-        <section aria-labelledby="next-practice-heading" className="space-y-3 xl:col-span-5">
+        <section aria-labelledby="learning-trends-heading" className="space-y-3 xl:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <h2
-              id="next-practice-heading"
+              id="learning-trends-heading"
               className="flex items-center gap-1.5 text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
             >
-              <Fire size={18} className="text-[var(--accent)]" aria-hidden="true" />
-              <span>Next practice</span>
+              <ChartLineUp size={18} className="text-[var(--accent)]" aria-hidden="true" />
+              <span>Learning trends</span>
             </h2>
-            <Link
-              href="/workout"
-              className="text-[length:var(--text-xs)] font-medium text-[var(--accent)] hover:underline"
-            >
-              Open workout queue
-            </Link>
+            <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              Window: {windowDays === 365 ? "1Y" : `${windowDays}d`}
+            </span>
           </div>
 
-          {nextTasks.length === 0 ? (
-            <EmptyState
-              title="No tasks queued right now"
-              action={
-                <Link
-                  href="/problems"
-                  className="text-[length:var(--text-xs)] font-medium text-[var(--accent)] hover:underline"
-                >
-                  Browse problems to log practice
-                </Link>
-              }
-            />
-          ) : (
-            <ul className="divide-y divide-[var(--border)] rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
-              {nextTasks.map((task) => (
-                <li key={task.id} className="space-y-2 px-5 py-4">
-                  <div className="flex items-center justify-between gap-2 text-[length:var(--text-xs)]">
-                    <WorkoutActionBadge action={task.action_type} />
-                    <span className="font-medium tabular-nums text-[var(--text-muted)]">
-                      {task.concept_name ? `${task.concept_name} · ` : ""}Tier {task.priority_tier}
-                    </span>
-                  </div>
-
-                  <p className="text-[length:var(--text-base)] font-semibold text-[var(--text)]">
-                    {task.problem_id ? (
-                      <Link
-                        href={`/problems/${task.problem_id}`}
-                        className="hover:text-[var(--accent)] hover:underline"
-                      >
-                        {task.problem_title ?? task.problem_slug}
-                      </Link>
-                    ) : (
-                      task.concept_name
-                    )}
-                  </p>
-
-                  <p className="line-clamp-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                    {task.reason}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-3 pt-1 text-[length:var(--text-xs)]">
-                    {task.external_url ? (
-                      <a
-                        href={task.external_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
-                      >
-                        <span>Solve on LeetCode</span>
-                        <ArrowSquareOut size={13} aria-hidden="true" />
-                      </a>
-                    ) : null}
-                    {task.problem_id ? (
-                      <Link
-                        href={`/problems/${task.problem_id}`}
-                        className="font-medium text-[var(--text-secondary)] hover:text-[var(--text)] hover:underline"
-                      >
-                        Practice &amp; reflect
-                      </Link>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-card)]">
+            {analytics ? (
+              <LearningTrendsChart dailySeries={analytics.daily_series} />
+            ) : (
+              <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                Activity trend history will appear once analytics load.
+              </p>
+            )}
+          </div>
         </section>
       </div>
 
@@ -643,7 +581,7 @@ export function DashboardPanel({
                   Learning independence
                 </h3>
                 {independentRate !== null ? (
-                  <span className="text-[length:var(--text-xs)] font-semibold tabular-nums text-[var(--ok)]">
+                  <span className="text-[length:var(--text-xs)] font-semibold tabular-nums text-[var(--brand-strong)]">
                     {independentRate}% independent
                   </span>
                 ) : null}
@@ -653,7 +591,7 @@ export function DashboardPanel({
                   label="Independently explained"
                   value={independentSolved}
                   max={independenceTotal}
-                  tone="ok"
+                  tone="accent"
                 />
                 <BreakdownBar
                   label="Hint-assisted solutions"
@@ -668,72 +606,13 @@ export function DashboardPanel({
                   tone="muted"
                 />
               </div>
-              <p className="text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
-                {analytics.solve_independence_breakdown.total_submissions ?? 0} submission(s) (
-                {analytics.solve_independence_breakdown.accepted_submissions ?? 0} accepted) ·{" "}
-                {analytics.recommendation_outcomes.completed ?? 0} workout tasks completed
-              </p>
             </section>
           </div>
         </section>
       ) : null}
 
-      {/* 5. Learning trends and Mistake statistics */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <section aria-labelledby="learning-trends-heading" className="space-y-3 xl:col-span-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2
-              id="learning-trends-heading"
-              className="flex items-center gap-1.5 text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
-            >
-              <ChartLineUp size={18} className="text-[var(--accent)]" aria-hidden="true" />
-              <span>Learning trends</span>
-            </h2>
-            <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-              Window: {windowDays === 365 ? "1Y" : `${windowDays}d`}
-            </span>
-          </div>
-
-          <div className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5">
-            {analytics ? (
-              <LearningTrendsChart dailySeries={analytics.daily_series} />
-            ) : (
-              <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                Activity trend history will appear once analytics load.
-              </p>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
-              <span>
-                Developing or stronger concepts:{" "}
-                <strong className="tabular-nums text-[var(--text)]">
-                  {profile.developing_count + profile.proficient_count + profile.strong_count}
-                </strong>
-              </span>
-              {analytics ? (
-                <details className="text-[length:var(--text-xs)]">
-                  <summary className="cursor-pointer font-medium text-[var(--accent)] hover:underline">
-                    Recent daily totals ({analytics.daily_series.length})
-                  </summary>
-                  <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-[var(--text-secondary)]">
-                    {[...analytics.daily_series]
-                      .sort((a, b) => b.date.localeCompare(a.date))
-                      .slice(0, 10)
-                      .map((row) => (
-                        <li key={row.date} className="flex justify-between gap-4 tabular-nums">
-                          <span>{row.date}</span>
-                          <span>
-                            {row.accepted}/{row.submissions} accepted · {row.reflections} reflections
-                          </span>
-                        </li>
-                      ))}
-                  </ul>
-                </details>
-              ) : null}
-            </div>
-          </div>
-        </section>
-
-        <section aria-labelledby="active-mistakes-heading" className="space-y-3 xl:col-span-6">
+      {/* 5. Mistake statistics */}
+      <section aria-labelledby="active-mistakes-heading" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2
               id="active-mistakes-heading"
@@ -750,7 +629,11 @@ export function DashboardPanel({
             </Link>
           </div>
 
-          {analytics ? (
+          {analytics &&
+          ((analytics.mistake_lifecycle_counts.open ?? 0) > 0 ||
+            (analytics.mistake_lifecycle_counts.improving ?? 0) > 0 ||
+            (analytics.mistake_lifecycle_counts.resolved ?? 0) > 0 ||
+            (analytics.mistake_lifecycle_counts.reopened ?? 0) > 0) ? (
             <dl className="grid grid-cols-4 gap-2 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-3 text-center text-[length:var(--text-xs)]">
               <div>
                 <dt className="text-[var(--text-muted)]">Recurring</dt>
@@ -760,13 +643,13 @@ export function DashboardPanel({
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">Improving</dt>
-                <dd className="font-semibold tabular-nums text-[var(--warn)]">
+                <dd className="font-semibold tabular-nums text-[var(--brand-strong)]">
                   {analytics.mistake_lifecycle_counts.improving ?? 0}
                 </dd>
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">Resolved</dt>
-                <dd className="font-semibold tabular-nums text-[var(--ok)]">
+                <dd className="font-semibold tabular-nums text-[var(--text-secondary)]">
                   {analytics.mistake_lifecycle_counts.resolved ?? 0}
                 </dd>
               </div>
@@ -813,8 +696,7 @@ export function DashboardPanel({
               ))}
             </ul>
           )}
-        </section>
-      </div>
+      </section>
     </div>
   );
 }

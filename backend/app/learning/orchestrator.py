@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -53,10 +54,12 @@ async def sync_and_build_workout(
 ) -> WorkoutResponse:
     """Reconcile adaptive workout recommendations against latest mastery and build today's view."""
     current_time = now or datetime.now(UTC)
-    profile = await store.get_or_create_profile(user)
-    inputs = await store.load_user_mastery_inputs(user)
-    masteries = await store.list_concept_masteries(user)
-    existing_recs = await store.list_recommendations(user)
+    profile, inputs, masteries, existing_recs = await asyncio.gather(
+        store.get_or_create_profile(user),
+        store.load_user_mastery_inputs(user),
+        store.list_concept_masteries(user),
+        store.list_recommendations(user),
+    )
 
     sync_plan = plan_recommendation_updates(
         concepts=masteries,
@@ -75,8 +78,9 @@ async def sync_and_build_workout(
             supersede_ids=sync_plan.supersede_ids,
             upsert_rows=sync_plan.upsert_rows,
         )
-
-    refreshed_recs = await store.list_recommendations(user)
+        refreshed_recs = await store.list_recommendations(user)
+    else:
+        refreshed_recs = existing_recs
     return build_workout_view(
         recommendations=refreshed_recs,
         daily_workload_limit=profile.daily_workload_limit,

@@ -784,3 +784,139 @@ async def test_mentor_ask_global_rag_chat_citations_fallback_and_isolation() -> 
         json={"question": "zzzz_unmatched_topic_xyz"},
     )
     assert miss.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_mentor_chat_persistence_crud_isolation_and_export() -> None:
+    store = InMemoryStore()
+    chunk = await _seed_chunk(store)
+    provider = _ApiScriptedMentorProvider(
+        [_ok_hint()],
+        rag_results=[
+            MentorAskProviderResult(
+                status_value="succeeded",
+                draft=MentorAskDraft(
+                    answer="0-based indices end at size() - 1.",
+                    key_points=["Use i < vec.size()."],
+                    cited_chunk_ids=[chunk],
+                    uncertainties=[],
+                    follow_up_question="Want to trace an example?",
+                ),
+                model_version="gemini-2.5-flash-lite",
+                latency_ms=15,
+            ),
+            MentorAskProviderResult(
+                status_value="succeeded",
+                draft=MentorAskDraft(
+                    answer="Prefer strict < bounds over <=.",
+                    key_points=["Trace empty input."],
+                    cited_chunk_ids=[chunk],
+                    uncertainties=[],
+                    follow_up_question="Ready to try a problem?",
+                ),
+                model_version="gemini-2.5-flash-lite",
+                latency_ms=14,
+            ),
+        ],
+    )
+    client = _make_test_client(store, mentor_provider=provider)
+    headers_a = {"Authorization": f"Bearer {make_token(USER_A_ID)}"}
+    headers_b = {"Authorization": f"Bearer {make_token(USER_B_ID)}"}
+
+    # Create a hint session so we can confirm strict separation from chat sessions
+    hint_resp = client.post(
+        "/api/v1/mentor/hint",
+        headers=headers_a,
+        json={"problem_id": str(TWO_SUM_ID), "question": "Need a hint"},
+    )
+    assert hint_resp.status_code == 200
+
+    # Create a new general /mentor chat conversation (deterministic title, no extra LLM call)
+    ask_1 = client.post(
+        "/api/v1/mentor/ask",
+        headers=headers_a,
+        json={"question": "Why do off-by-one loop errors happen with vec.size()?"},
+    )
+    assert ask_1.status_code == 200
+    body_1 = ask_1.json()
+    chat_id = body_1["session_id"]
+    assert chat_id is not None
+    assert body_1["session_title"]
+
+    # Continue the same chat conversation
+    ask_2 = client.post(
+        "/api/v1/mentor/ask",
+        headers=headers_a,
+        json={
+            "session_id": chat_id,
+            "question": "How can I avoid <= size() in C++?",
+        },
+    )
+    assert ask_2.status_code == 200
+    assert ask_2.json()["session_id"] == chat_id
+
+    # Filter list by session_type=chat (excludes hint session)
+    chat_list = client.get(
+        "/api/v1/mentor/sessions?session_type=chat&limit=30&offset=0",
+        headers=headers_a,
+    )
+    assert chat_list.status_code == 200
+    assert chat_list.json()["total"] == 1
+    assert chat_list.json()["items"][0]["id"] == chat_id
+    assert chat_list.json()["items"][0]["session_type"] == "chat"
+
+    # Retrieve persisted messages (2 turns = 4 messages: user + mentor x2)
+    detail = client.get(f"/api/v1/mentor/sessions/{chat_id}", headers=headers_a)
+    assert detail.status_code == 200
+    assert len(detail.json()["messages"]) == 4
+
+    # Cross-user anti-IDOR isolation: User B gets 404 on read, rename, continue, delete
+    assert client.get(f"/api/v1/mentor/sessions/{chat_id}", headers=headers_b).status_code == 404
+    assert (
+        client.patch(
+            f"/api/v1/mentor/sessions/{chat_id}",
+            headers=headers_b,
+            json={"title": "Hacked"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/mentor/ask",
+            headers=headers_b,
+            json={"session_id": chat_id, "question": "Trying to hijack"},
+        ).status_code
+        == 404
+    )
+    assert client.delete(f"/api/v1/mentor/sessions/{chat_id}", headers=headers_b).status_code == 404
+
+    # Title length validation (>80 chars -> 422)
+    bad_rename = client.patch(
+        f"/api/v1/mentor/sessions/{chat_id}",
+        headers=headers_a,
+        json={"title": "x" * 81},
+    )
+    assert bad_rename.status_code == 422
+
+    # Valid rename
+    renamed = client.patch(
+        f"/api/v1/mentor/sessions/{chat_id}",
+        headers=headers_a,
+        json={"title": "Loop Bounds Revision"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "Loop Bounds Revision"
+
+    # Delete cascades messages
+    deleted = client.delete(f"/api/v1/mentor/sessions/{chat_id}", headers=headers_a)
+    assert deleted.status_code == 204
+    assert client.get(f"/api/v1/mentor/sessions/{chat_id}", headers=headers_a).status_code == 404
+    assert all(str(m.session_id) != chat_id for m in store.mentor_messages)
+
+    # Hint session remains untouched
+    hint_list = client.get(
+        "/api/v1/mentor/sessions?session_type=hint",
+        headers=headers_a,
+    )
+    assert hint_list.status_code == 200
+    assert hint_list.json()["total"] == 1

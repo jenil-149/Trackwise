@@ -31,6 +31,7 @@ from app.mentor.policy import (
     MAX_NOTE_CHARS,
     MAX_QUESTION_CHARS,
     MENTOR_PROMPT_VERSION,
+    RAG_QA_PROMPT_VERSION,
     MentorAskDraft,
     MentorModelDraft,
     detect_solution_leakage,
@@ -44,6 +45,12 @@ from app.mentor.policy import (
 from app.mentor.provider import (
     MentorProvider,
     build_optional_mentor_provider,
+)
+from app.prompts import (
+    format_deterministic_findings_json,
+    format_few_shot_block,
+    format_mistake_context_line,
+    select_few_shot_examples,
 )
 from app.rag.embeddings import EmbeddingProvider
 from app.rag.retriever import HybridRetrievalResult, HybridRetriever
@@ -59,7 +66,9 @@ from app.schemas import (
     MentorGuardrailFlags,
     MentorMessageResponse,
     MentorMessageRole,
+    MentorSessionResponse,
     MentorSessionStatus,
+    MentorSessionType,
     MentorTurnResponse,
     ProblemDetail,
     SubmissionOutcome,
@@ -139,10 +148,7 @@ def _format_bounded_prompt(
         f"- {s.submitted_at.date().isoformat()}: {s.language} -> {s.outcome.value}"
         for s in ctx.recent_submissions[:3]
     ]
-    mistakes_lines = [
-        f"- {m.pattern_code} (status={m.status}, occurrences={m.occurrence_count})"
-        for m in ctx.active_mistakes[:5]
-    ]
+    mistakes_lines = [format_mistake_context_line(m) for m in ctx.active_mistakes[:5]]
 
     lines: list[str] = [
         f"TARGET_HINT_LEVEL={target_level} ({level_spec.name})",
@@ -154,15 +160,26 @@ def _format_bounded_prompt(
         "Concept Mastery (observed evidence only): "
         + ("; ".join(ctx.mastery_notes) if ctx.mastery_notes else "insufficient_evidence"),
         "Recent Submissions:\n" + ("\n".join(submissions_lines) if submissions_lines else "- none"),
-        "Active / Recurring Mistakes:\n"
-        + ("\n".join(mistakes_lines) if mistakes_lines else "- none"),
+        "Historical Mistake Observations (do NOT treat SINGLE_SIGHTING_NOT_RECURRING as "
+        "recurring):\n" + ("\n".join(mistakes_lines) if mistakes_lines else "- none"),
     ]
 
     if ctx.transient_ast_summary:
         lines.append(
-            f"Transient AST Observations ({transient_language or 'code'}): "
+            f"Current Deterministic AST Evidence ({transient_language or 'code'}): "
             f"{ctx.transient_ast_summary}"
         )
+
+    few_shot_examples = select_few_shot_examples(
+        task="mentor_hint",
+        concept_keys=ctx.concept_keys,
+        hint_level=target_level,
+        max_examples=1,
+        max_chars=700,
+    )
+    few_shot_block = format_few_shot_block(few_shot_examples)
+    if few_shot_block:
+        lines.append(few_shot_block)
 
     if ctx.prior_turn_notes:
         wrapped_turns = wrap_untrusted_block(
@@ -415,20 +432,7 @@ class MentorService:
 
         transient_summary: str | None = None
         if transient_artifact is not None:
-            finding_labels = [
-                f"{f.pattern_code} (L{f.line_start or '?'}-{f.line_end or '?'}): "
-                f"{f.observed_evidence}"
-                for f in transient_artifact.findings[:4]
-            ]
-            transient_summary = (
-                "; ".join(finding_labels)
-                if finding_labels
-                else (
-                    f"parse={transient_artifact.parse_status.value}, "
-                    f"max_loop_depth={transient_artifact.features.max_loop_depth}, "
-                    f"loops={transient_artifact.features.loop_count}"
-                )
-            )
+            transient_summary = format_deterministic_findings_json(transient_artifact)
             if submission_id is not None:
                 context_evidence.append(
                     MentorEvidenceItem(
@@ -445,11 +449,7 @@ class MentorService:
             )
         elif stored_analyses:
             latest = stored_analyses[0]
-            finding_codes = ", ".join(f.pattern_code for f in latest.findings[:4]) or "none"
-            transient_summary = (
-                f"Latest saved analysis ({latest.language}): parse={latest.parse_status.value}, "
-                f"findings=[{finding_codes}]"
-            )
+            transient_summary = format_deterministic_findings_json(latest)
             context_evidence.append(
                 MentorEvidenceItem(
                     source_type=MentorEvidenceSourceType.SUBMISSION_ANALYSIS,
@@ -927,9 +927,11 @@ class MentorService:
         user: AuthenticatedUser,
         *,
         question: str,
+        session_id: UUID | None = None,
         concept_key: str | None = None,
         problem_id: UUID | None = None,
         history: list[MentorAskHistoryTurn] | None = None,
+        idempotency_key: UUID | None = None,
     ) -> MentorAskResponse:
         """Answer cross-concept/mistake questions grounded in Hybrid RAG and user telemetry."""
         started = time.monotonic()
@@ -941,6 +943,38 @@ class MentorService:
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Question must contain at least 3 non-whitespace characters.",
             )
+
+        existing_session: MentorSessionResponse | None = None
+        server_history: list[MentorAskHistoryTurn] = list(history or [])
+        if session_id is not None:
+            existing_session = await self._store.get_mentor_session(user, session_id)
+            if existing_session is None or existing_session.session_type != MentorSessionType.CHAT:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Chat session not found.",
+                )
+            persisted_msgs = await self._store.list_mentor_messages(
+                user, session_id=existing_session.id
+            )
+            server_history = []
+            for msg in persisted_msgs[-8:]:
+                if msg.role == MentorMessageRole.USER and msg.question_preview:
+                    server_history.append(
+                        MentorAskHistoryTurn(
+                            role=MentorMessageRole.USER,
+                            text=msg.question_preview[:600],
+                        )
+                    )
+                elif msg.role == MentorMessageRole.MENTOR:
+                    ans = str(msg.response_payload.get("answer") or "").strip()
+                    if ans:
+                        server_history.append(
+                            MentorAskHistoryTurn(
+                                role=MentorMessageRole.MENTOR,
+                                text=ans[:600],
+                            )
+                        )
+            server_history = server_history[-4:]
 
         clean_concept = (
             sanitize_untrusted_text(concept_key, max_chars=80).lower() if concept_key else None
@@ -1029,7 +1063,7 @@ class MentorService:
 
         selected_draft: MentorAskDraft | None = None
         used_model_version = "deterministic-fallback"
-        used_prompt_version = "rag-qa-v1"
+        used_prompt_version = RAG_QA_PROMPT_VERSION
         ask_fn = getattr(self._mentor_provider, "generate_rag_answer", None)
 
         if self._mentor_provider is not None and callable(ask_fn):
@@ -1038,7 +1072,7 @@ class MentorService:
             prompt_lines = [
                 f"Scoped Concept: {clean_concept or 'all'}",
                 f"Scoped Problem: {scoped_problem.title if scoped_problem else 'none'}",
-                "Concept Mastery:\n"
+                "Observed Concept Mastery:\n"
                 + (
                     "\n".join(
                         f"- {m.concept_name} ({m.concept_key}): {m.mastery_state.value} "
@@ -1047,19 +1081,23 @@ class MentorService:
                     )
                     or "- insufficient_evidence"
                 ),
-                "Active / Recurring Mistakes:\n"
-                + (
-                    "\n".join(
-                        f"- {m.pattern_code} (status={m.status}, occurrences={m.occurrence_count})"
-                        for m in active_mistakes
-                    )
-                    or "- none"
-                ),
+                "Historical Mistake Observations (do NOT call SINGLE_SIGHTING_NOT_RECURRING "
+                "a recurring weakness):\n"
+                + ("\n".join(format_mistake_context_line(m) for m in active_mistakes) or "- none"),
             ]
-            if history:
+            rag_examples = select_few_shot_examples(
+                task="rag_qa",
+                concept_keys=(clean_concept,) if clean_concept else (),
+                max_examples=1,
+                max_chars=700,
+            )
+            rag_few_shot = format_few_shot_block(rag_examples)
+            if rag_few_shot:
+                prompt_lines.append(rag_few_shot)
+            if server_history:
                 hist_text = "\n".join(
                     f"{turn.role.value}: {sanitize_untrusted_text(turn.text, max_chars=240)}"
-                    for turn in history[-4:]
+                    for turn in server_history[-4:]
                 )
                 prompt_lines.append(
                     wrap_untrusted_block("CHAT_HISTORY", hist_text, nonce=nonce, max_chars=1200)
@@ -1095,7 +1133,7 @@ class MentorService:
             prompt_payload = "\n\n".join(prompt_lines)
 
             result = await ask_fn(prompt_payload=prompt_payload, corrective_retry=False)
-            used_prompt_version = result.prompt_version or "rag-qa-v1"
+            used_prompt_version = result.prompt_version or RAG_QA_PROMPT_VERSION
             if result.status_value == "succeeded" and result.draft is not None:
                 combined = "\n".join(
                     [result.draft.answer, *result.draft.key_points, result.draft.follow_up_question]
@@ -1167,7 +1205,7 @@ class MentorService:
             )
             guardrail_flags = guardrail_flags.model_copy(update={"degraded_fallback": True})
 
-        _valid_ids, cited_evidence, stripped = validate_cited_chunk_ids(
+        valid_ids, cited_evidence, stripped = validate_cited_chunk_ids(
             selected_draft.cited_chunk_ids,
             allowed_chunk_ids=retrieval.allowed_chunk_ids,
             chunks_by_id=chunks_by_id,
@@ -1193,12 +1231,56 @@ class MentorService:
             limit=8,
         )
         latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        final_answer = selected_draft.answer.strip()
+        final_key_points = [p.strip()[:160] for p in selected_draft.key_points if p.strip()][:4]
+        final_uncertainties = list(dict.fromkeys(uncertainties))[:5]
+        final_follow_up = selected_draft.follow_up_question.strip()
+
+        target_session = existing_session
+        if target_session is None:
+            derived_title = " ".join(clean_question.split())[:44].strip() or "New conversation"
+            target_session = await self._store.create_chat_session(
+                user,
+                title=derived_title,
+                concept_key=clean_concept,
+                problem_id=problem_id,
+            )
+
+        cited_uuids: list[UUID] = []
+        for raw_cid in valid_ids:
+            try:
+                cited_uuids.append(UUID(raw_cid))
+            except ValueError:
+                continue
+
+        response_payload: dict[str, Any] = {
+            "answer": final_answer,
+            "key_points": final_key_points,
+            "evidence": [ev.model_dump(mode="json") for ev in merged_evidence],
+            "uncertainties": final_uncertainties,
+            "follow_up_question": final_follow_up,
+            "guardrail_flags": guardrail_flags.model_dump(mode="json"),
+        }
+        await self._store.append_chat_turn(
+            user,
+            session_id=target_session.id,
+            question_preview=clean_question,
+            response_payload=response_payload,
+            cited_chunk_ids=cited_uuids,
+            idempotency_key=idempotency_key,
+            model_version=used_model_version,
+            prompt_version=used_prompt_version,
+            latency_ms=latency_ms,
+        )
+
         return MentorAskResponse(
-            answer=selected_draft.answer.strip(),
-            key_points=[p.strip()[:160] for p in selected_draft.key_points if p.strip()][:4],
+            session_id=target_session.id,
+            session_title=target_session.title,
+            answer=final_answer,
+            key_points=final_key_points,
             evidence=merged_evidence,
-            uncertainties=list(dict.fromkeys(uncertainties))[:5],
-            follow_up_question=selected_draft.follow_up_question.strip(),
+            uncertainties=final_uncertainties,
+            follow_up_question=final_follow_up,
             guardrail_flags=guardrail_flags,
             model_version=used_model_version,
             prompt_version=used_prompt_version,

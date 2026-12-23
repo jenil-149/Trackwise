@@ -30,21 +30,21 @@ export function ProblemStatusBadge({ status }: { status: ProblemStatus }) {
   switch (status) {
     case "Mastered":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--ok-border)] bg-[var(--ok-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--ok)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)]">
           <SealCheck size={16} weight="bold" aria-hidden="true" />
           <span>Mastered</span>
         </span>
       );
     case "Solved":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--accent)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text)]">
           <CheckCircle size={16} weight="bold" aria-hidden="true" />
           <span>Solved</span>
         </span>
       );
     case "Attempted":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--warn-border)] bg-[var(--warn-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--warn)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
           <CircleHalf size={16} weight="bold" aria-hidden="true" />
           <span>Attempted</span>
         </span>
@@ -118,14 +118,14 @@ export function MistakeStatusBadge({ status }: { status: MistakeStatus }) {
       );
     case "improving":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--warn-border)] bg-[var(--warn-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--warn)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)]">
           <TrendUp size={16} weight="bold" aria-hidden="true" />
           <span>Improving</span>
         </span>
       );
     case "resolved":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--ok-border)] bg-[var(--ok-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--ok)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
           <CheckCircle size={16} weight="bold" aria-hidden="true" />
           <span>Resolved</span>
         </span>
@@ -170,21 +170,21 @@ export function ConceptMasteryBadge({ state }: { state: MasteryState }) {
   switch (state) {
     case "strong":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--ok-border)] bg-[var(--ok-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--ok)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)]">
           <SealCheck size={16} weight="bold" aria-hidden="true" />
           <span>Strong</span>
         </span>
       );
     case "proficient":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--accent)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text)]">
           <CheckCircle size={16} weight="bold" aria-hidden="true" />
           <span>Proficient</span>
         </span>
       );
     case "developing":
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--warn-border)] bg-[var(--warn-soft)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--warn)]">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
           <TrendUp size={16} weight="bold" aria-hidden="true" />
           <span>Developing</span>
         </span>

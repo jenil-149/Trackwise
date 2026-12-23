@@ -196,7 +196,7 @@ export default function HomePage() {
               </div>
 
               <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-5">
-                <Brain size={22} weight="bold" className="text-[var(--ok)]" aria-hidden="true" />
+                <Brain size={22} weight="bold" className="text-[var(--brand-strong)]" aria-hidden="true" />
                 <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
                   Concept Mastery States
                 </h3>
@@ -207,7 +207,7 @@ export default function HomePage() {
               </div>
 
               <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-4">
-                <TreeStructure size={22} weight="bold" className="text-[var(--info)]" aria-hidden="true" />
+                <TreeStructure size={22} weight="bold" className="text-[var(--text-secondary)]" aria-hidden="true" />
                 <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
                   C++ Code Analysis
                 </h3>
@@ -229,7 +229,7 @@ export default function HomePage() {
               </div>
 
               <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-4">
-                <ChartBar size={22} weight="bold" className="text-[var(--ok)]" aria-hidden="true" />
+                <ChartBar size={22} weight="bold" className="text-[var(--brand-strong)]" aria-hidden="true" />
                 <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
                   Learning Analytics
                 </h3>
@@ -242,7 +242,7 @@ export default function HomePage() {
               <div className="flex flex-wrap items-center justify-between gap-4 bg-[var(--surface-muted)] p-6 md:col-span-12">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <Sparkle size={20} weight="bold" className="text-[var(--info)]" aria-hidden="true" />
+                    <Sparkle size={20} weight="bold" className="text-[var(--brand-strong)]" aria-hidden="true" />
                     <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
                       Optional AI Code Feedback
                     </h3>
@@ -313,7 +313,7 @@ export default function HomePage() {
               <ShieldCheck
                 size={24}
                 weight="bold"
-                className="mt-0.5 shrink-0 text-[var(--ok)]"
+                className="mt-0.5 shrink-0 text-[var(--brand-strong)]"
                 aria-hidden="true"
               />
               <div className="space-y-1.5">
@@ -331,7 +331,7 @@ export default function HomePage() {
               <CheckCircle
                 size={24}
                 weight="bold"
-                className="mt-0.5 shrink-0 text-[var(--info)]"
+                className="mt-0.5 shrink-0 text-[var(--text-secondary)]"
                 aria-hidden="true"
               />
               <div className="space-y-1.5">

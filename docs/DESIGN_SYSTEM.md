@@ -1,6 +1,6 @@
 # Trackwise Design System & UI/UX Architecture
 
-Canonical visual language, color palette, typography, layout patterns, and component blueprints for Trackwise (`frontend/` and `extension/`). All frontend PRs should implement against these tokens and [frontend/AGENTS.md](../../frontend/AGENTS.md), with machine-readable values mirrored in [tokens.json](./tokens.json).
+Canonical visual language, color palette, typography, layout patterns, and component blueprints for Trackwise (`frontend/` and `extension/`). All frontend PRs should implement against these tokens and [frontend/AGENTS.md](../frontend/AGENTS.md), with machine-readable values mirrored in [tokens.json](../frontend/src/app/tokens.css).
 
 ---
 
@@ -130,7 +130,7 @@ Every new component or route must implement all five states before PR review:
 
 **Motion rules:** Animate only `transform` and `opacity` inside `'use client'` leaf components using `motion/react` wrapped with `useReducedMotion()`. Never attach `window.addEventListener("scroll", ...)`.
 
-**Live Specimen:** Preview all tokens, contrast ratios, typography, hairline bento cells, badges, and interactive states locally at `/design-system` ([frontend/src/app/design-system/page.tsx](../../frontend/src/app/design-system/page.tsx)).
+**Live Specimen:** Preview all tokens, contrast ratios, typography, hairline bento cells, badges, and interactive states locally at `/design-system` ([frontend/src/app/design-system/page.tsx](../frontend/src/app/design-system/page.tsx)).
 
 ---
 

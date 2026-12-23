@@ -1,5 +1,6 @@
 """FastAPI entrypoint for Trackwise backend."""
 
+import asyncio
 import contextvars
 import hashlib
 import logging
@@ -79,6 +80,7 @@ from app.schemas import (
     MentorSessionListResponse,
     MentorSessionResponse,
     MentorSessionStatus,
+    MentorSessionType,
     MentorSessionUpdateRequest,
     MentorTurnResponse,
     MistakeListResponse,
@@ -719,11 +721,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
             problem = await store.get_problem(user, submission.problem_id)
-            finding_codes = ", ".join(f.pattern_code for f in analysis.findings) or "none"
-            det_summary = (
-                f"parse_status={analysis.parse_status}, lines={analysis.line_count}, "
-                f"patterns=[{finding_codes}]"
-            )
+            from app.prompts import format_deterministic_findings_json
+
+            det_summary = format_deterministic_findings_json(analysis)
+            concept_keys = tuple(c.key for c in problem.concepts)
             code_buffer = bytearray(encoded)
             canonical_text = bytes(code_buffer).decode("utf-8", errors="replace")
             result = await provider.generate_feedback(
@@ -734,6 +735,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 deterministic_summary=det_summary,
                 source_code=canonical_text,
                 line_count=analysis.line_count,
+                concept_keys=concept_keys,
+                use_few_shot=True,
             )
             saved = await store.create_llm_feedback(
                 user,
@@ -830,7 +833,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> LearnerProfileResponse:
-        concepts = await store.list_concept_masteries(user)
+        concepts, mistakes, prob_statuses = await asyncio.gather(
+            store.list_concept_masteries(user),
+            store.list_detected_mistakes(user),
+            store.list_user_problem_statuses(user),
+        )
         if not concepts or all(c.evidence_count == 0 for c in concepts):
             # Trigger lazy backfill if submissions/events exist without materialized mastery yet
             inputs = await store.load_user_mastery_inputs(user)
@@ -839,10 +846,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     store, user, trigger_source_type="backfill"
                 )
                 concepts = result.concept_masteries
+                mistakes, prob_statuses = await asyncio.gather(
+                    store.list_detected_mistakes(user),
+                    store.list_user_problem_statuses(user),
+                )
 
-        mistakes = await store.list_detected_mistakes(user)
         active_mistakes = [m for m in mistakes if m.status in {"open", "reopened", "improving"}]
-        prob_statuses = await store.list_user_problem_statuses(user)
         mastered_count = sum(
             1 for st in prob_statuses.values() if st.get("status") == ProblemStatus.MASTERED.value
         )
@@ -1200,9 +1209,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await service.answer_rag_question(
             user,
             question=payload.question,
+            session_id=payload.session_id,
             concept_key=payload.concept_key,
             problem_id=payload.problem_id,
             history=payload.history,
+            idempotency_key=payload.idempotency_key,
         )
 
     @app.get(
@@ -1215,13 +1226,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store: Annotated[TrackwiseStore, Depends(get_store)],
         problem_id: UUID | None = None,
         status_filter: Annotated[MentorSessionStatus | None, Query(alias="status")] = None,
-        limit: int = Query(default=20, ge=1, le=100),
+        session_type: MentorSessionType | None = None,
+        limit: int = Query(default=30, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
     ) -> MentorSessionListResponse:
         items, total = await store.list_mentor_sessions(
             user,
             problem_id=problem_id,
             status_value=status_filter,
+            session_type=session_type,
             limit=limit,
+            offset=offset,
         )
         return MentorSessionListResponse(items=items, total=total)
 
@@ -1271,6 +1286,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user,
             session_id=session_id,
             status_value=payload.status,
+            title=payload.title,
         )
         if updated is None:
             raise HTTPException(
@@ -1278,6 +1294,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Mentor session not found.",
             )
         return updated
+
+    @app.delete(
+        "/api/v1/mentor/sessions/{session_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["mentor"],
+    )
+    async def delete_mentor_session(
+        session_id: UUID,
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        store: Annotated[TrackwiseStore, Depends(get_store)],
+    ) -> None:
+        deleted = await store.delete_mentor_session(user, session_id=session_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Mentor session not found.",
+            )
 
     # -----------------------------------------------------------------------
     # Sprint 6 — Interview Readiness, Extension Pairing, Export & Account Deletion

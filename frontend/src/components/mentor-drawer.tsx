@@ -96,7 +96,7 @@ function hydrateTimeline(
       return {
         id: msg.id,
         role: "user",
-        hintLevel: msg.hint_level,
+        hintLevel: msg.hint_level ?? 1,
         questionPreview: msg.question_preview,
       };
     }
@@ -118,7 +118,7 @@ function hydrateTimeline(
     return {
       id: msg.id,
       role: "mentor",
-      hintLevel: msg.hint_level,
+      hintLevel: msg.hint_level ?? 1,
       summary: payload.summary,
       hint: payload.hint,
       evidence,

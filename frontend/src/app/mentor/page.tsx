@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { RagChatWorkspace } from "@/components/rag-chat-workspace";
 import { AppShell } from "@/components/ui/app-shell";
-import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
@@ -41,15 +40,15 @@ export default async function MentorPage() {
 
   return (
     <AppShell>
-      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
-        <PageHeader title="Trackwise Mentor" />
-
+      <main className="flex h-dvh flex-col overflow-hidden">
         {error ? (
-          <div
-            role="alert"
-            className="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
-          >
-            {error}
+          <div className="p-6">
+            <div
+              role="alert"
+              className="rounded-[var(--radius-lg)] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-[var(--space-4)] text-[length:var(--text-sm)] text-[var(--danger)]"
+            >
+              {error}
+            </div>
           </div>
         ) : (
           <RagChatWorkspace

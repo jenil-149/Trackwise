@@ -5,6 +5,8 @@ import {
   CheckCircle,
   Code,
   Fire,
+  ListChecks,
+  PuzzlePiece,
   ShieldCheck,
   Sparkle,
   TreeStructure,
@@ -47,356 +49,468 @@ const WORKFLOW_STAGES = [
   "Measured improvement",
 ];
 
+const LANDING_MOBILE_NAV = [
+  { href: "#problem", label: "Why", icon: WarningOctagon },
+  { href: "#capabilities", label: "Features", icon: ListChecks },
+  { href: "#previews", label: "Preview", icon: ChartBar },
+  { href: "/login", label: "Sign in", icon: Brain },
+];
+
 export default function HomePage() {
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
+    <div className="min-h-[100dvh] bg-[var(--canvas)] text-[var(--ink)] lg:flex">
       <ScrollProgressRule />
 
-      {/* Section 1: Navigation */}
-      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-[length:var(--text-lg)] font-bold tracking-tight text-[var(--text)]"
-          >
-            <Code size={22} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-            <span>Trackwise</span>
-          </Link>
+      {/* Public product-shell left rail (desktop) */}
+      <aside
+        aria-label="Site navigation"
+        className="hidden w-[var(--sidebar-w)] shrink-0 flex-col justify-between bg-[var(--sidebar)] px-2 pb-3 pt-4 lg:sticky lg:top-0 lg:flex lg:h-[100dvh]"
+      >
+        <div className="space-y-7">
+          <div className="flex items-center px-3 pt-1">
+            <Link
+              href="/"
+              className="flex items-center gap-2.5 text-[18px] font-[500] tracking-tight text-[var(--ink)]"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+                <Code size={18} weight="bold" aria-hidden="true" />
+              </span>
+              <span>Trackwise</span>
+            </Link>
+          </div>
 
-          <nav
-            aria-label="Landing navigation"
-            className="hidden items-center gap-6 text-[length:var(--text-sm)] font-medium text-[var(--text-secondary)] md:flex"
-          >
-            <a href="#problem" className="transition hover:text-[var(--text)]">
-              Product
+          <nav aria-label="Primary sections" className="space-y-0.5 px-0.5">
+            <a
+              href="#top"
+              className="flex min-h-[36px] items-center gap-3 rounded-full bg-[var(--surface-chip)] px-3 text-[13px] font-[540] text-[var(--ink-black)]"
+            >
+              <Sparkle size={18} weight="fill" className="text-[var(--link)]" aria-hidden="true" />
+              <span>Overview</span>
             </a>
-            <a href="#capabilities" className="transition hover:text-[var(--text)]">
-              Features
+            <a
+              href="#problem"
+              className="flex min-h-[36px] items-center gap-3 rounded-full px-3 text-[13px] text-[var(--ink-black)] transition hover:bg-[var(--surface-chip)]/70"
+            >
+              <WarningOctagon size={18} className="text-[var(--ink-muted)]" aria-hidden="true" />
+              <span>Why Trackwise</span>
             </a>
-            <a href="#how-it-works" className="transition hover:text-[var(--text)]">
-              How it works
+            <a
+              href="#capabilities"
+              className="flex min-h-[36px] items-center gap-3 rounded-full px-3 text-[13px] text-[var(--ink-black)] transition hover:bg-[var(--surface-chip)]/70"
+            >
+              <ListChecks size={18} className="text-[var(--ink-muted)]" aria-hidden="true" />
+              <span>Capabilities</span>
             </a>
-            <a href="#privacy" className="transition hover:text-[var(--text)]">
-              Privacy
+            <a
+              href="#how-it-works"
+              className="flex min-h-[36px] items-center gap-3 rounded-full px-3 text-[13px] text-[var(--ink-black)] transition hover:bg-[var(--surface-chip)]/70"
+            >
+              <TreeStructure size={18} className="text-[var(--ink-muted)]" aria-hidden="true" />
+              <span>How it works</span>
+            </a>
+            <a
+              href="#previews"
+              className="flex min-h-[36px] items-center gap-3 rounded-full px-3 text-[13px] text-[var(--ink-black)] transition hover:bg-[var(--surface-chip)]/70"
+            >
+              <ChartBar size={18} className="text-[var(--ink-muted)]" aria-hidden="true" />
+              <span>Workspace preview</span>
+            </a>
+            <a
+              href="#privacy"
+              className="flex min-h-[36px] items-center gap-3 rounded-full px-3 text-[13px] text-[var(--ink-black)] transition hover:bg-[var(--surface-chip)]/70"
+            >
+              <ShieldCheck size={18} className="text-[var(--ink-muted)]" aria-hidden="true" />
+              <span>Privacy</span>
             </a>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <p className="px-3 text-[12px] leading-[17px] text-[var(--ink-muted)]">
+            <Link href="/login" className="tw-link-dotted">
+              Sign in
+            </Link>{" "}
+            to save activity, recurring patterns, and daily workout history.
+          </p>
+        </div>
+
+        <div className="space-y-2 px-1.5">
+          <Link
+            href="/design-system"
+            className="flex min-h-[36px] items-center gap-3 rounded-full px-2.5 text-[13px] text-[var(--ink-black)] transition hover:bg-[var(--surface-chip)]/70"
+          >
+            <span>Design system</span>
+          </Link>
+          <Link
+            href="/login"
+            className="tw-pill-primary flex h-9 w-full items-center justify-center px-3"
+          >
+            Sign in
+          </Link>
+          <Link
+            href="/settings#extension-connect-heading"
+            className="tw-pill-chip flex h-9 w-full items-center justify-center gap-1.5 px-3"
+          >
+            <PuzzlePiece size={16} aria-hidden="true" />
+            <span>Get Extension</span>
+          </Link>
+        </div>
+      </aside>
+
+      {/* Main fluid canvas column */}
+      <div id="top" className="flex min-w-0 flex-1 flex-col pb-24 lg:pb-0">
+        {/* Borderless top action bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 bg-[var(--canvas)]/85 px-4 backdrop-blur-md sm:px-6">
+          <Link
+            href="/"
+            className="flex items-center gap-2 text-[17px] font-[500] tracking-tight text-[var(--ink)] lg:invisible"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+              <Code size={16} weight="bold" aria-hidden="true" />
+            </span>
+            <span>Trackwise</span>
+          </Link>
+
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <nav aria-label="Top links" className="hidden items-center gap-0.5 md:flex">
+              <a
+                href="#capabilities"
+                className="inline-flex h-10 items-center rounded-full px-3 text-[14px] font-[500] text-[var(--link)] transition hover:bg-[var(--surface-chip)]/70"
+              >
+                Features
+              </a>
+              <a
+                href="#how-it-works"
+                className="inline-flex h-10 items-center rounded-full px-3 text-[14px] font-[500] text-[var(--link)] transition hover:bg-[var(--surface-chip)]/70"
+              >
+                How it works
+              </a>
+              <Link
+                href="/design-system"
+                className="inline-flex h-10 items-center rounded-full px-3 text-[14px] font-[500] text-[var(--link)] transition hover:bg-[var(--surface-chip)]/70"
+              >
+                Design system
+              </Link>
+            </nav>
+
+            <Link
+              href="/settings#extension-connect-heading"
+              className="tw-pill-chip hidden h-9 items-center gap-1.5 pl-2.5 pr-3 sm:inline-flex"
+            >
+              <PuzzlePiece size={16} aria-hidden="true" />
+              <span>Get Extension</span>
+            </Link>
             <Link
               href="/login"
-              className="px-2.5 py-2 text-[length:var(--text-sm)] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text)]"
+              className="tw-pill-primary inline-flex h-9 items-center justify-center px-4"
             >
               Sign in
             </Link>
-            <Link
-              href="/dashboard"
-              className="inline-flex min-h-[var(--control-sm)] items-center rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-1.5 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
-            >
-              Get started
-            </Link>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main>
-        {/* Section 2: Hero on clean grid fading smoothly into surface */}
-        <section className="bg-hero-gradient border-b border-[var(--border)]">
-          <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:py-20">
-            <div className="space-y-6 lg:col-span-6">
-              <MotionReveal>
-                <h1 className="text-4xl font-bold tracking-[-0.03em] leading-[1.06] text-[var(--text)] sm:text-[3.125rem]">
-                  Your coding mistakes should make you better.
-                </h1>
-              </MotionReveal>
+        <main className="flex-1">
+          {/* Hero with soft sky-blue halo behind centered task */}
+          <section className="bg-sky-glow px-4 pb-16 pt-10 sm:px-6 lg:px-10 lg:pb-24 lg:pt-16">
+            <div className="mx-auto max-w-[880px] space-y-10">
+              <div className="mx-auto max-w-[660px] space-y-5 text-center">
+                <MotionReveal>
+                  <h1 className="tw-display text-[var(--ink)]">
+                    Where should your coding practice start?
+                  </h1>
+                </MotionReveal>
 
-              <MotionReveal delay={0.05}>
-                <p className="max-w-[var(--measure-prose)] text-[length:var(--text-lg)] leading-[1.6] text-[var(--text-secondary)]">
-                  Trackwise learns from your coding history, surfaces recurring mistakes, and builds
-                  a daily practice queue around real concept gaps.
-                </p>
-              </MotionReveal>
+                <MotionReveal delay={0.05}>
+                  <p className="text-[17px] leading-[24px] font-normal text-[var(--ink-muted)]">
+                    Trackwise learns from your coding history, surfaces recurring mistakes, and
+                    builds a daily practice queue around real concept gaps.
+                  </p>
+                </MotionReveal>
 
-              <MotionReveal delay={0.1}>
-                <div className="flex flex-wrap items-center gap-4 pt-1">
-                  <Link
-                    href="/dashboard"
-                    className="inline-flex min-h-[var(--control-lg)] items-center gap-2 whitespace-nowrap rounded-[var(--radius-md)] bg-[var(--accent)] px-6 py-2.5 text-[length:var(--text-base)] font-semibold leading-none tracking-[-0.005em] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98]"
-                  >
-                    <span>Start learning</span>
-                    <ArrowRight size={18} aria-hidden="true" />
-                  </Link>
-                  <a
-                    href="#how-it-works"
-                    className="inline-flex min-h-[var(--control-lg)] items-center whitespace-nowrap rounded-[var(--radius-md)] px-3 py-2.5 text-[length:var(--text-base)] font-medium leading-none tracking-[-0.005em] text-[var(--text)] underline-offset-4 hover:underline"
-                  >
-                    Explore how it works
-                  </a>
-                </div>
+                <MotionReveal delay={0.1}>
+                  <div className="tw-prompt-pill mx-auto flex min-h-[64px] max-w-[660px] flex-wrap items-center justify-between gap-2 px-5 py-2.5 sm:flex-nowrap">
+                    <span className="text-left text-[15px] text-[var(--ink-muted)] sm:text-[17px]">
+                      Inspect a C++ attempt or start today&apos;s queue...
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <a
+                        href="#how-it-works"
+                        className="tw-pill-chip inline-flex h-10 items-center px-4"
+                      >
+                        Explore
+                      </a>
+                      <Link
+                        href="/dashboard"
+                        className="tw-pill-primary inline-flex h-10 items-center gap-1.5 px-5"
+                      >
+                        <span>Start</span>
+                        <ArrowRight size={15} aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </div>
+                </MotionReveal>
+              </div>
+
+              <MotionReveal delay={0.14}>
+                <HeroAstShowcase />
               </MotionReveal>
             </div>
+          </section>
 
-            <div className="lg:col-span-6">
-              <HeroAstShowcase />
-            </div>
-          </div>
-        </section>
-
-        {/* Section 3: The Problem */}
-        <section id="problem" className="border-b border-[var(--border)] bg-[var(--surface)]">
-          <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:py-18">
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          {/* The Problem */}
+          <section id="problem" className="px-4 py-14 sm:px-6 lg:px-10">
+            <div className="mx-auto grid max-w-[960px] grid-cols-1 gap-8 lg:grid-cols-12">
               <div className="space-y-3 lg:col-span-5">
-                <h2 className="text-[length:var(--text-2xl)] leading-[var(--leading-2xl)] font-bold tracking-tight text-[var(--text)]">
+                <h2 className="tw-heading text-[var(--ink)]">
                   Why solved counts alone mislead practice
                 </h2>
-                <p className="text-[length:var(--text-base)] text-[var(--text-secondary)]">
+                <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
                   Checkmarks confirm a submission passed once. They never show whether you can
                   solve independently or avoid repeating the same mistakes.
                 </p>
               </div>
 
-              <dl className="divide-y divide-[var(--border)] rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg)] lg:col-span-7">
+              <dl className="tw-card divide-y divide-[var(--border)] overflow-hidden lg:col-span-7">
                 {PROBLEM_POINTS.map((item) => (
-                  <div key={item.title} className="grid grid-cols-1 gap-1 px-5 py-4 sm:grid-cols-12">
-                    <dt className="text-[length:var(--text-sm)] font-semibold text-[var(--text)] sm:col-span-5">
+                  <div
+                    key={item.title}
+                    className="grid grid-cols-1 gap-1 px-6 py-4 transition hover:bg-[var(--surface-chip)]/40 sm:grid-cols-12"
+                  >
+                    <dt className="tw-card-title text-[var(--ink)] sm:col-span-5">
                       {item.title}
                     </dt>
-                    <dd className="text-[length:var(--text-sm)] text-[var(--text-secondary)] sm:col-span-7">
+                    <dd className="text-[14px] leading-[20px] text-[var(--ink-muted)] sm:col-span-7">
                       {item.detail}
                     </dd>
                   </div>
                 ))}
               </dl>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* Section 4: Core Capabilities */}
-        <section id="capabilities" className="border-b border-[var(--border)]">
-          <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:py-20">
-            <div className="mb-10 max-w-2xl space-y-2">
-              <h2 className="text-[length:var(--text-2xl)] leading-[var(--leading-2xl)] font-bold tracking-tight text-[var(--text)]">
-                Built around measurable learning signals
-              </h2>
-              <p className="text-[length:var(--text-base)] text-[var(--text-secondary)]">
-                Every workflow turns real attempts and reflections into clear concept progress.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--border)] md:grid-cols-12">
-              <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-7">
-                <WarningOctagon size={22} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-                <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  Mistake Pattern Tracking
-                </h3>
-                <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                  Distinguishes one-off sightings from recurring mistakes and tracks progress across
-                  Observing, Open, Improving, and Resolved states.
+          {/* Core Capabilities */}
+          <section id="capabilities" className="px-4 py-14 sm:px-6 lg:px-10">
+            <div className="mx-auto max-w-[960px] space-y-8">
+              <div className="max-w-xl space-y-2">
+                <h2 className="tw-heading text-[var(--ink)]">
+                  Built around measurable learning signals
+                </h2>
+                <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                  Every workflow turns real attempts and reflections into clear concept progress.
                 </p>
               </div>
 
-              <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-5">
-                <Brain size={22} weight="bold" className="text-[var(--brand-strong)]" aria-hidden="true" />
-                <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  Concept Mastery States
-                </h3>
-                <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                  Separates problem completion from concept mastery (Insufficient Evidence through
-                  Strong) backed by confidence and independence history.
-                </p>
-              </div>
-
-              <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-4">
-                <TreeStructure size={22} weight="bold" className="text-[var(--text-secondary)]" aria-hidden="true" />
-                <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  C++ Code Analysis
-                </h3>
-                <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                  Checks loop bounds, nested scans, and recursion structure in memory while keeping
-                  uncertainty transparent.
-                </p>
-              </div>
-
-              <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-4">
-                <Fire size={22} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-                <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  Adaptive Daily Workout
-                </h3>
-                <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                  Prioritizes overdue reviews, weak concepts, and fresh practice within your daily
-                  workload limit.
-                </p>
-              </div>
-
-              <div className="space-y-3 bg-[var(--surface)] p-6 md:col-span-4">
-                <ChartBar size={22} weight="bold" className="text-[var(--brand-strong)]" aria-hidden="true" />
-                <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  Learning Analytics
-                </h3>
-                <p className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                  Tracks independent vs. assisted solving, mistake trends, and workout outcomes from
-                  your recorded history.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 bg-[var(--surface-muted)] p-6 md:col-span-12">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Sparkle size={20} weight="bold" className="text-[var(--brand-strong)]" aria-hidden="true" />
-                    <h3 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                      Optional AI Code Feedback
-                    </h3>
-                  </div>
-                  <p className="max-w-3xl text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-                    Request qualitative feedback on a checked submission whenever you want a second
-                    pair of eyes. Code review never overrides your concept mastery scores.
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+                <div className="tw-card space-y-3 rounded-[var(--radius-xl)] p-7 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)] md:col-span-7">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
+                    <WarningOctagon size={20} weight="fill" aria-hidden="true" />
+                  </span>
+                  <h3 className="tw-card-title text-[17px] text-[var(--ink)]">
+                    Mistake Pattern Tracking
+                  </h3>
+                  <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                    Distinguishes one-off sightings from recurring mistakes and tracks progress across
+                    Observing, Open, Improving, and Resolved states.
                   </p>
                 </div>
-                <span className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 font-mono text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                  Opt-in AI review
+
+                <div className="tw-card space-y-3 rounded-[var(--radius-xl)] p-7 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)] md:col-span-5">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+                    <Brain size={20} weight="fill" aria-hidden="true" />
+                  </span>
+                  <h3 className="tw-card-title text-[17px] text-[var(--ink)]">
+                    Concept Mastery States
+                  </h3>
+                  <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                    Separates problem completion from concept mastery (Insufficient Evidence through
+                    Strong) backed by confidence and independence history.
+                  </p>
+                </div>
+
+                <div className="tw-card space-y-3 p-6 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)] md:col-span-4">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--ink)]">
+                    <TreeStructure size={20} aria-hidden="true" />
+                  </span>
+                  <h3 className="tw-card-title text-[var(--ink)]">C++ Code Analysis</h3>
+                  <p className="text-[14px] leading-[20px] text-[var(--ink-muted)]">
+                    Checks loop bounds, nested scans, and recursion structure in memory while
+                    keeping uncertainty transparent.
+                  </p>
+                </div>
+
+                <div className="tw-card space-y-3 p-6 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)] md:col-span-4">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--warn-soft)] text-[var(--warn)]">
+                    <Fire size={20} weight="fill" aria-hidden="true" />
+                  </span>
+                  <h3 className="tw-card-title text-[var(--ink)]">Adaptive Daily Workout</h3>
+                  <p className="text-[14px] leading-[20px] text-[var(--ink-muted)]">
+                    Prioritizes overdue reviews, weak concepts, and fresh practice within your daily
+                    workload limit.
+                  </p>
+                </div>
+
+                <div className="tw-card space-y-3 p-6 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)] md:col-span-4">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
+                    <ChartBar size={20} weight="fill" aria-hidden="true" />
+                  </span>
+                  <h3 className="tw-card-title text-[var(--ink)]">Learning Analytics</h3>
+                  <p className="text-[14px] leading-[20px] text-[var(--ink-muted)]">
+                    Tracks independent vs. assisted solving, mistake trends, and workout outcomes
+                    from your recorded history.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* How Trackwise Works */}
+          <section id="how-it-works" className="px-4 py-14 sm:px-6 lg:px-10">
+            <div className="mx-auto max-w-[960px] space-y-6">
+              <div className="max-w-xl space-y-2">
+                <h2 className="tw-heading text-[var(--ink)]">How Trackwise works</h2>
+                <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                  A calm, structured loop from your attempts to measurable concept improvement.
+                </p>
+              </div>
+
+              <ol className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                {WORKFLOW_STAGES.map((stage, i) => (
+                  <ScrollRevealCard key={stage} delay={i * 0.04}>
+                    <li className="tw-card flex h-full flex-col justify-between rounded-[var(--radius-sm)] p-4 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)]">
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--brand-soft)] font-mono text-[12px] font-medium tabular-nums text-[var(--link)]">
+                        {i + 1}
+                      </span>
+                      <p className="mt-4 tw-card-title text-[14px] leading-[19px] text-[var(--ink)]">
+                        {stage}
+                      </p>
+                    </li>
+                  </ScrollRevealCard>
+                ))}
+              </ol>
+            </div>
+          </section>
+
+          {/* Interactive Workspace Preview */}
+          <section id="previews" className="px-4 py-14 sm:px-6 lg:px-10">
+            <div className="mx-auto max-w-[960px] space-y-6">
+              <div className="max-w-xl space-y-2">
+                <h2 className="tw-heading text-[var(--ink)]">Explore the workspace</h2>
+                <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                  Switch views to see how Trackwise presents mastery, mistakes, code analysis, and
+                  your daily queue.
+                </p>
+              </div>
+
+              <ProductPreviewTabs />
+            </div>
+          </section>
+
+          {/* Privacy and Trust */}
+          <section id="privacy" className="px-4 py-14 sm:px-6 lg:px-10">
+            <div className="mx-auto grid max-w-[960px] grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="tw-card flex items-start gap-4 rounded-[var(--radius-xl)] p-7">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+                  <ShieldCheck size={22} weight="fill" aria-hidden="true" />
                 </span>
+                <div className="space-y-1.5">
+                  <h2 className="tw-card-title text-[17px] text-[var(--ink)]">
+                    Your source code is never stored
+                  </h2>
+                  <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                    Code submitted for analysis is checked in memory and immediately discarded. Only
+                    line counts, code quality findings, and your learning history are saved.
+                  </p>
+                </div>
+              </div>
+
+              <div className="tw-card flex items-start gap-4 rounded-[var(--radius-xl)] p-7">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
+                  <CheckCircle size={22} weight="fill" aria-hidden="true" />
+                </span>
+                <div className="space-y-1.5">
+                  <h2 className="tw-card-title text-[17px] text-[var(--ink)]">
+                    Private to your account
+                  </h2>
+                  <p className="text-[15px] leading-[22px] text-[var(--ink-muted)]">
+                    Your problems, reflections, and progress stay strictly isolated to your account.
+                    Optional AI feedback only runs when you explicitly request it.
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* Section 5: How Trackwise Works */}
-        <section id="how-it-works" className="border-b border-[var(--border)] bg-[var(--surface)]">
-          <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:py-18">
-            <div className="mb-8 max-w-2xl space-y-2">
-              <h2 className="text-[length:var(--text-2xl)] leading-[var(--leading-2xl)] font-bold tracking-tight text-[var(--text)]">
-                How Trackwise works
+          {/* Final CTA with soft glow backdrop */}
+          <section className="bg-sky-glow-top px-4 py-16 sm:px-6 lg:px-10">
+            <div className="mx-auto flex max-w-[660px] flex-col items-center gap-6 text-center">
+              <h2 className="tw-display text-[var(--ink)]">
+                Stop counting solved problems. Start understanding your progress.
               </h2>
-              <p className="text-[length:var(--text-base)] text-[var(--text-secondary)]">
-                A structured loop from your practice attempts to measurable concept improvement.
-              </p>
-            </div>
-
-            <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              {WORKFLOW_STAGES.map((stage, i) => (
-                <ScrollRevealCard key={stage} delay={i * 0.04}>
-                  <li className="flex h-full flex-col justify-between rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] p-4">
-                    <span className="font-mono text-[length:var(--text-xs)] font-semibold tabular-nums text-[var(--accent)]">
-                      0{i + 1}
-                    </span>
-                    <p className="mt-3 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--text)]">
-                      {stage}
-                    </p>
-                  </li>
-                </ScrollRevealCard>
-              ))}
-            </ol>
-          </div>
-        </section>
-
-        {/* Section 6: Product Preview */}
-        <section id="previews" className="border-b border-[var(--border)]">
-          <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:py-20">
-            <div className="mb-8 max-w-2xl space-y-2">
-              <h2 className="text-[length:var(--text-2xl)] leading-[var(--leading-2xl)] font-bold tracking-tight text-[var(--text)]">
-                Explore the workspace
-              </h2>
-              <p className="text-[length:var(--text-base)] text-[var(--text-secondary)]">
-                Preview how Trackwise presents concept mastery, mistake states, code inspection, and
-                your daily practice queue.
-              </p>
-            </div>
-
-            <ProductPreviewTabs />
-          </div>
-        </section>
-
-        {/* Section 7: Privacy and Trust */}
-        <section id="privacy" className="border-b border-[var(--border)] bg-[var(--surface)]">
-          <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-14 sm:px-6 md:grid-cols-2">
-            <div className="flex items-start gap-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg)] p-6">
-              <ShieldCheck
-                size={24}
-                weight="bold"
-                className="mt-0.5 shrink-0 text-[var(--brand-strong)]"
-                aria-hidden="true"
-              />
-              <div className="space-y-1.5">
-                <h2 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  Your source code is never stored
-                </h2>
-                <p className="max-w-[var(--measure-prose)] text-[length:var(--text-sm)] leading-[var(--leading-sm)] text-[var(--text-secondary)]">
-                  Code submitted for analysis is checked in memory and immediately discarded. Only
-                  line counts, code quality findings, and your learning history are saved.
-                </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href="/dashboard"
+                  className="tw-pill-primary inline-flex h-12 items-center gap-2 px-7 text-[15px]"
+                >
+                  <span>Get started</span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </Link>
+                <Link
+                  href="/settings#extension-connect-heading"
+                  className="tw-pill-chip inline-flex h-12 items-center gap-2 px-6 text-[15px]"
+                >
+                  <PuzzlePiece size={17} aria-hidden="true" />
+                  <span>Get Extension</span>
+                </Link>
               </div>
             </div>
+          </section>
+        </main>
 
-            <div className="flex items-start gap-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--bg)] p-6">
-              <CheckCircle
-                size={24}
-                weight="bold"
-                className="mt-0.5 shrink-0 text-[var(--text-secondary)]"
-                aria-hidden="true"
-              />
-              <div className="space-y-1.5">
-                <h2 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
-                  Private to your account
-                </h2>
-                <p className="max-w-[var(--measure-prose)] text-[length:var(--text-sm)] leading-[var(--leading-sm)] text-[var(--text-secondary)]">
-                  Your problems, reflections, and progress stay strictly isolated to your account.
-                  Optional AI feedback only runs when you explicitly request it.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 8: Final CTA */}
-        <section className="border-b border-[var(--border)] bg-[#0f172a] text-[#f8fafc]">
-          <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-4 py-16 sm:flex-row sm:items-center sm:px-6">
-            <h2 className="max-w-xl text-2xl font-bold tracking-tight sm:text-3xl">
-              Stop counting solved problems. Start understanding your progress.
-            </h2>
-            <Link
-              href="/dashboard"
-              className="inline-flex min-h-[var(--control-lg)] shrink-0 items-center gap-2 rounded-[var(--radius-md)] bg-[#ea580c] px-6 py-2.5 text-[length:var(--text-base)] font-semibold text-white transition hover:bg-[#c2410c]"
-            >
-              <span>Get started</span>
-              <ArrowRight size={18} aria-hidden="true" />
-            </Link>
-          </div>
-        </section>
-      </main>
-
-      {/* Section 9: Footer */}
-      <footer className="bg-[var(--surface)]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-6 px-4 py-8 text-[length:var(--text-sm)] text-[var(--text-muted)] sm:px-6">
-          <div className="flex items-center gap-2 font-semibold text-[var(--text)]">
-            <Code size={18} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-            <span>Trackwise</span>
-            <span className="font-normal text-[var(--text-muted)]">© 2026 Trackwise</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-6">
-            <a href="#problem" className="hover:text-[var(--text)]">
-              Product
-            </a>
-            <a href="#how-it-works" className="hover:text-[var(--text)]">
-              How it works
-            </a>
-            <Link href="/design-system" className="hover:text-[var(--text)]">
-              Design system
-            </Link>
-            <a href="#privacy" className="hover:text-[var(--text)]">
+        {/* Single-line legal/meta footer */}
+        <footer className="px-6 py-6 text-center text-[13px] leading-[17px] text-[var(--ink-muted)]">
+          <p>
+            © 2026 Trackwise ·{" "}
+            <a href="#privacy" className="tw-link-dotted">
               Privacy
             </a>
+            ,{" "}
+            <Link href="/design-system" className="tw-link-dotted">
+              Design system
+            </Link>{" "}
+            and{" "}
             <a
               href="https://github.com/jenil-149/Trackwise"
               target="_blank"
               rel="noreferrer"
-              className="hover:text-[var(--text)]"
+              className="tw-link-dotted"
             >
               GitHub
             </a>
-          </div>
-        </div>
-      </footer>
+            .
+          </p>
+        </footer>
+      </div>
+
+      {/* Mobile fixed responsive bottom navbar */}
+      <nav
+        aria-label="Mobile landing navigation"
+        className="fixed inset-x-0 bottom-0 z-40 bg-[var(--surface)]/95 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-1.5 shadow-[var(--shadow-nav)] backdrop-blur-md lg:hidden"
+      >
+        <ul className="mx-auto grid max-w-md grid-cols-4 gap-1">
+          {LANDING_MOBILE_NAV.map((item) => {
+            const Icon = item.icon;
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-full px-1 py-1 text-[11px] font-medium text-[var(--ink-muted)] transition hover:bg-[var(--surface-chip)] hover:text-[var(--ink)]"
+                >
+                  <Icon size={20} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
     </div>
   );
 }

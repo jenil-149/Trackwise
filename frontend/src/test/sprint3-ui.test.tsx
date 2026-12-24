@@ -272,12 +272,14 @@ describe("Sprint 3 Frontend UI", () => {
     expect(screen.getByLabelText(/Learning activity heatmap/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Problem activity/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Learning independence/i })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Learning trends/i })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Submissions and reflections trend chart/i })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Learning trends/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /Submissions and reflections trend chart/i }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "7d" }));
     await waitFor(() => {
-      expect(screen.getByText(/Window: 7d/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
     });
     vi.unstubAllGlobals();
   });

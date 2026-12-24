@@ -96,7 +96,7 @@ export function ReflectionForm({
           {INDEPENDENCE_OPTIONS.map((opt) => (
             <label
               key={opt.value}
-              className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+              className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-full bg-[var(--surface-chip)]/75 px-4 py-2 text-[14px] text-[var(--ink)] transition hover:bg-[var(--surface-chip)]"
             >
               <input
                 type="radio"
@@ -121,7 +121,7 @@ export function ReflectionForm({
             return (
               <label
                 key={score}
-                className="flex min-h-[44px] cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm"
+                className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-[var(--radius-sm)] bg-[var(--surface-chip)]/75 px-4 py-3 text-[14px] transition hover:bg-[var(--surface-chip)]"
               >
                 <input
                   type="radio"
@@ -156,7 +156,7 @@ export function ReflectionForm({
             max={50}
             value={hintsUsedCount}
             onChange={(e) => setHintsUsedCount(Math.max(0, Number(e.target.value) || 0))}
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
+            className="tw-input font-mono tabular-nums"
           />
         </div>
 
@@ -196,7 +196,7 @@ export function ReflectionForm({
           Can you explain without looking at code?
         </legend>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-sm text-[var(--text)]">
-          <label className="flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2">
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-full bg-[var(--surface-chip)]/75 px-4 py-2 transition hover:bg-[var(--surface-chip)]">
             <input
               type="checkbox"
               checked={canExplainApproach}
@@ -204,7 +204,7 @@ export function ReflectionForm({
             />
             <span>Approach &amp; invariant</span>
           </label>
-          <label className="flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2">
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-full bg-[var(--surface-chip)]/75 px-4 py-2 transition hover:bg-[var(--surface-chip)]">
             <input
               type="checkbox"
               checked={canExplainComplexity}
@@ -212,7 +212,7 @@ export function ReflectionForm({
             />
             <span>Time &amp; space complexity</span>
           </label>
-          <label className="flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2">
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-full bg-[var(--surface-chip)]/75 px-4 py-2 transition hover:bg-[var(--surface-chip)]">
             <input
               type="checkbox"
               checked={canExplainEdgeCases}
@@ -235,7 +235,7 @@ export function ReflectionForm({
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder="What caused hesitation or what invariant unlocked the solution?"
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+          className="tw-textarea"
         />
       </div>
 
@@ -253,7 +253,7 @@ export function ReflectionForm({
       <button
         type="submit"
         disabled={submitting}
-        className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+        className="tw-pill-primary inline-flex min-h-[44px] items-center justify-center px-6 py-2.5 text-[14px] disabled:opacity-50"
       >
         {submitting ? "Saving..." : "Save reflection"}
       </button>

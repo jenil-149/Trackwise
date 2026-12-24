@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { SubmissionsHistoryPanel } from "@/components/submissions-history-panel";
 import { AppShell } from "@/components/ui/app-shell";
-import { MetricStrip, PageHeader } from "@/components/ui/primitives";
+import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
@@ -51,23 +51,11 @@ export default async function SubmissionsPage() {
   }
 
   const leetcodeSync = syncStates.find((item) => item.provider === "leetcode_public") ?? null;
-  const acceptedCount = submissions.filter((s) => s.outcome === "Accepted").length;
-  const analysedCount = submissions.filter((s) => s.ingestion_status === "analysed").length;
-  const pendingCount = submissions.filter((s) => s.ingestion_status !== "analysed").length;
 
   return (
     <AppShell>
       <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
         <PageHeader title="Submissions" meta={`${total} recorded`} />
-
-        <MetricStrip
-          items={[
-            { label: "Total submissions", value: total, tone: "default" },
-            { label: "Accepted", value: acceptedCount, tone: "ok" },
-            { label: "Code analysed", value: analysedCount, tone: "accent" },
-            { label: "Pending analysis", value: pendingCount, tone: pendingCount > 0 ? "warn" : "default" },
-          ]}
-        />
 
         {error ? (
           <div

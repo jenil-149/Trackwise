@@ -4,16 +4,18 @@ import { DesignSystemPreview } from "@/components/design-system-preview";
 
 export default function DesignSystemPage() {
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-            <Code size={18} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
+    <div className="min-h-[100dvh] bg-[var(--canvas)] text-[var(--ink)]">
+      <header className="bg-[var(--sidebar)]">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5 text-[17px] font-[500] tracking-tight">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+              <Code size={15} weight="bold" aria-hidden="true" />
+            </span>
             <span>Trackwise Design System</span>
           </Link>
           <Link
-            href="/problems"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+            href="/dashboard"
+            className="tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-4 text-[13px]"
           >
             <ArrowLeft size={14} aria-hidden="true" />
             <span>Workspace</span>
@@ -21,22 +23,15 @@ export default function DesignSystemPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-10 px-4 py-12 sm:px-6">
-        <section className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-10">
-          <div
-            className="bg-hairline-grid pointer-events-none absolute inset-0 opacity-45"
-            style={{
-              maskImage: "radial-gradient(ellipse at top right, black 20%, transparent 75%)",
-            }}
-            aria-hidden="true"
-          />
-          <div className="relative max-w-[65ch] space-y-3">
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-              Trackwise Visual &amp; UX Foundation
+      <main className="mx-auto max-w-6xl space-y-10 px-4 py-10 sm:px-6">
+        <section className="bg-sky-glow-top overflow-hidden rounded-[var(--radius-xl)] bg-[var(--surface)] px-6 py-12 text-center shadow-[var(--shadow-card)] sm:px-10 sm:py-16">
+          <div className="mx-auto max-w-[660px] space-y-3">
+            <h1 className="tw-display text-[var(--ink)]">
+              Sky &amp; Canvas Visual Foundation
             </h1>
-            <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-              Tonal slate surfaces, 1px hairline grids, Geist typography, and WCAG 2.1 AA
-              primitives designed for coding intelligence workflows.
+            <p className="text-[17px] leading-[24px] text-[var(--ink-muted)]">
+              A calm tonal shell: white surfaces over warm off-white canvas, sky-blue primary pills
+              with black labels, generous rounded cards, and light variable typography.
             </p>
           </div>
         </section>

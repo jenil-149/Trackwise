@@ -34,8 +34,14 @@ export default function RootLayout({
     >
       <head>
         <meta name="color-scheme" content="light dark" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,300..600&display=swap"
+          rel="stylesheet"
+        />
       </head>
-      <body className={`${geistSans.className} min-h-[100dvh] antialiased`}>
+      <body className={`${geistSans.className} min-h-[100dvh] bg-[var(--bg)] text-[var(--text)] antialiased`}>
         <Script id="theme-init" strategy="beforeInteractive">
           {themeInitScript}
         </Script>

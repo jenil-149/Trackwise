@@ -6,18 +6,18 @@ import { OutcomeBadge, ProblemStatusBadge } from "@/components/status-badge";
 import { ThemeControl } from "@/components/theme-control";
 
 const TOKEN_SWATCHES = [
-  { name: "--bg", light: "#f8fafc", dark: "#0b0f17", role: "Main canvas" },
-  { name: "--sidebar", light: "#f1f5f9", dark: "#0f141f", role: "Sidebar rail" },
-  { name: "--surface", light: "#ffffff", dark: "#131926", role: "Primary surface" },
-  { name: "--surface-elevated", light: "#ffffff", dark: "#1a2233", role: "Elevated panels & dialogs" },
-  { name: "--surface-muted", light: "#f1f5f9", dark: "#1a2233", role: "Code & recessed wells" },
-  { name: "--border", light: "#e2e8f0", dark: "#232d42", role: "1px hairline dividers" },
-  { name: "--text", light: "#0f172a", dark: "#f8fafc", role: "Primary ink" },
-  { name: "--text-muted", light: "#526277", dark: "#94a3b8", role: "Secondary text" },
-  { name: "--accent", light: "#ea580c", dark: "#fb923c", role: "Primary CTA accent" },
-  { name: "--info", light: "#1d4ed8", dark: "#60a5fa", role: "Diagnostic note & link" },
-  { name: "--ok", light: "#047857", dark: "#34d399", role: "Mastered / Accepted" },
-  { name: "--danger", light: "#dc2626", dark: "#f87171", role: "Weak / Wrong Answer" },
+  { name: "--canvas", light: "#faf9f9", dark: "#131314", role: "Main canvas" },
+  { name: "--sidebar", light: "#ffffff", dark: "#1a1b1e", role: "Left navigation rail" },
+  { name: "--surface", light: "#ffffff", dark: "#1e1f22", role: "Cards & prompt pills" },
+  { name: "--surface-chip", light: "#f2f0f0", dark: "#2c2e33", role: "Secondary chips & active rail" },
+  { name: "--primary", light: "#9dd2ff", dark: "#9dd2ff", role: "Primary CTA fill (black label)" },
+  { name: "--link", light: "#0b57d0", dark: "#a8c7fa", role: "Text links & active icons" },
+  { name: "--glow", light: "#c2e2fd", dark: "rgba(157,210,255,0.16)", role: "Radial backdrop halo" },
+  { name: "--ink", light: "#1f1f1f", dark: "#e8eaed", role: "Primary ink" },
+  { name: "--ink-muted", light: "#444746", dark: "#c4c7c5", role: "Muted copy & pickers" },
+  { name: "--ok", light: "#0f764a", dark: "#6dd58c", role: "Solved / Accepted" },
+  { name: "--warn", light: "#9a5a00", dark: "#fdd663", role: "Attempted / Developing" },
+  { name: "--danger", light: "#b3261e", dark: "#f28b82", role: "Weak / Wrong Answer" },
 ];
 
 export function DesignSystemPreview() {
@@ -26,41 +26,49 @@ export function DesignSystemPreview() {
 
   return (
     <div className="space-y-12">
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6">
+      <section className="tw-card p-6 sm:p-7">
         <ThemeControl />
       </section>
 
       <section aria-labelledby="tokens-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 id="tokens-heading" className="text-xl font-semibold tracking-tight">
+            <h2 id="tokens-heading" className="tw-heading text-[var(--ink)]">
               Semantic color tokens
             </h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Dual-mode light-dark() tokens verified for WCAG 2.1 AA contrast across text, CTAs,
-              and semantic status badges.
+            <p className="mt-1 text-[15px] text-[var(--ink-muted)]">
+              Strict tonal hierarchy with one sky-blue fill paired with black labels and
+              high-contrast dual-mode parity.
             </p>
           </div>
-          <button
-            type="button"
-            className="inline-flex min-h-[var(--control-md)] items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98]"
-          >
-            Log attempt (CTA sample)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="tw-pill-chip inline-flex min-h-[36px] items-center justify-center px-4"
+            >
+              Secondary chip
+            </button>
+            <button
+              type="button"
+              className="tw-pill-primary inline-flex min-h-[36px] items-center justify-center px-4"
+            >
+              Primary pill
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--border)] sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TOKEN_SWATCHES.map((swatch) => (
-            <div key={swatch.name} className="space-y-2.5 bg-[var(--surface)] p-4">
+            <div key={swatch.name} className="tw-card space-y-2.5 p-4">
               <div
-                className="h-10 w-full rounded-md border border-[var(--border-strong)]"
+                className="h-12 w-full rounded-[var(--radius-sm)] border border-[var(--border)]"
                 style={{ backgroundColor: `var(${swatch.name})` }}
                 aria-hidden="true"
               />
               <div>
-                <p className="font-mono text-xs font-semibold text-[var(--text)]">{swatch.name}</p>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">{swatch.role}</p>
-                <p className="mt-1 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                <p className="font-mono text-[13px] font-medium text-[var(--ink)]">{swatch.name}</p>
+                <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">{swatch.role}</p>
+                <p className="mt-1 font-mono text-[11px] tabular-nums text-[var(--ink-quiet)]">
                   L: {swatch.light} / D: {swatch.dark}
                 </p>
               </div>
@@ -69,22 +77,50 @@ export function DesignSystemPreview() {
         </div>
       </section>
 
-      <section aria-labelledby="bento-heading" className="space-y-4">
-        <h2 id="bento-heading" className="text-xl font-semibold tracking-tight">
-          Hairline bento &amp; technical blocks
+      <section aria-labelledby="type-heading" className="space-y-4">
+        <h2 id="type-heading" className="tw-heading text-[var(--ink)]">
+          Typography hierarchy
         </h2>
-        <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--border)] lg:grid-cols-12">
-          <div className="space-y-3 bg-[var(--surface)] p-6 lg:col-span-7">
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--accent)]">
-              <ShieldCheck size={16} weight="bold" aria-hidden="true" />
+        <div className="tw-card space-y-4 p-6 sm:p-7">
+          <div className="space-y-1">
+            <p className="tw-display text-[var(--ink)]">Calm display greeting at 36px / 320</p>
+            <p className="font-mono text-[12px] text-[var(--ink-quiet)]">
+              36px · weight 320 · line-height 44px
+            </p>
+          </div>
+          <div className="space-y-1">
+            <p className="tw-heading text-[var(--ink)]">Section heading at 28px / 350</p>
+            <p className="font-mono text-[12px] text-[var(--ink-quiet)]">
+              28px · weight 350 · line-height 36px
+            </p>
+          </div>
+          <div className="space-y-1">
+            <p className="tw-card-title text-[var(--ink)]">Card title at 15px / 540</p>
+            <p className="font-mono text-[12px] text-[var(--ink-quiet)]">
+              15px · weight 540 · line-height 20px
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="bento-heading" className="space-y-4">
+        <h2 id="bento-heading" className="tw-heading text-[var(--ink)]">
+          Tonal surfaces &amp; status pills
+        </h2>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="tw-card space-y-3 rounded-[var(--radius-xl)] p-7 lg:col-span-7">
+            <div className="flex items-center gap-2 text-[13px] font-[500] text-[var(--link)]">
+              <ShieldCheck size={17} weight="fill" aria-hidden="true" />
               <span>Transient code inspection</span>
             </div>
-            <h3 className="text-base font-semibold">Observed AST evidence vs. inferred risk</h3>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4 font-mono text-xs">
-              <p className="text-[var(--text-muted)]">
+            <h3 className="tw-card-title text-[17px] text-[var(--ink)]">
+              Observed AST evidence vs. inferred risk
+            </h3>
+            <div className="rounded-[var(--radius-sm)] bg-[var(--canvas)] p-4 font-mono text-[13px]">
+              <p className="text-[var(--ink-quiet)]">
                 {"// analyser_version: v0.1.0 | source code discarded"}
               </p>
-              <p className="mt-2 text-[var(--text)]">
+              <p className="mt-2 text-[var(--ink)]">
                 [observed] line 14: linear scan inside outer loop (std::find)
               </p>
               <p className="mt-1 text-[var(--warn)]">
@@ -93,11 +129,13 @@ export function DesignSystemPreview() {
             </div>
           </div>
 
-          <div className="flex flex-col justify-between space-y-4 bg-[var(--surface)] p-6 lg:col-span-5">
-            <div className="space-y-2">
-              <h3 className="text-base font-semibold">Icon + text status tokens</h3>
-              <p className="text-xs text-[var(--text-muted)]">
-                Status never relies on red/green colour alone.
+          <div className="tw-card flex flex-col justify-between space-y-4 rounded-[var(--radius-xl)] p-7 lg:col-span-5">
+            <div className="space-y-1.5">
+              <h3 className="tw-card-title text-[17px] text-[var(--ink)]">
+                Icon + text status pills
+              </h3>
+              <p className="text-[13px] text-[var(--ink-muted)]">
+                Status never relies on color alone.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -106,7 +144,7 @@ export function DesignSystemPreview() {
               <ProblemStatusBadge status="Solved" />
               <ProblemStatusBadge status="Mastered" />
             </div>
-            <div className="flex flex-wrap gap-3 border-t border-[var(--border)] pt-3">
+            <div className="flex flex-wrap gap-2 pt-2">
               <OutcomeBadge outcome="Accepted" />
               <OutcomeBadge outcome="Wrong Answer" />
               <OutcomeBadge outcome="Time Limit Exceeded" />
@@ -117,20 +155,20 @@ export function DesignSystemPreview() {
 
       <section aria-labelledby="states-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="states-heading" className="text-xl font-semibold tracking-tight">
+          <h2 id="states-heading" className="tw-heading text-[var(--ink)]">
             Interactive state lifecycle
           </h2>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Preview state">
+          <div className="flex flex-wrap gap-1.5 rounded-full bg-[var(--surface-chip)] p-1" role="group" aria-label="Preview state">
             {(["ready", "loading", "empty", "error"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 aria-pressed={previewState === mode}
                 onClick={() => setPreviewState(mode)}
-                className={`min-h-[36px] rounded-md border px-3 py-1.5 text-xs font-medium capitalize transition ${
+                className={`min-h-[34px] rounded-full px-4 py-1 text-[13px] font-[500] capitalize transition ${
                   previewState === mode
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                    ? "bg-[var(--primary)] text-[var(--on-primary)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                 }`}
               >
                 {mode}
@@ -139,39 +177,39 @@ export function DesignSystemPreview() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <div className="tw-card p-6">
           {previewState === "loading" ? (
             <div className="space-y-3" role="status" aria-busy="true" aria-label="Loading preview">
-              <div className="h-5 w-1/3 animate-pulse rounded bg-[var(--surface-muted)]" />
-              <div className="h-10 w-full animate-pulse rounded bg-[var(--surface-muted)]" />
+              <div className="h-5 w-1/3 animate-pulse rounded-full bg-[var(--surface-chip)]" />
+              <div className="h-12 w-full animate-pulse rounded-full bg-[var(--surface-chip)]" />
             </div>
           ) : null}
           {previewState === "empty" ? (
             <div role="status" className="py-6 text-center">
               <CheckCircle
-                size={24}
-                className="mx-auto text-[var(--text-muted)]"
+                size={26}
+                className="mx-auto text-[var(--ink-muted)]"
                 aria-hidden="true"
               />
-              <p className="mt-2 text-sm font-medium">No due actions in queue</p>
+              <p className="mt-2 text-[15px] font-[500]">No due actions in queue</p>
             </div>
           ) : null}
           {previewState === "error" ? (
-            <div role="alert" className="flex items-start gap-2.5 text-sm text-[var(--danger)]">
+            <div role="alert" className="flex items-start gap-2.5 text-[14px] text-[var(--danger)]">
               <WarningCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <p className="font-medium">Unable to reach analysis service</p>
+              <p className="font-[500]">Unable to reach analysis service</p>
             </div>
           ) : null}
           {previewState === "ready" ? (
             <div className="space-y-3">
-              <label htmlFor="ds-sample-search" className="block text-sm font-medium">
-                Search specimen input
+              <label htmlFor="ds-sample-search" className="block tw-card-title text-[var(--ink)]">
+                Prompt &amp; search pill specimen
               </label>
-              <div className="relative max-w-md">
+              <div className="tw-search-wrap max-w-xl">
                 <MagnifyingGlass
-                  size={16}
+                  size={17}
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                  className="tw-search-icon"
                 />
                 <input
                   id="ds-sample-search"
@@ -179,7 +217,7 @@ export function DesignSystemPreview() {
                   value={sampleQuery}
                   onChange={(e) => setSampleQuery(e.target.value)}
                   placeholder="Filter by pattern or slug..."
-                  className="min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] pl-9 pr-3 text-sm text-[var(--text)]"
+                  className="tw-search-input min-h-[48px]"
                 />
               </div>
             </div>

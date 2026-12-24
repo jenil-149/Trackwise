@@ -69,9 +69,9 @@ export default async function ConceptDetailPage({
 
         {detail ? (
           <>
-            <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="tw-card flex flex-wrap items-start justify-between gap-4 p-6">
               <div className="space-y-1">
-                <h1 className="text-2xl font-semibold tracking-tight">{detail.concept.name}</h1>
+                <h1 className="tw-heading text-[var(--ink)]">{detail.concept.name}</h1>
                 {detail.concept.description ? (
                   <p className="text-sm text-[var(--text-muted)]">{detail.concept.description}</p>
                 ) : null}
@@ -82,7 +82,7 @@ export default async function ConceptDetailPage({
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <section
                 aria-labelledby="history-heading"
-                className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-6"
+                className="tw-card space-y-3 p-6 lg:col-span-6"
               >
                 <h2 id="history-heading" className="text-base font-semibold">
                   Mastery transition timeline
@@ -112,7 +112,7 @@ export default async function ConceptDetailPage({
 
               <section
                 aria-labelledby="evidence-heading"
-                className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-6"
+                className="tw-card space-y-3 p-6 lg:col-span-6"
               >
                 <h2 id="evidence-heading" className="text-base font-semibold">
                   Recent traceable evidence ledger
@@ -148,7 +148,7 @@ export default async function ConceptDetailPage({
 
             <section
               aria-labelledby="concept-problems-heading"
-              className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
+              className="tw-card space-y-3 p-6"
             >
               <h2 id="concept-problems-heading" className="text-base font-semibold">
                 Mapped problems ({detail.problems.length})
@@ -185,7 +185,7 @@ export default async function ConceptDetailPage({
             {detail.related_mistakes.length > 0 ? (
               <section
                 aria-labelledby="concept-mistakes-heading"
-                className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
+                className="tw-card space-y-3 p-6"
               >
                 <h2 id="concept-mistakes-heading" className="text-base font-semibold">
                   Related recurring mistakes

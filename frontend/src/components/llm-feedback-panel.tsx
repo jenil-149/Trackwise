@@ -108,7 +108,7 @@ export function LlmFeedbackPanel({
   return (
     <section
       aria-label="Ask Mentor advisory code guidance"
-      className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
+      className="tw-card space-y-4 p-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -158,7 +158,7 @@ export function LlmFeedbackPanel({
               type="button"
               disabled={busy || !latestAnalysis || !consentChecked}
               onClick={() => handleRequestLlm(false)}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+              className="tw-pill-primary inline-flex min-h-[40px] items-center gap-2 px-5 py-1.5 text-[13px] disabled:opacity-50"
             >
               <Sparkle size={14} aria-hidden="true" />
               <span>{busy ? "Getting guidance..." : "Get guidance"}</span>
@@ -168,7 +168,7 @@ export function LlmFeedbackPanel({
                 type="button"
                 disabled={busy || !consentChecked}
                 onClick={() => handleRequestLlm(true)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+                className="tw-pill-chip inline-flex min-h-[40px] items-center gap-1.5 bg-[var(--surface)] px-4 py-1.5 text-[13px] disabled:opacity-50"
               >
                 Regenerate
               </button>

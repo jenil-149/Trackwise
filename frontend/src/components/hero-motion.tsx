@@ -66,7 +66,7 @@ export function ScrollProgressRule() {
   return (
     <motion.div
       aria-hidden="true"
-      className="fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-[var(--accent)]"
+      className="fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-[var(--link)]"
       style={{ scaleX }}
     />
   );
@@ -76,11 +76,11 @@ export function HeroAstShowcase() {
   const [analysed, setAnalysed] = useState(true);
 
   return (
-    <div className="relative pb-8">
-      <div className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2.5">
+    <div className="relative pb-6">
+      <div className="overflow-hidden rounded-[var(--radius-xl)] bg-[var(--surface)] shadow-[var(--shadow-elevated)] transition duration-200 hover:shadow-[0_12px_36px_-8px_rgba(11,87,208,0.16)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface-chip)]/70 px-6 py-3.5">
           <div className="flex items-center gap-2.5">
-            <span className="font-mono text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
+            <span className="font-mono text-[13px] font-medium text-[var(--ink-muted)]">
               solution.cpp
             </span>
             <OutcomeBadge outcome="Wrong Answer" />
@@ -88,7 +88,7 @@ export function HeroAstShowcase() {
           <button
             type="button"
             onClick={() => setAnalysed((prev) => !prev)}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text)] transition hover:bg-[var(--surface-muted)]"
+            className="tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 bg-[var(--surface)] px-4 py-1.5 text-[13px] shadow-[var(--shadow-card)]"
           >
             {analysed ? (
               <>
@@ -97,14 +97,14 @@ export function HeroAstShowcase() {
               </>
             ) : (
               <>
-                <Play size={14} weight="fill" aria-hidden="true" />
+                <Play size={14} weight="fill" className="text-[var(--link)]" aria-hidden="true" />
                 <span>Check code</span>
               </>
             )}
           </button>
         </div>
 
-        <pre className="overflow-x-auto px-4 py-4 font-mono text-[length:var(--text-xs)] leading-6 text-[var(--text)]">
+        <pre className="overflow-x-auto px-6 py-5 font-mono text-[13px] leading-6 text-[var(--ink)]">
           <code>
             {"int subsetMax(vector<int>& w, int W) {\n"}
             {"  vector<int> dp(W + 1, 0);\n"}
@@ -113,14 +113,14 @@ export function HeroAstShowcase() {
             <span
               className={
                 analysed
-                  ? "rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-semibold text-[var(--danger)]"
+                  ? "rounded-full bg-[var(--danger-soft)] px-2 py-0.5 font-semibold text-[var(--danger)]"
                   : undefined
               }
             >
               {"for (int c = x; c <= W; ++c)"}
             </span>
             {analysed ? (
-              <span className="ml-2 font-medium text-[var(--brand-strong)]">{"<- reverse"}</span>
+              <span className="ml-2 font-medium text-[var(--link)]">{"<- reverse"}</span>
             ) : null}
             {"\n      dp[c] = max(dp[c], dp[c - x] + x);\n"}
             {"  return dp[W];\n"}
@@ -128,21 +128,21 @@ export function HeroAstShowcase() {
           </code>
         </pre>
 
-        <div className="border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-[length:var(--text-xs)]">
+        <div className="bg-[var(--surface-chip)]/45 px-6 py-4 text-[13px]">
           {analysed ? (
             <div className="space-y-1">
-              <p className="font-semibold text-[var(--danger)]">
+              <p className="font-[540] text-[var(--danger)]">
                 DP transition bug · Forward loop reuses items (lines 4–5)
               </p>
-              <p className="text-[var(--text-secondary)]">
+              <p className="leading-[19px] text-[var(--ink-muted)]">
                 Iterating <code>c</code> from <code>x</code> to <code>W</code> reads updated{" "}
                 <code>dp[c - x]</code> from the same item, turning 0/1 knapsack into unbounded.
                 Checked in memory; raw code is never saved.
               </p>
             </div>
           ) : (
-            <p className="flex items-center gap-1.5 text-[var(--text-muted)]">
-              <ShieldCheck size={16} aria-hidden="true" />
+            <p className="flex items-center gap-2 text-[var(--ink-muted)]">
+              <ShieldCheck size={17} className="text-[var(--link)]" aria-hidden="true" />
               <span>Ready to inspect your attempt. Source code stays private and unsaved.</span>
             </p>
           )}
@@ -150,14 +150,14 @@ export function HeroAstShowcase() {
       </div>
 
       {analysed ? (
-        <div className="relative z-10 mt-4 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-4 shadow-[var(--shadow-elevated)] sm:ml-auto sm:mt-[-1.5rem] sm:mr-3 sm:max-w-sm">
-          <p className="text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--accent)]">
+        <div className="tw-card relative z-10 mt-4 bg-[var(--surface-elevated)] px-5 py-4 shadow-[var(--shadow-elevated)] sm:ml-auto sm:mt-[-1.25rem] sm:mr-5 sm:max-w-sm">
+          <p className="text-[12px] font-[540] text-[var(--link)]">
             Next in your workout
           </p>
-          <p className="mt-1 text-[length:var(--text-base)] font-semibold text-[var(--text)]">
+          <p className="mt-1 tw-card-title text-[var(--ink)]">
             0/1 vs. unbounded DP
           </p>
-          <p className="mt-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+          <p className="mt-1 text-[13px] leading-[18px] text-[var(--ink-muted)]">
             Picked because repeated state-transition mistakes and low reflection confidence point
             to an open DP gap.
           </p>

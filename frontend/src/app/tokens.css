@@ -1,70 +1,131 @@
-/* Trackwise Design Tokens — Single Source of Truth */
+/* Trackwise Design Tokens — Sky & Canvas System (Single Source of Truth) */
 
 :root {
   color-scheme: light dark;
 
-  /* ── Clean Neutral Surfaces ────────────────────────────────────────────── */
-  --bg: light-dark(#f8fafc, #0b0f17);
-  --sidebar: light-dark(#f1f5f9, #0f141f);
-  --surface: light-dark(#ffffff, #131926);
-  --surface-elevated: light-dark(#ffffff, #1a2233);
-  --surface-muted: light-dark(#f1f5f9, #1a2233);
+  /* ── Brand & Accent ──────────────────────────────────────────────────── */
+  --primary: #9dd2ff;
+  --on-primary: #000000;
+  --primary-hover: light-dark(#83c4fb, #b4ddff);
+  --primary-active: light-dark(#6db8f7, #c7e6ff);
 
-  /* ── Borders & Focus ──────────────────────────────────────────────────── */
-  --border: light-dark(#e2e8f0, #232d42);
-  --border-strong: light-dark(#cbd5e1, #33415c);
-  --ring: light-dark(rgba(234, 88, 12, 0.28), rgba(251, 146, 60, 0.34));
+  --accent: var(--primary);
+  --accent-hover: var(--primary-hover);
+  --accent-fg: var(--on-primary);
+  --accent-soft: light-dark(rgba(157, 210, 255, 0.28), rgba(157, 210, 255, 0.16));
+  --accent-border: light-dark(rgba(11, 87, 208, 0.22), rgba(157, 210, 255, 0.34));
 
-  /* ── Typography Ink ───────────────────────────────────────────────────── */
-  --text: light-dark(#0f172a, #f8fafc);
-  --text-secondary: light-dark(#334155, #cbd5e1);
-  --text-muted: light-dark(#526277, #94a3b8);
+  --link: light-dark(#0b57d0, #a8c7fa);
+  --link-hover: light-dark(#0842a0, #c2d9ff);
+  --glow: light-dark(#c2e2fd, rgba(157, 210, 255, 0.16));
+  --glow-mid: light-dark(#f6f9fc, rgba(157, 210, 255, 0.05));
 
-  /* ── Brand Accent & Single-Hue Tint Ramp (Orange) ─────────────────────── */
-  --accent: light-dark(#ea580c, #fb923c);
-  --accent-hover: light-dark(#c2410c, #f97316);
-  --accent-fg: light-dark(#ffffff, #180b03);
-  --accent-soft: light-dark(rgba(234, 88, 12, 0.08), rgba(251, 146, 60, 0.12));
-  --accent-border: light-dark(rgba(234, 88, 12, 0.26), rgba(251, 146, 60, 0.30));
+  --brand-soft: light-dark(rgba(157, 210, 255, 0.28), rgba(157, 210, 255, 0.16));
+  --brand-muted: light-dark(rgba(157, 210, 255, 0.48), rgba(157, 210, 255, 0.26));
+  --brand-mid: light-dark(#5eaef8, #7cc2ff);
+  --brand-strong: light-dark(#0b57d0, #a8c7fa);
+  --brand-border: light-dark(rgba(11, 87, 208, 0.20), rgba(157, 210, 255, 0.32));
 
-  --brand-soft: light-dark(rgba(234, 88, 12, 0.08), rgba(251, 146, 60, 0.12));
-  --brand-muted: light-dark(rgba(234, 88, 12, 0.18), rgba(251, 146, 60, 0.24));
-  --brand-mid: light-dark(#f97316, #fdba74);
-  --brand-strong: light-dark(#c2410c, #fb923c);
-  --brand-border: light-dark(rgba(234, 88, 12, 0.26), rgba(251, 146, 60, 0.30));
+  --info: var(--link);
+  --info-soft: light-dark(rgba(11, 87, 208, 0.08), rgba(168, 199, 250, 0.12));
 
-  --info: light-dark(#334155, #cbd5e1);
-  --info-soft: light-dark(rgba(51, 65, 85, 0.08), rgba(203, 213, 225, 0.10));
+  /* ── Surfaces (Tonal separation over warm canvas) ────────────────────── */
+  --canvas: light-dark(#faf9f9, #131314);
+  --bg: var(--canvas);
+  --sidebar: light-dark(#ffffff, #1a1b1e);
+  --surface: light-dark(#ffffff, #1e1f22);
+  --surface-elevated: light-dark(#ffffff, #26282c);
+  --surface-chip: light-dark(#f2f0f0, #2c2e33);
+  --surface-muted: var(--surface-chip);
+  --surface-hover: light-dark(#eae7e7, #35373d);
 
-  /* ── Semantic Status (Reserved strictly for verdicts, errors, high risk) */
-  --ok: light-dark(#047857, #34d399);
-  --ok-soft: light-dark(rgba(4, 120, 87, 0.08), rgba(52, 211, 153, 0.12));
-  --ok-border: light-dark(rgba(4, 120, 87, 0.28), rgba(52, 211, 153, 0.30));
+  /* ── Soft Hairlines (Used sparingly for tables, inputs, focus) ───────── */
+  --border: light-dark(rgba(31, 31, 31, 0.08), rgba(232, 234, 237, 0.10));
+  --border-strong: light-dark(rgba(31, 31, 31, 0.16), rgba(232, 234, 237, 0.20));
+  --ring: light-dark(rgba(11, 87, 208, 0.28), rgba(157, 210, 255, 0.36));
 
-  --warn: light-dark(#b45309, #fbbf24);
-  --warn-soft: light-dark(rgba(180, 83, 9, 0.08), rgba(251, 191, 36, 0.12));
-  --warn-border: light-dark(rgba(180, 83, 9, 0.28), rgba(251, 191, 36, 0.30));
+  /* ── Ink & Typography Hierarchy ──────────────────────────────────────── */
+  --ink: light-dark(#1f1f1f, #e8eaed);
+  --ink-black: light-dark(#000000, #f8f9fa);
+  --ink-muted: light-dark(#444746, #c4c7c5);
+  --ink-icon: light-dark(#727676, #9aa0a6);
+  --ink-quiet: light-dark(#5f6368, #9aa0a6);
+  --on-image: #ffffff;
 
-  --danger: light-dark(#dc2626, #f87171);
-  --danger-soft: light-dark(rgba(220, 38, 38, 0.08), rgba(248, 113, 113, 0.12));
-  --danger-border: light-dark(rgba(220, 38, 38, 0.28), rgba(248, 113, 113, 0.30));
+  --text: var(--ink);
+  --text-secondary: var(--ink-muted);
+  --text-muted: var(--ink-quiet);
 
-  /* ── Type Scale (+1 step for comfortable body reading) ─────────────────── */
-  --text-xs: 0.8125rem;
-  --leading-xs: 1.25rem;
-  --text-sm: 0.9375rem;
-  --leading-sm: 1.5;
-  --text-base: 1rem;
-  --leading-base: 1.6;
-  --text-lg: 1.25rem;
-  --leading-lg: 1.45;
-  --text-xl: 1.5rem;
-  --leading-xl: 1.25;
+  /* ── Danger / Semantic Status ───────────────────────────────────────── */
+  --ok: light-dark(#0f764a, #6dd58c);
+  --ok-soft: light-dark(rgba(15, 118, 74, 0.09), rgba(109, 213, 140, 0.14));
+  --ok-border: light-dark(rgba(15, 118, 74, 0.22), rgba(109, 213, 140, 0.30));
+
+  /* ── Heatmap Intensity Scale (WCAG AA color stops in both modes) ────── */
+  --hm-1-a: light-dark(#e5f2ff, #1a304d);
+  --hm-1-b: light-dark(#cce5ff, #203d61);
+  --hm-1-bg: linear-gradient(135deg, var(--hm-1-a) 0%, var(--hm-1-b) 100%);
+  --hm-1-fg: light-dark(#153152, #cfe6ff);
+  --hm-2-a: light-dark(#b8dcff, #245080);
+  --hm-2-b: light-dark(#8fc8fc, #2c629c);
+  --hm-2-bg: linear-gradient(135deg, var(--hm-2-a) 0%, var(--hm-2-b) 100%);
+  --hm-2-fg: light-dark(#0b294d, #ebf5ff);
+  --hm-3-a: light-dark(#74bdfa, #3576bd);
+  --hm-3-b: light-dark(#4296f2, #468ee0);
+  --hm-3-bg: linear-gradient(135deg, var(--hm-3-a) 0%, var(--hm-3-b) 100%);
+  --hm-3-fg: light-dark(#06224f, #ffffff);
+  --hm-4-a: light-dark(#1d6ef2, #6cb4ff);
+  --hm-4-b: light-dark(#0b57d0, #9dd2ff);
+  --hm-4-bg: linear-gradient(135deg, var(--hm-4-a) 0%, var(--hm-4-b) 100%);
+  --hm-4-fg: light-dark(#ffffff, #061b33);
+
+  --warn: light-dark(#9a5a00, #fdd663);
+  --warn-soft: light-dark(rgba(154, 90, 0, 0.10), rgba(253, 214, 99, 0.14));
+  --warn-border: light-dark(rgba(154, 90, 0, 0.24), rgba(253, 214, 99, 0.30));
+
+  --danger: light-dark(#b3261e, #f28b82);
+  --danger-soft: light-dark(rgba(179, 38, 30, 0.09), rgba(242, 139, 130, 0.14));
+  --danger-border: light-dark(rgba(179, 38, 30, 0.24), rgba(242, 139, 130, 0.30));
+
+  /* ── Type Scale (Calm variable weights, fixed px line heights) ───────── */
+  --text-display: 2.25rem;      /* 36px */
+  --leading-display: 2.75rem;   /* 44px */
+  --text-heading: 1.75rem;      /* 28px */
+  --leading-heading: 2.25rem;   /* 36px */
+  --text-body-lg: 1.0625rem;    /* 17px */
+  --leading-body-lg: 1.5rem;    /* 24px */
+  --text-body: 0.9375rem;       /* 15px */
+  --leading-body: 1.25rem;      /* 20px */
+  --text-button: 0.875rem;      /* 14px */
+  --leading-button: 1.25rem;    /* 20px */
+  --text-label: 0.8125rem;      /* 13px */
+  --leading-label: 1.0625rem;   /* 17px */
+
+  /* Compatibility aliases mapped to new scale */
+  --text-xs: var(--text-label);
+  --leading-xs: var(--leading-label);
+  --text-sm: var(--text-button);
+  --leading-sm: 1.45;
+  --text-base: var(--text-body);
+  --leading-base: 1.55;
+  --text-lg: 1.1875rem;
+  --leading-lg: 1.35;
+  --text-xl: var(--text-heading);
+  --leading-xl: var(--leading-heading);
   --text-2xl: 2rem;
-  --leading-2xl: 1.2;
-  --measure-prose: 60ch;
+  --leading-2xl: 2.45rem;
+  --measure-prose: 62ch;
 
-  /* ── Spacing Scale (0.25rem base) ─────────────────────────────────────── */
+  /* ── Spacing System (8px base with 4px half steps) ───────────────────── */
+  --space-xxs: 0.25rem;  /* 4px */
+  --space-xs: 0.5rem;    /* 8px */
+  --space-sm: 0.75rem;   /* 12px */
+  --space-md: 1rem;      /* 16px */
+  --space-lg: 1.5rem;    /* 24px */
+  --space-xl: 2rem;      /* 32px */
+  --space-xxl: 2.5rem;   /* 40px */
+  --space-section: 3.75rem; /* 60px */
+
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -75,26 +136,38 @@
   --space-10: 2.5rem;
   --space-12: 3rem;
 
-  /* ── Radii, Elevation, Controls & Layout Bounds ───────────────────────── */
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
+  /* ── Shape Scale (Full pills for controls, generous radii for cards) ─── */
+  --radius-none: 0px;
+  --radius-sm: 1.25rem;   /* 20px — thumbnail tiles */
+  --radius-md: 1.75rem;   /* 28px — standard cards, panels */
+  --radius-lg: 2rem;      /* 32px — prompt pill, elevated containers */
+  --radius-xl: 2.5rem;    /* 40px — showcase panels, feature tiles */
+  --radius-full: 9999px;  /* every button, chip, nav item */
+
+  /* ── Elevation & Soft Shadows ────────────────────────────────────────── */
+  --shadow-none: none;
   --shadow-card: light-dark(
-    0 1px 3px rgba(15, 23, 42, 0.06),
-    0 1px 2px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.02)
+    0 0 20px rgba(0, 0, 0, 0.04),
+    0 0 0 1px rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.28)
   );
   --shadow-elevated: light-dark(
-    0 8px 24px -6px rgba(15, 23, 42, 0.12),
-    0 10px 28px -8px rgba(0, 0, 0, 0.55)
+    0 2px 8px -2px rgba(0, 0, 0, 0.16),
+    0 6px 20px -4px rgba(0, 0, 0, 0.45)
   );
-  --control-sm: 2.25rem;
-  --control-md: 2.5rem;
-  --control-lg: 2.75rem;
-  --nav-item-h: 2.75rem;
-  --sidebar-w: 14.5rem;
-  --content-max-w: 75rem;
+  --shadow-nav: light-dark(
+    0 -4px 24px rgba(0, 0, 0, 0.06),
+    0 -4px 24px rgba(0, 0, 0, 0.36)
+  );
 
-  accent-color: var(--accent);
+  /* ── Control & Shell Dimensions ──────────────────────────────────────── */
+  --control-sm: 2.25rem;  /* 36px */
+  --control-md: 2.5rem;   /* 40px */
+  --control-lg: 3rem;     /* 48px */
+  --nav-item-h: 2.25rem;  /* 36px */
+  --sidebar-w: 18rem;     /* 288px */
+  --content-max-w: 72rem;
+
+  accent-color: var(--link);
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -107,39 +180,68 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
-    --bg: #0b0f17;
-    --sidebar: #0f141f;
-    --surface: #131926;
-    --surface-elevated: #1a2233;
-    --surface-muted: #1a2233;
-    --border: #232d42;
-    --border-strong: #33415c;
-    --ring: rgba(251, 146, 60, 0.34);
-    --text: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
-    --accent: #fb923c;
-    --accent-hover: #f97316;
-    --accent-fg: #180b03;
-    --accent-soft: rgba(251, 146, 60, 0.12);
-    --accent-border: rgba(251, 146, 60, 0.30);
-    --brand-soft: rgba(251, 146, 60, 0.12);
-    --brand-muted: rgba(251, 146, 60, 0.24);
-    --brand-mid: #fdba74;
-    --brand-strong: #fb923c;
-    --brand-border: rgba(251, 146, 60, 0.30);
-    --info: #cbd5e1;
-    --info-soft: rgba(203, 213, 225, 0.10);
-    --ok: #34d399;
-    --ok-soft: rgba(52, 211, 153, 0.12);
-    --ok-border: rgba(52, 211, 153, 0.30);
-    --warn: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, 0.12);
-    --warn-border: rgba(251, 191, 36, 0.30);
-    --danger: #f87171;
-    --danger-soft: rgba(248, 113, 113, 0.12);
-    --danger-border: rgba(248, 113, 113, 0.30);
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.02);
-    --shadow-elevated: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+    --primary: #9dd2ff;
+    --on-primary: #000000;
+    --primary-hover: #b4ddff;
+    --primary-active: #c7e6ff;
+    --accent: #9dd2ff;
+    --accent-hover: #b4ddff;
+    --accent-fg: #000000;
+    --accent-soft: rgba(157, 210, 255, 0.16);
+    --accent-border: rgba(157, 210, 255, 0.34);
+    --link: #a8c7fa;
+    --link-hover: #c2d9ff;
+    --glow: rgba(157, 210, 255, 0.16);
+    --glow-mid: rgba(157, 210, 255, 0.05);
+    --brand-soft: rgba(157, 210, 255, 0.16);
+    --brand-muted: rgba(157, 210, 255, 0.26);
+    --brand-mid: #7cc2ff;
+    --brand-strong: #a8c7fa;
+    --brand-border: rgba(157, 210, 255, 0.32);
+    --info: #a8c7fa;
+    --info-soft: rgba(168, 199, 250, 0.12);
+    --canvas: #131314;
+    --bg: #131314;
+    --sidebar: #1a1b1e;
+    --surface: #1e1f22;
+    --surface-elevated: #26282c;
+    --surface-chip: #2c2e33;
+    --surface-muted: #2c2e33;
+    --surface-hover: #35373d;
+    --border: rgba(232, 234, 237, 0.10);
+    --border-strong: rgba(232, 234, 237, 0.20);
+    --ring: rgba(157, 210, 255, 0.36);
+    --ink: #e8eaed;
+    --ink-black: #f8f9fa;
+    --ink-muted: #c4c7c5;
+    --ink-icon: #9aa0a6;
+    --ink-quiet: #9aa0a6;
+    --text: #e8eaed;
+    --text-secondary: #c4c7c5;
+    --text-muted: #9aa0a6;
+    --ok: #6dd58c;
+    --ok-soft: rgba(109, 213, 140, 0.14);
+    --ok-border: rgba(109, 213, 140, 0.30);
+    --warn: #fdd663;
+    --warn-soft: rgba(253, 214, 99, 0.14);
+    --warn-border: rgba(253, 214, 99, 0.30);
+    --danger: #f28b82;
+    --danger-soft: rgba(242, 139, 130, 0.14);
+    --danger-border: rgba(242, 139, 130, 0.30);
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.28);
+    --shadow-elevated: 0 6px 20px -4px rgba(0, 0, 0, 0.45);
+    --shadow-nav: 0 -4px 24px rgba(0, 0, 0, 0.36);
+    --hm-1-a: #1a304d;
+    --hm-1-b: #203d61;
+    --hm-1-fg: #cfe6ff;
+    --hm-2-a: #245080;
+    --hm-2-b: #2c629c;
+    --hm-2-fg: #ebf5ff;
+    --hm-3-a: #3576bd;
+    --hm-3-b: #468ee0;
+    --hm-3-fg: #ffffff;
+    --hm-4-a: #6cb4ff;
+    --hm-4-b: #9dd2ff;
+    --hm-4-fg: #061b33;
   }
 }

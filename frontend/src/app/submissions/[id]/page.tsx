@@ -61,7 +61,7 @@ export default async function SubmissionAnalysisPage({
             data ? (
               <Link
                 href={`/problems/${data.submission.problem_id}`}
-                className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                className="tw-pill-chip inline-flex min-h-[36px] items-center px-4 text-[13px]"
               >
                 Problem &amp; reflection
               </Link>

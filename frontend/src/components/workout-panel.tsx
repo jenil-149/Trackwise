@@ -211,7 +211,7 @@ export function WorkoutPanel({
               href={rec.external_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+              className="tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-[13px]"
             >
               <span>Solve on LeetCode</span>
               <ArrowSquareOut size={14} aria-hidden="true" />
@@ -219,7 +219,7 @@ export function WorkoutPanel({
           ) : rec.problem_id ? (
             <Link
               href={`/problems/${rec.problem_id}`}
-              className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+              className="tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-[13px]"
             >
               <span>Open problem</span>
             </Link>
@@ -230,7 +230,7 @@ export function WorkoutPanel({
             disabled={busy}
             onClick={() => openCompleteDialog(rec)}
             aria-label={`Mark ${title} completed`}
-            className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[length:var(--text-xs)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="tw-pill-primary inline-flex min-h-[36px] items-center gap-1.5 px-4 py-1.5 text-[13px] disabled:opacity-50"
           >
             <Check size={14} weight="bold" aria-hidden="true" />
             <span>Complete</span>
@@ -240,7 +240,7 @@ export function WorkoutPanel({
             type="button"
             disabled={busy}
             onClick={() => handleSkip(rec)}
-            className="inline-flex min-h-[var(--control-sm)] items-center gap-1 rounded-[var(--radius-md)] px-2.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-[500] text-[var(--ink-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
           >
             <SkipForward size={14} aria-hidden="true" />
             <span>Skip</span>
@@ -302,14 +302,14 @@ export function WorkoutPanel({
             title={workout.empty_state_message ?? "Today's active queue is clear."}
           />
         ) : (
-          <div className="divide-y divide-[var(--border)] rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
+          <div className="tw-card divide-y divide-[var(--border)] overflow-hidden">
             {workout.due_today.map((rec) => renderTaskRow(rec, false))}
           </div>
         )}
       </section>
 
       <details
-        className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4"
+        className="tw-card p-5"
         aria-label="Overdue backlog"
       >
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
@@ -324,12 +324,12 @@ export function WorkoutPanel({
 
         <div className="mt-4 space-y-3">
           {workout.overdue_count > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--ink-muted)]">
               <button
                 type="button"
                 disabled={pullBusy}
                 onClick={handlePullExtra}
-                className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-3 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-elevated)] disabled:opacity-50"
+                className="tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-4 py-1.5 text-[13px] disabled:opacity-50"
               >
                 <Plus size={14} aria-hidden="true" />
                 <span>{pullBusy ? "Pulling..." : "Pull 1 task into today"}</span>
@@ -364,7 +364,7 @@ export function WorkoutPanel({
       <dialog
         ref={dialogRef}
         aria-labelledby={reflectHeadingId}
-        className="m-auto w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-elevated)] p-6 text-[var(--text)] shadow-xl backdrop:bg-black/60"
+        className="m-auto w-full max-w-md rounded-[var(--radius-md)] bg-[var(--surface-elevated)] p-7 text-[var(--ink)] shadow-[var(--shadow-elevated)]"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id={reflectHeadingId} className="text-[length:var(--text-lg)] font-semibold">
@@ -393,7 +393,7 @@ export function WorkoutPanel({
               id="complete-independence"
               value={independence}
               onChange={(e) => setIndependence(e.target.value as IndependenceStatus)}
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)]"
+              className="tw-select"
             >
               <option value="independent">Independent (no hints or solution)</option>
               <option value="hint_assisted">Hint-assisted</option>
@@ -410,7 +410,7 @@ export function WorkoutPanel({
               id="complete-confidence"
               value={confidenceScore}
               onChange={(e) => setConfidenceScore(Number(e.target.value))}
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)]"
+              className="tw-select"
             >
               {[1, 2, 3, 4, 5].map((n) => (
                 <option key={n} value={n}>
@@ -432,7 +432,7 @@ export function WorkoutPanel({
                 max={20}
                 value={hintsUsed}
                 onChange={(e) => setHintsUsed(Math.max(0, Number(e.target.value) || 0))}
-                className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)]"
+                className="tw-input font-mono tabular-nums"
               />
             </div>
           ) : null}
@@ -441,14 +441,14 @@ export function WorkoutPanel({
             <button
               type="button"
               onClick={closeCompleteDialog}
-              className="min-h-[var(--control-sm)] rounded-[var(--radius-md)] border border-[var(--border)] px-3.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:text-[var(--text)]"
+              className="tw-pill-chip min-h-[38px] px-4 text-[13px]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busyId !== null}
-              className="min-h-[var(--control-sm)] rounded-[var(--radius-md)] bg-[var(--accent)] px-4 text-[length:var(--text-xs)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="tw-pill-primary min-h-[38px] px-5 text-[13px] disabled:opacity-50"
             >
               {busyId ? "Saving..." : "Save & complete"}
             </button>

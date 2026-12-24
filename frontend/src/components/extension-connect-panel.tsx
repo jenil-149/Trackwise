@@ -163,7 +163,7 @@ export function ExtensionConnectPanel({
   return (
     <section
       aria-labelledby="extension-connect-heading"
-      className="space-y-5 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]"
+      className="tw-card space-y-5 p-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
@@ -194,7 +194,7 @@ export function ExtensionConnectPanel({
             href={downloadUrl}
             download={`trackwise-extension-v${EXTENSION_VERSION}.zip`}
             onClick={() => setDownloaded(true)}
-            className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-3 py-1.5 text-[length:var(--text-xs)] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            className="tw-pill-chip inline-flex min-h-[38px] items-center gap-1.5 px-4 py-1.5 text-[13px]"
           >
             <DownloadSimple size={15} aria-hidden="true" />
             <span>Download extension</span>
@@ -206,11 +206,11 @@ export function ExtensionConnectPanel({
         {INSTALL_STEPS.map((step, idx) => (
           <li
             key={step.title}
-            className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] p-3 text-[length:var(--text-xs)]"
+            className="flex gap-3 rounded-[var(--radius-sm)] bg-[var(--canvas)] p-3.5 text-[13px]"
           >
             <span
               aria-hidden="true"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] font-semibold tabular-nums text-[var(--accent)]"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] font-medium tabular-nums text-[var(--link)]"
             >
               {idx + 1}
             </span>
@@ -267,7 +267,7 @@ export function ExtensionConnectPanel({
             type="button"
             onClick={handleGeneratePairingCode}
             disabled={creating}
-            className="inline-flex min-h-[var(--control-md)] items-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            className="tw-pill-primary inline-flex min-h-[42px] items-center gap-2 px-5 py-2 text-[14px] disabled:opacity-60"
           >
             <Key size={16} aria-hidden="true" />
             <span>{creating ? "Generating code..." : "Generate one-time pairing code"}</span>

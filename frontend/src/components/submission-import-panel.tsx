@@ -67,7 +67,7 @@ export function SubmissionImportPanel({ accessToken }: { accessToken: string }) 
   return (
     <section
       aria-labelledby="import-heading"
-      className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
+      className="tw-card space-y-4 p-6"
     >
       <div className="space-y-1">
         <h2 id="import-heading" className="text-base font-semibold text-[var(--text)]">
@@ -90,7 +90,7 @@ export function SubmissionImportPanel({ accessToken }: { accessToken: string }) 
           value={rawJson}
           onChange={(e) => setRawJson(e.target.value)}
           spellCheck={false}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 font-mono text-xs text-[var(--text)]"
+          className="tw-textarea font-mono text-[12.5px]"
         />
 
         {error ? (
@@ -107,7 +107,7 @@ export function SubmissionImportPanel({ accessToken }: { accessToken: string }) 
         <button
           type="submit"
           disabled={busy}
-          className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+          className="tw-pill-primary inline-flex min-h-[44px] items-center justify-center px-6 py-2 text-[14px] disabled:opacity-50"
         >
           {busy ? "Importing..." : "Import JSON batch"}
         </button>

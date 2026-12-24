@@ -55,8 +55,8 @@ export default async function SettingsPage() {
 
         <PublicSyncPanel accessToken={session.access_token} initialState={leetcodeSync} />
 
-        <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]">
-          <h2 className="mb-4 text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
+        <section className="tw-card p-6">
+          <h2 className="mb-4 tw-card-title text-[17px] text-[var(--ink)]">
             Learning preferences
           </h2>
           {error || !profile ? (
@@ -68,12 +68,12 @@ export default async function SettingsPage() {
           )}
         </section>
 
-        <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]">
+        <section className="tw-card p-6">
           <ThemeControl />
         </section>
 
-        <section className="space-y-2 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]">
-          <h2 className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]">
+        <section className="tw-card space-y-2 p-6">
+          <h2 className="tw-card-title text-[17px] text-[var(--ink)]">
             Code retention policy
           </h2>
           <p className="text-[length:var(--text-sm)] leading-[var(--leading-sm)] text-[var(--text-muted)]">

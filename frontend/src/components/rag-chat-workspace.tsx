@@ -659,19 +659,19 @@ export function RagChatWorkspace({
       {/* Left rail: minimal conversation history */}
       <aside
         aria-label="Conversation history"
-        className="flex shrink-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--sidebar)]/50 px-3 py-3 lg:w-64 lg:border-b-0 lg:border-r lg:py-4"
+        className="flex shrink-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--sidebar)] px-3 py-3 lg:w-64 lg:border-b-0 lg:border-r lg:border-[var(--border)] lg:py-4"
       >
         <button
           type="button"
           onClick={handleNewChat}
-          className="inline-flex min-h-[38px] w-full items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-[length:var(--text-xs)] font-semibold text-[var(--text)] transition hover:bg-[var(--surface-elevated)]"
+          className="tw-pill-chip inline-flex min-h-[40px] w-full items-center justify-center gap-2 px-4 py-1.5 text-[13px] font-[500]"
         >
-          <Plus size={15} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
+          <Plus size={16} weight="bold" className="text-[var(--link)]" aria-hidden="true" />
           <span>New chat</span>
         </button>
 
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-          <p className="px-2.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+          <p className="px-3 text-[12px] font-medium text-[var(--ink-quiet)]">
             Recent
           </p>
           <ul className="space-y-0.5">
@@ -680,10 +680,10 @@ export function RagChatWorkspace({
               return (
                 <li
                   key={conv.id}
-                  className={`group flex items-center justify-between gap-1 rounded-[var(--radius-sm)] px-3 py-1.5 text-[length:var(--text-xs)] transition ${
+                  className={`group flex items-center justify-between gap-1 rounded-full px-3 py-1.5 text-[13px] transition ${
                     isActive
-                      ? "bg-[var(--accent-soft)] font-semibold text-[var(--text)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
+                      ? "bg-[var(--surface-chip)] font-[540] text-[var(--ink-black)]"
+                      : "text-[var(--ink-muted)] hover:bg-[var(--surface-chip)]/70 hover:text-[var(--ink)]"
                   }`}
                 >
                   {editingTitleId === conv.id ? (
@@ -700,7 +700,7 @@ export function RagChatWorkspace({
                           onChange={(e) => setTitleDraft(e.target.value)}
                           onBlur={() => void handleSaveRename(conv)}
                           autoFocus
-                          className="w-full rounded border border-[var(--border-strong)] bg-[var(--bg)] px-1.5 py-0.5 text-[length:var(--text-xs)] text-[var(--text)]"
+                          className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-[13px] text-[var(--ink)] focus:border-[var(--link)] focus:outline-none"
                         />
                       </form>
                     ) : (
@@ -766,19 +766,19 @@ export function RagChatWorkspace({
         </div>
       </aside>
 
-      {/* Open Gemini-style chat canvas */}
-      <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg)]">
-        {/* Minimal top bar */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
+      {/* Open centered chat canvas with atmospheric sky halo */}
+      <div className="bg-sky-glow flex min-h-0 flex-1 flex-col">
+        {/* Minimal borderless top bar */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-2">
-            <Brain size={18} className="text-[var(--accent)]" aria-hidden="true" />
-            <span className="truncate text-[length:var(--text-sm)] font-semibold text-[var(--text)]">
+            <Brain size={19} className="text-[var(--link)]" aria-hidden="true" />
+            <span className="truncate text-[14px] font-[500] text-[var(--ink)]">
               {activeConv.title === "New conversation" ? "Trackwise Mentor" : activeConv.title}
             </span>
           </div>
 
           <details className="relative">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-[length:var(--text-xs)] text-[var(--text-secondary)] transition hover:bg-[var(--surface-muted)] hover:text-[var(--text)]">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full bg-[var(--surface-chip)] px-3.5 py-1.5 text-[13px] font-[500] text-[var(--ink-black)] transition hover:bg-[var(--surface-hover)]">
               <SlidersHorizontal size={14} aria-hidden="true" />
               <span>
                 {conceptName || problemTitle
@@ -787,7 +787,7 @@ export function RagChatWorkspace({
               </span>
             </summary>
 
-            <div className="absolute right-0 z-20 mt-2 flex min-w-[260px] flex-col gap-3 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-3.5 text-[length:var(--text-xs)] shadow-lg">
+            <div className="tw-card absolute right-0 z-20 mt-2 flex min-w-[270px] flex-col gap-3 bg-[var(--surface-elevated)] p-4 text-[13px] shadow-[var(--shadow-elevated)]">
                 <div className="space-y-1">
                   <label
                     htmlFor={conceptSelectId}
@@ -799,7 +799,7 @@ export function RagChatWorkspace({
                     id={conceptSelectId}
                     value={selectedConcept}
                     onChange={(e) => setSelectedConcept(e.target.value)}
-                    className="min-h-[34px] rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[length:var(--text-xs)] text-[var(--text)]"
+                    className="tw-select tw-select-sm"
                   >
                     <option value="">All concepts</option>
                     {concepts.map((concept) => (
@@ -821,7 +821,7 @@ export function RagChatWorkspace({
                     id={problemSelectId}
                     value={selectedProblem}
                     onChange={(e) => setSelectedProblem(e.target.value)}
-                    className="min-h-[34px] max-w-[220px] rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[length:var(--text-xs)] text-[var(--text)]"
+                    className="tw-select tw-select-sm max-w-[230px]"
                   >
                     <option value="">All tracked problems</option>
                     {problems.map((problem) => (
@@ -860,22 +860,21 @@ export function RagChatWorkspace({
               <SkeletonRows rows={3} />
             </div>
           ) : messages.length === 0 ? (
-            <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-8 text-center">
-              <Brain size={32} className="mb-3 text-[var(--accent)]" aria-hidden="true" />
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
+            <div className="mx-auto flex h-full max-w-[660px] flex-col items-center justify-center py-8 text-center">
+              <h1 className="tw-display text-[var(--ink)]">
                 What should we work on?
               </h1>
-              <p className="mt-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
+              <p className="mt-3 text-[17px] leading-[24px] font-normal text-[var(--ink-muted)]">
                 Ask about your mistakes, recent submissions, or what concept to tackle next.
               </p>
 
-              <div className="mt-7 flex flex-wrap justify-center gap-2">
+              <div className="mt-8 flex flex-wrap justify-center gap-2">
                 {SUGGESTED_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void submitQuestion(prompt)}
-                    className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)]"
+                    className="tw-pill-chip px-4 py-2 text-[13px] font-[500] hover:bg-[var(--brand-soft)] hover:text-[var(--link)]"
                   >
                     {prompt}
                   </button>
@@ -883,22 +882,22 @@ export function RagChatWorkspace({
               </div>
             </div>
           ) : (
-            <ul className="mx-auto max-w-3xl space-y-6">
+            <ul className="mx-auto max-w-[660px] space-y-6">
               {messages.map((msg) => (
                 <li
                   key={msg.id}
                   className={
                     msg.role === "user"
-                      ? "ml-auto w-fit max-w-[82%] rounded-[var(--radius-lg)] bg-[var(--surface-elevated)] px-5 py-3 text-[length:var(--text-sm)] text-[var(--text)]"
-                      : "flex gap-3.5 text-[length:var(--text-sm)]"
+                      ? "ml-auto w-fit max-w-[82%] rounded-[var(--radius-md)] bg-[var(--surface-chip)] px-5 py-3 text-[15px] text-[var(--ink)]"
+                      : "flex gap-3.5 text-[15px]"
                   }
                 >
                   {msg.role === "user" ? (
                     <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
                   ) : (
                     <>
-                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent-soft)] text-[var(--accent)]">
-                        <Brain size={15} aria-hidden="true" />
+                      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+                        <Brain size={16} weight="fill" aria-hidden="true" />
                       </span>
                       <div className="min-w-0 flex-1 space-y-3">
                         <ChatMarkdownBlock
@@ -1025,7 +1024,7 @@ export function RagChatWorkspace({
           <div ref={streamEndRef} />
         </div>
 
-        {/* Gemini-style pill composer */}
+        {/* Elevated pill prompt composer */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1033,7 +1032,17 @@ export function RagChatWorkspace({
           }}
           className="shrink-0 px-4 pb-4 pt-2 sm:px-6"
         >
-          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2 shadow-sm transition focus-within:border-[var(--accent)]">
+          <div className="tw-prompt-pill mx-auto flex min-h-[64px] max-w-[660px] items-center gap-3 pl-3.5 pr-3 py-2">
+            <button
+              type="button"
+              onClick={handleNewChat}
+              aria-label="Start new conversation"
+              title="New conversation"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--ink-icon)] transition hover:bg-[var(--surface-chip)] hover:text-[var(--ink)]"
+            >
+              <Plus size={20} aria-hidden="true" />
+            </button>
+
             <div className="min-w-0 flex-1">
               <label htmlFor={inputId} className="sr-only">
                 Ask a question grounded in your Trackwise data
@@ -1056,7 +1065,7 @@ export function RagChatWorkspace({
                 placeholder="Ask Trackwise Mentor..."
                 minLength={3}
                 maxLength={1000}
-                className="block max-h-40 min-h-[36px] w-full resize-none bg-transparent py-1.5 text-[length:var(--text-sm)] leading-6 text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus-visible:!outline-none focus-visible:!shadow-none"
+                className="block max-h-40 min-h-[36px] w-full resize-none bg-transparent py-1.5 text-[17px] leading-[24px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus-visible:!outline-none focus-visible:!shadow-none"
               />
             </div>
 
@@ -1065,22 +1074,27 @@ export function RagChatWorkspace({
                 type="button"
                 aria-label="Stop generation"
                 onClick={() => abortRef.current?.abort()}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--danger-soft)] text-[var(--danger)] transition hover:opacity-90"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--danger-soft)] text-[var(--danger)] transition hover:opacity-90 active:scale-[0.96]"
               >
-                <Stop size={16} weight="fill" aria-hidden="true" />
+                <Stop size={19} weight="fill" aria-hidden="true" />
               </button>
             ) : (
               <button
                 type="submit"
                 aria-label="Ask Mentor"
                 disabled={question.trim().length < 3}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                className="tw-pill-primary inline-flex h-11 w-11 shrink-0 items-center justify-center !px-0 disabled:bg-[var(--surface-chip)] disabled:text-[var(--ink-icon)] disabled:opacity-70"
               >
-                <PaperPlaneRight size={16} weight="fill" aria-hidden="true" />
+                <PaperPlaneRight
+                  size={21}
+                  weight="fill"
+                  className="translate-x-[1px]"
+                  aria-hidden="true"
+                />
               </button>
             )}
           </div>
-          <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-[var(--text-muted)]">
+          <p className="mx-auto mt-2.5 max-w-[660px] text-center text-[13px] leading-[17px] text-[var(--ink-muted)]">
             Answers are grounded in your Trackwise history. Verify important details before relying on them.
           </p>
         </form>

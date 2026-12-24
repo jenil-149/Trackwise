@@ -169,14 +169,14 @@ function ProblemCombobox({
             setActiveIndex(0);
           }}
           onKeyDown={handleKeyDown}
-          className="min-h-[38px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] py-1.5 pl-3 pr-9 text-[length:var(--text-sm)] text-[var(--text)]"
+          className="tw-input pr-11"
         />
         <button
           type="button"
           tabIndex={-1}
           aria-label="Toggle problem options"
           onClick={() => setOpen((prev) => !prev)}
-          className="absolute inset-y-0 right-0 flex items-center px-2.5 text-[var(--text-muted)] hover:text-[var(--text)]"
+          className="absolute inset-y-0 right-2 flex items-center px-2 text-[var(--ink-icon)] hover:text-[var(--ink)]"
         >
           <CaretDown size={14} aria-hidden="true" />
         </button>
@@ -448,10 +448,10 @@ export function ReadinessWorkspace({
           aria-expanded={formOpen}
           aria-controls="explain-approach-panel"
           onClick={() => setFormOpen((prev) => !prev)}
-          className={`inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] px-4 py-2 text-[length:var(--text-sm)] font-semibold transition ${
+          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-5 py-1.5 text-[14px] font-[500] transition ${
             formOpen
-              ? "border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-muted)]"
-              : "bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+              ? "tw-pill-chip"
+              : "tw-pill-primary"
           }`}
         >
           {formOpen ? (
@@ -472,7 +472,7 @@ export function ReadinessWorkspace({
         <section
           id="explain-approach-panel"
           aria-labelledby="explain-approach-heading"
-          className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-5 shadow-[var(--shadow-elevated)]"
+          className="tw-card p-6 shadow-[var(--shadow-elevated)]"
         >
           <div className="mb-4 flex items-center gap-2">
             <Target size={18} className="text-[var(--accent)]" aria-hidden="true" />
@@ -519,7 +519,7 @@ export function ReadinessWorkspace({
                       value={approachSummary}
                       onChange={(e) => setApproachSummary(e.target.value)}
                       placeholder="e.g. Hash map gives O(1) complement lookup."
-                      className="w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-[length:var(--text-sm)] text-[var(--text)]"
+                      className="tw-textarea"
                     />
                   </div>
                   <div>
@@ -535,7 +535,7 @@ export function ReadinessWorkspace({
                       value={communicationNotes}
                       onChange={(e) => setCommunicationNotes(e.target.value)}
                       placeholder="e.g. Brute force -> optimal -> dry run"
-                      className="w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-[length:var(--text-sm)] text-[var(--text)]"
+                      className="tw-textarea"
                     />
                   </div>
                 </div>
@@ -559,7 +559,7 @@ export function ReadinessWorkspace({
                     value={correctnessInvariant}
                     onChange={(e) => setCorrectnessInvariant(e.target.value)}
                     placeholder="e.g. Map stores all visited indices strictly before i"
-                    className="min-h-[36px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[length:var(--text-sm)] text-[var(--text)]"
+                    className="tw-input"
                   />
                 </div>
                 <div>
@@ -575,7 +575,7 @@ export function ReadinessWorkspace({
                     value={edgeCasesInput}
                     onChange={(e) => setEdgeCasesInput(e.target.value)}
                     placeholder="e.g. empty input, duplicates, negative values"
-                    className="min-h-[36px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[length:var(--text-sm)] text-[var(--text)]"
+                    className="tw-input"
                   />
                 </div>
               </fieldset>
@@ -599,7 +599,7 @@ export function ReadinessWorkspace({
                       value={timeComplexity}
                       onChange={(e) => setTimeComplexity(e.target.value)}
                       placeholder="O(n)"
-                      className="min-h-[36px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--text)]"
+                      className="tw-input font-mono"
                     />
                   </div>
                   <div>
@@ -615,7 +615,7 @@ export function ReadinessWorkspace({
                       value={spaceComplexity}
                       onChange={(e) => setSpaceComplexity(e.target.value)}
                       placeholder="O(n)"
-                      className="min-h-[36px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--text)]"
+                      className="tw-input font-mono"
                     />
                   </div>
                 </div>
@@ -632,7 +632,7 @@ export function ReadinessWorkspace({
                       value={sourceCode}
                       onChange={(e) => setSourceCode(e.target.value)}
                       placeholder="// Optional C++ snippet — discarded right after inspection"
-                      className="w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-[length:var(--text-xs)] text-[var(--text)]"
+                      className="tw-textarea font-mono text-[13px]"
                     />
                     <label className="flex cursor-pointer items-start gap-2 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
                       <input
@@ -670,14 +670,14 @@ export function ReadinessWorkspace({
                   type="button"
                   onClick={handleSaveDraft}
                   disabled={!problemId}
-                  className="min-h-[38px] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-4 py-1.5 text-[length:var(--text-sm)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+                  className="tw-pill-chip min-h-[40px] px-5 text-[14px] disabled:opacity-50"
                 >
                   Save explanation
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || !problemId}
-                  className="min-h-[38px] rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-1.5 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  className="tw-pill-primary min-h-[40px] px-5 text-[14px] disabled:opacity-60"
                 >
                   {submitting ? "Evaluating..." : "Save & assess"}
                 </button>
@@ -691,7 +691,7 @@ export function ReadinessWorkspace({
           {overview.dimensions.map((dim) => (
             <div
               key={dim.dimension}
-              className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)] transition duration-150 hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-elevated)]"
+              className="tw-card hover:shadow-[var(--shadow-elevated)]"
             >
               <DimensionRow item={dim} />
             </div>
@@ -709,7 +709,7 @@ export function ReadinessWorkspace({
         {overview.recent_assessments.length === 0 ? (
           <EmptyState title="No explanation assessments recorded yet" />
         ) : (
-          <div className="divide-y divide-[var(--border)] rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
+          <div className="tw-card divide-y divide-[var(--border)] overflow-hidden">
             {overview.recent_assessments.slice(0, 5).map((rec) => (
               <div
                 key={rec.id}

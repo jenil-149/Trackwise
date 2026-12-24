@@ -328,6 +328,12 @@ describe("Trackwise Chrome MV3 Extension", () => {
     await waitFor(() => {
       expect(screen.getByText("Two Sum")).toBeInTheDocument();
     });
+    // Redundant slug line is hidden when a problem is detected
+    expect(screen.queryByText(/slug: two-sum/i)).not.toBeInTheDocument();
+    // Sync button sits in the main header beside Settings
+    expect(
+      screen.getByRole("button", { name: /Sync latest LeetCode submission/i }),
+    ).toBeInTheDocument();
     // Opening the panel MUST NEVER call TRACKWISE_SW_EXTRACT_EDITOR automatically
     expect(sendMessageMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "TRACKWISE_SW_EXTRACT_EDITOR" }),

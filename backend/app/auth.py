@@ -4,6 +4,7 @@ Derives user_id strictly from the verified JWT 'sub' claim and never trusts
 client-supplied user identifiers.
 """
 
+import asyncio
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated
@@ -25,7 +26,7 @@ class AuthenticatedUser:
 
 @lru_cache(maxsize=4)
 def _get_jwks_client(jwks_url: str) -> PyJWKClient:
-    return PyJWKClient(jwks_url, cache_keys=True)
+    return PyJWKClient(jwks_url, cache_keys=True, timeout=5, lifespan=3600)
 
 
 def verify_supabase_jwt(token: str, settings: Settings) -> AuthenticatedUser:
@@ -108,4 +109,4 @@ async def get_current_user(
             detail="Authorization Bearer token required.",
         )
     token = authorization[7:].strip()
-    return verify_supabase_jwt(token, settings)
+    return await asyncio.to_thread(verify_supabase_jwt, token, settings)

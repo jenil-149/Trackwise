@@ -86,7 +86,7 @@ export function ManualSubmissionForm({
             id="sub-language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+            className="tw-select"
           >
             {LANGUAGES.map((lang) => (
               <option key={lang} value={lang}>
@@ -104,7 +104,7 @@ export function ManualSubmissionForm({
             id="sub-outcome"
             value={outcome}
             onChange={(e) => setOutcome(e.target.value as SubmissionOutcome)}
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+            className="tw-select"
           >
             {OUTCOMES.map((item) => (
               <option key={item} value={item}>
@@ -124,7 +124,7 @@ export function ManualSubmissionForm({
             value={externalId}
             onChange={(e) => setExternalId(e.target.value)}
             placeholder="e.g. lc-1482910"
-            className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm text-[var(--text)]"
+            className="tw-input font-mono"
           />
         </div>
       </div>
@@ -143,7 +143,7 @@ export function ManualSubmissionForm({
       <button
         type="submit"
         disabled={submitting}
-        className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+        className="tw-pill-primary inline-flex min-h-[44px] items-center justify-center px-6 py-2 text-[14px] disabled:opacity-50"
       >
         {submitting ? "Logging..." : "Log attempt"}
       </button>

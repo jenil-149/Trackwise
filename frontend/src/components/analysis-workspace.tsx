@@ -210,7 +210,7 @@ export function AnalysisWorkspace({
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <section
         aria-labelledby={formHeadingId}
-        className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5"
+        className="tw-card space-y-4 p-6 lg:col-span-5"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -240,7 +240,7 @@ export function AnalysisWorkspace({
                 name="language"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
-                className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 font-mono text-xs text-[var(--text)]"
+                className="tw-select font-mono text-[13px]"
               >
                 <option value="cpp">C++ (full checks)</option>
                 <option value="python">Python (metrics only)</option>
@@ -258,7 +258,7 @@ export function AnalysisWorkspace({
                 type="file"
                 accept=".cpp,.cc,.cxx,.hpp,.h,.txt"
                 onChange={handleFileSelect}
-                className="block w-full text-xs text-[var(--text-muted)] file:mr-2 file:rounded-md file:border file:border-[var(--border)] file:bg-[var(--surface-muted)] file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-[var(--text)]"
+                className="block w-full text-[12.5px] text-[var(--ink-muted)] file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-[var(--surface-chip)] file:px-4 file:py-2 file:text-[12.5px] file:font-[500] file:text-[var(--ink-black)] hover:file:bg-[var(--surface-hover)]"
               />
             </div>
           </div>
@@ -274,7 +274,7 @@ export function AnalysisWorkspace({
                 </span>
               ) : null}
             </div>
-            <div className="flex overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]">
+            <div className="flex overflow-hidden rounded-[var(--radius-sm)] bg-[var(--surface-chip)]/70">
               <div
                 ref={gutterRef}
                 aria-hidden="true"
@@ -310,7 +310,7 @@ export function AnalysisWorkspace({
           <button
             type="submit"
             disabled={busyAnalysis}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-fg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+            className="tw-pill-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-5 py-2 text-[14px] disabled:opacity-50"
           >
             <Play size={16} weight="bold" aria-hidden="true" />
             <span>{busyAnalysis ? "Checking code..." : "Run code analysis"}</span>
@@ -330,7 +330,7 @@ export function AnalysisWorkspace({
       </section>
 
       <div className="space-y-6 lg:col-span-7">
-        <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <section className="tw-card space-y-4 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold text-[var(--text)]">Findings &amp; structure</h2>

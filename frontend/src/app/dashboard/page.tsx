@@ -27,7 +27,7 @@ async function DashboardHeader({ accessToken }: { accessToken: string }) {
       actions={
         <Link
           href="/workout"
-          className="inline-flex min-h-[var(--control-sm)] items-center rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
+          className="tw-pill-primary inline-flex min-h-[36px] items-center px-4 py-1.5"
         >
           Start workout
         </Link>
@@ -101,7 +101,7 @@ export default async function DashboardPage() {
 
   return (
     <AppShell>
-      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-8">
+      <main className="mx-auto max-w-[var(--content-max-w)] space-y-6 px-4 py-6 sm:px-6 lg:space-y-8 lg:px-10 lg:py-9">
         <Suspense fallback={<DashboardHeaderSkeleton />}>
           <DashboardHeader accessToken={session.access_token} />
         </Suspense>

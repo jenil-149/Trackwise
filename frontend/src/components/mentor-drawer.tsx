@@ -478,8 +478,8 @@ export function MentorDrawer({
 
   const triggerClass =
     triggerVariant === "primary"
-      ? "inline-flex min-h-[40px] items-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90"
-      : "inline-flex min-h-[40px] items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--text)] transition hover:bg-[var(--surface-muted)]";
+      ? "tw-pill-primary inline-flex min-h-[38px] items-center gap-2 px-4 py-1.5 text-[13px]"
+      : "tw-pill-chip inline-flex min-h-[38px] items-center gap-2 px-4 py-1.5 text-[13px]";
 
   return (
     <>
@@ -514,12 +514,12 @@ export function MentorDrawer({
         onPointerUp={handleDialogPointerUp}
         className={
           isOpen
-            ? "fixed inset-y-0 right-0 left-auto m-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-xl flex-col border-l border-[var(--border)] bg-[var(--surface)] p-0 text-[var(--text)] shadow-none"
+            ? "fixed inset-y-0 right-0 left-auto m-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-xl flex-col bg-[var(--canvas)] p-0 text-[var(--ink)] shadow-[var(--shadow-elevated)]"
             : "hidden"
         }
       >
         {/* Drawer Header */}
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-4 sm:px-5">
+        <header className="flex flex-wrap items-start justify-between gap-3 bg-[var(--surface)] px-5 py-4">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <Sparkle size={16} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
@@ -731,7 +731,7 @@ export function MentorDrawer({
         </div>
 
         {/* Bottom Composer */}
-        <footer className="space-y-3 border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3.5 sm:px-5">
+        <footer className="space-y-3 bg-[var(--surface)] px-5 py-4">
           {error ? (
             <div
               role="alert"
@@ -819,7 +819,7 @@ export function MentorDrawer({
                     id={langId}
                     value={reviewLang}
                     onChange={(e) => setReviewLang(e.target.value)}
-                    className="min-h-[36px] w-full rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 font-mono text-xs text-[var(--text)]"
+                    className="tw-select tw-select-sm font-mono"
                   >
                     <option value="cpp">C++</option>
                     <option value="python">Python</option>
@@ -839,7 +839,7 @@ export function MentorDrawer({
                     aria-describedby={privacyNoticeId}
                     placeholder="Paste your current attempt here (never stored)..."
                     spellCheck={false}
-                    className="w-full rounded-md border border-[var(--border)] bg-[var(--surface-muted)] p-2 font-mono text-xs text-[var(--text)]"
+                    className="tw-textarea font-mono text-[12.5px]"
                   />
                 </div>
               </div>
@@ -871,7 +871,7 @@ export function MentorDrawer({
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="What invariant, edge case, or mistake are you stuck on?"
-              className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)]"
+              className="tw-textarea text-[13px]"
             />
           </div>
 
@@ -896,7 +896,7 @@ export function MentorDrawer({
                     (mode === "review" && (!reviewCode.trim() || !consentChecked))
                   }
                   onClick={() => submitMentorAction({ advanceLevel: true })}
-                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  className="tw-pill-primary inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 px-5 py-2 text-[14px] disabled:opacity-50"
                 >
                   <span>
                     {submitting

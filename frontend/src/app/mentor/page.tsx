@@ -40,7 +40,7 @@ export default async function MentorPage() {
 
   return (
     <AppShell>
-      <main className="flex h-dvh flex-col overflow-hidden">
+      <main className="flex h-[calc(100dvh-4.5rem)] flex-col overflow-hidden lg:h-dvh">
         {error ? (
           <div className="p-6">
             <div

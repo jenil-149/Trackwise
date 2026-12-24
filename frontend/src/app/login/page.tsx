@@ -10,6 +10,11 @@ import {
   ShieldCheck,
   WarningCircle,
 } from "@phosphor-icons/react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { getSupabasePublicConfig } from "@/lib/supabase/config";
+import { createClient } from "@/lib/supabase/client";
 
 const PLATFORM_HIGHLIGHTS = [
   {
@@ -37,11 +42,6 @@ const PLATFORM_HIGHLIGHTS = [
       "Step through progressive hints (Levels 1–5) and readiness checks without spoiling the solution.",
   },
 ] as const;
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -103,23 +103,25 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-dvh text-[var(--text)] lg:grid lg:h-dvh lg:grid-cols-12 lg:overflow-hidden">
-      {/* Left context panel on subtle hairline grid */}
-      <aside className="bg-hero-gradient flex flex-col justify-between border-b border-[var(--border)] px-6 py-6 lg:col-span-6 lg:h-dvh lg:overflow-hidden lg:border-b-0 lg:border-r lg:px-12 lg:py-8">
+    <div className="min-h-dvh bg-[var(--canvas)] text-[var(--ink)] lg:grid lg:grid-cols-12">
+      {/* Left white context rail */}
+      <aside className="flex flex-col justify-between bg-[var(--sidebar)] px-6 py-7 lg:col-span-6 lg:min-h-dvh lg:px-14 lg:py-10">
         <Link
           href="/"
-          className="inline-flex items-center gap-2 text-[length:var(--text-lg)] font-bold tracking-tight text-[var(--text)]"
+          className="inline-flex w-fit items-center gap-2.5 text-[18px] font-[500] tracking-tight text-[var(--ink)]"
         >
-          <Code size={22} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+            <Code size={18} weight="bold" aria-hidden="true" />
+          </span>
           <span>Trackwise</span>
         </Link>
 
-        <div className="my-4 max-w-lg space-y-5 lg:my-0">
-          <div className="space-y-2">
-            <h1 className="text-2xl font-bold tracking-tight leading-tight sm:text-3xl lg:text-4xl">
+        <div className="my-8 max-w-lg space-y-6 lg:my-0">
+          <div className="space-y-3">
+            <h1 className="tw-display text-[var(--ink)]">
               Know what you&apos;ve mastered and what to fix next
             </h1>
-            <p className="text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)] sm:text-[length:var(--text-base)]">
+            <p className="text-[17px] leading-[24px] text-[var(--ink-muted)]">
               Trackwise turns your coding submissions into a clear picture of what you know, what
               keeps tripping you up, and what to solve next.
             </p>
@@ -129,16 +131,14 @@ export default function LoginPage() {
             {PLATFORM_HIGHLIGHTS.map(({ icon: Icon, title, description }) => (
               <li
                 key={title}
-                className="flex items-start gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]/80 p-3 backdrop-blur-sm"
+                className="flex items-start gap-3.5 rounded-[var(--radius-sm)] bg-[var(--canvas)] p-3.5 transition hover:bg-[var(--surface-chip)]/70"
               >
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--accent)]">
-                  <Icon size={17} weight="bold" aria-hidden="true" />
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--link)]">
+                  <Icon size={18} weight="fill" aria-hidden="true" />
                 </span>
                 <div className="space-y-0.5">
-                  <p className="text-[length:var(--text-sm)] font-semibold text-[var(--text)]">
-                    {title}
-                  </p>
-                  <p className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)] sm:text-[length:var(--text-sm)]">
+                  <p className="tw-card-title text-[var(--ink)]">{title}</p>
+                  <p className="text-[13px] leading-[18px] text-[var(--ink-muted)]">
                     {description}
                   </p>
                 </div>
@@ -147,25 +147,25 @@ export default function LoginPage() {
           </ul>
         </div>
 
-        <p className="flex items-center gap-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+        <p className="flex items-center gap-2 text-[13px] text-[var(--ink-muted)]">
           <ShieldCheck
-            size={16}
-            weight="bold"
-            className="shrink-0 text-[var(--text-muted)]"
+            size={17}
+            weight="fill"
+            className="shrink-0 text-[var(--link)]"
             aria-hidden="true"
           />
           <span>Your code is analyzed in memory and never saved.</span>
         </p>
       </aside>
 
-      {/* Right auth card */}
-      <main className="flex items-center justify-center bg-[var(--surface)] px-4 py-8 sm:px-8 lg:col-span-6 lg:h-dvh lg:overflow-hidden lg:py-6">
-        <div className="w-full max-w-md space-y-6 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)] sm:p-[var(--space-8)]">
+      {/* Right centered auth task over atmospheric sky glow */}
+      <main className="bg-sky-glow flex items-center justify-center px-4 py-10 sm:px-8 lg:col-span-6 lg:min-h-dvh">
+        <div className="tw-card w-full max-w-md space-y-6 rounded-[var(--radius-lg)] bg-[var(--surface)] p-7 shadow-[var(--shadow-elevated)] sm:p-9">
           {mode !== "reset" ? (
             <div
               role="tablist"
               aria-label="Authentication mode"
-              className="grid grid-cols-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+              className="grid grid-cols-2 gap-1 rounded-full bg-[var(--surface-chip)] p-1"
             >
               <button
                 type="button"
@@ -176,10 +176,10 @@ export default function LoginPage() {
                   setError(null);
                   setNotice(null);
                 }}
-                className={`min-h-[var(--control-sm)] rounded-[var(--radius-sm)] text-[length:var(--text-sm)] font-medium transition ${
+                className={`min-h-[38px] rounded-full text-[14px] font-[500] transition ${
                   mode === "signin"
-                    ? "bg-[#0f172a] text-[#f8fafc] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                    ? "bg-[var(--surface)] text-[var(--ink-black)] shadow-[var(--shadow-card)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                 }`}
               >
                 Sign in
@@ -193,10 +193,10 @@ export default function LoginPage() {
                   setError(null);
                   setNotice(null);
                 }}
-                className={`min-h-[var(--control-sm)] rounded-[var(--radius-sm)] text-[length:var(--text-sm)] font-medium transition ${
+                className={`min-h-[38px] rounded-full text-[14px] font-[500] transition ${
                   mode === "signup"
-                    ? "bg-[#0f172a] text-[#f8fafc] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                    ? "bg-[var(--surface)] text-[var(--ink-black)] shadow-[var(--shadow-card)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                 }`}
               >
                 Create account
@@ -204,15 +204,15 @@ export default function LoginPage() {
             </div>
           ) : null}
 
-          <div className="space-y-1">
-            <h2 className="text-[length:var(--text-xl)] font-bold tracking-tight text-[var(--text)]">
+          <div className="space-y-1.5">
+            <h2 className="tw-heading text-[var(--ink)]">
               {mode === "signin"
                 ? "Welcome back"
                 : mode === "signup"
                   ? "Create your account"
                   : "Reset your password"}
             </h2>
-            <p className="text-[length:var(--text-sm)] text-[var(--text-muted)]">
+            <p className="text-[14px] leading-[20px] text-[var(--ink-muted)]">
               {mode === "signin"
                 ? "Sign in to continue practising."
                 : mode === "signup"
@@ -224,7 +224,7 @@ export default function LoginPage() {
           {!isConfigured ? (
             <div
               role="alert"
-              className="rounded-[var(--radius-md)] border border-[var(--warn-border)] bg-[var(--warn-soft)] p-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--warn)]"
+              className="rounded-[var(--radius-sm)] bg-[var(--warn-soft)] p-3.5 text-[13px] text-[var(--warn)]"
             >
               Authentication environment variables are missing. Check your local configuration and
               restart the app.
@@ -235,7 +235,7 @@ export default function LoginPage() {
             <div className="space-y-1.5">
               <label
                 htmlFor="auth-email"
-                className="block text-[length:var(--text-sm)] font-medium text-[var(--text)]"
+                className="block text-[14px] font-[500] text-[var(--ink)]"
               >
                 Email
               </label>
@@ -251,7 +251,7 @@ export default function LoginPage() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="min-h-[var(--control-lg)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-[var(--space-3)] py-2 text-[length:var(--text-sm)] text-[var(--text)]"
+                className="tw-input min-h-[48px] text-[15px]"
               />
             </div>
 
@@ -260,7 +260,7 @@ export default function LoginPage() {
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="auth-password"
-                    className="block text-[length:var(--text-sm)] font-medium text-[var(--text)]"
+                    className="block text-[14px] font-[500] text-[var(--ink)]"
                   >
                     Password
                   </label>
@@ -271,7 +271,7 @@ export default function LoginPage() {
                       setError(null);
                       setNotice(null);
                     }}
-                    className="text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)] hover:underline"
+                    className="tw-link-dotted text-[13px] font-[500]"
                   >
                     Forgot password?
                   </button>
@@ -286,14 +286,14 @@ export default function LoginPage() {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="min-h-[var(--control-lg)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-muted)] pl-[var(--space-3)] pr-10 py-2 text-[length:var(--text-sm)] text-[var(--text)]"
+                    className="tw-input min-h-[48px] pr-12 text-[15px]"
                   />
                   <button
                     type="button"
                     aria-pressed={showPassword}
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text)]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-icon)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                   >
                     {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
                   </button>
@@ -305,7 +305,7 @@ export default function LoginPage() {
               <p
                 role="alert"
                 aria-live="polite"
-                className="text-[length:var(--text-sm)] font-medium text-[var(--danger)]"
+                className="text-[14px] font-medium text-[var(--danger)]"
               >
                 {error}
               </p>
@@ -314,7 +314,7 @@ export default function LoginPage() {
               <p
                 role="status"
                 aria-live="polite"
-                className="text-[length:var(--text-sm)] font-medium text-[var(--ok)]"
+                className="text-[14px] font-medium text-[var(--ok)]"
               >
                 {notice}
               </p>
@@ -323,7 +323,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={busy}
-              className="inline-flex min-h-[var(--control-lg)] w-full items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] py-2.5 text-[length:var(--text-sm)] font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-[0.98] disabled:opacity-50"
+              className="tw-pill-primary inline-flex h-12 w-full items-center justify-center px-5 text-[15px] disabled:opacity-50"
             >
               {busy
                 ? "Working..."
@@ -335,7 +335,7 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <p className="border-t border-[var(--border)] pt-4 text-center text-[length:var(--text-xs)] text-[var(--text-muted)]">
+          <p className="pt-2 text-center text-[13px] text-[var(--ink-muted)]">
             {mode === "signin" ? (
               <>
                 Don&apos;t have an account?{" "}
@@ -346,7 +346,7 @@ export default function LoginPage() {
                     setError(null);
                     setNotice(null);
                   }}
-                  className="font-semibold text-[var(--brand-strong)] hover:underline"
+                  className="tw-link-dotted font-[500]"
                 >
                   Create one
                 </button>
@@ -359,7 +359,7 @@ export default function LoginPage() {
                   setError(null);
                   setNotice(null);
                 }}
-                className="font-semibold text-[var(--brand-strong)] hover:underline"
+                className="tw-link-dotted font-[500]"
               >
                 Back to Sign in
               </button>

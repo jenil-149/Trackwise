@@ -10,21 +10,21 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-[var(--space-3)] border-b border-[var(--border)] pb-[var(--space-5)]">
+    <div className="flex flex-wrap items-center justify-between gap-[var(--space-sm)] pb-[var(--space-sm)]">
       <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-baseline gap-[var(--space-3)]">
-          <h1 className="truncate text-[length:var(--text-2xl)] leading-[var(--leading-2xl)] font-bold tracking-[-0.025em] text-[var(--text)]">
+        <div className="flex flex-wrap items-baseline gap-[var(--space-sm)]">
+          <h1 className="tw-heading truncate text-[var(--ink)]">
             {title}
           </h1>
           {meta ? (
-            <span className="shrink-0 text-[length:var(--text-sm)] font-normal tabular-nums text-[var(--text-secondary)]">
+            <span className="shrink-0 text-[13px] font-normal tabular-nums text-[var(--ink-muted)]">
               {meta}
             </span>
           ) : null}
         </div>
       </div>
       {actions ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-[var(--space-2)]">{actions}</div>
+        <div className="flex shrink-0 flex-wrap items-center gap-[var(--space-xs)]">{actions}</div>
       ) : null}
     </div>
   );
@@ -40,22 +40,25 @@ export function MetricStrip({
   }>;
 }) {
   const toneClass: Record<string, string> = {
-    default: "text-[var(--text)]",
-    ok: "text-[var(--text)]",
-    warn: "text-[var(--brand-strong)]",
+    default: "text-[var(--ink)]",
+    ok: "text-[var(--ok)]",
+    warn: "text-[var(--warn)]",
     danger: "text-[var(--danger)]",
-    accent: "text-[var(--brand-strong)]",
+    accent: "text-[var(--link)]",
   };
 
   return (
-    <dl className="grid grid-cols-2 divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       {items.map((item) => (
-        <div key={item.label} className="px-[var(--space-4)] py-[var(--space-3)]">
-          <dt className="text-[length:var(--text-xs)] leading-[var(--leading-xs)] text-[var(--text-muted)]">
+        <div
+          key={item.label}
+          className="tw-card flex flex-col justify-between px-5 py-4 hover:shadow-[var(--shadow-elevated)]"
+        >
+          <dt className="text-[13px] leading-[17px] text-[var(--ink-muted)]">
             {item.label}
           </dt>
           <dd
-            className={`mt-[var(--space-1)] font-mono text-[length:var(--text-xl)] leading-[var(--leading-xl)] font-bold tracking-[-0.02em] tabular-nums ${
+            className={`mt-1.5 text-[28px] leading-[36px] font-[350] tabular-nums ${
               toneClass[item.tone ?? "default"]
             }`}
           >
@@ -79,11 +82,15 @@ export function EmptyState({
   return (
     <div
       role="status"
-      className="flex flex-col items-center justify-center rounded-[var(--radius-md)] border border-dashed border-[var(--border)] bg-[var(--surface)] px-[var(--space-6)] py-[var(--space-8)] text-center"
+      className="tw-card flex flex-col items-center justify-center px-[var(--space-lg)] py-[var(--space-xxl)] text-center"
     >
-      {icon ? <div className="mb-[var(--space-2)] text-[var(--text-muted)]">{icon}</div> : null}
-      <p className="text-[length:var(--text-sm)] font-medium text-[var(--text)]">{title}</p>
-      {action ? <div className="mt-[var(--space-3)]">{action}</div> : null}
+      {icon ? (
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--ink-muted)]">
+          {icon}
+        </div>
+      ) : null}
+      <p className="text-[15px] font-[400] text-[var(--ink)]">{title}</p>
+      {action ? <div className="mt-4">{action}</div> : null}
     </div>
   );
 }
@@ -95,7 +102,7 @@ export function InfoHint({ text, label }: { text: string; label?: string }) {
       role="img"
       aria-label={label ? `${label}: ${text}` : text}
       title={text}
-      className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[10px] font-semibold text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text)]"
+      className="inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full bg-[var(--surface-chip)] text-[11px] font-medium text-[var(--ink-muted)] transition hover:bg-[var(--brand-soft)] hover:text-[var(--link)]"
     >
       ?
     </span>
@@ -108,15 +115,15 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
       role="status"
       aria-busy="true"
       aria-label="Loading content"
-      className="divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)]"
+      className="tw-card divide-y divide-[var(--border)] overflow-hidden"
     >
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="flex items-center justify-between gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-3)]"
+          className="flex items-center justify-between gap-[var(--space-md)] px-5 py-4"
         >
-          <div className="h-4 w-48 animate-pulse rounded-[var(--radius-sm)] bg-[var(--surface-muted)]" />
-          <div className="h-4 w-20 animate-pulse rounded-[var(--radius-sm)] bg-[var(--surface-muted)]" />
+          <div className="h-4 w-48 animate-pulse rounded-full bg-[var(--surface-chip)]" />
+          <div className="h-4 w-20 animate-pulse rounded-full bg-[var(--surface-chip)]" />
         </div>
       ))}
     </div>

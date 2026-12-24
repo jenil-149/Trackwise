@@ -14,6 +14,7 @@ import { useMemo, useState } from "react";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { OutcomeBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/ui/primitives";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { apiFetch } from "@/lib/api";
 import type { ProblemSummary, SubmissionResponse, SyncStateItem } from "@/types/api";
 
@@ -179,7 +180,7 @@ export function SubmissionsHistoryPanel({
     <div className="space-y-6">
       <section
         aria-label="Linked LeetCode profile"
-        className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] px-5 py-4"
+        className="tw-card flex flex-wrap items-center justify-between gap-4 px-6 py-5"
       >
         <div className="flex flex-wrap items-center gap-3">
           <UserCircle size={24} className="text-[var(--accent)]" aria-hidden="true" />
@@ -214,7 +215,7 @@ export function SubmissionsHistoryPanel({
                 href={`https://leetcode.com/u/${encodeURIComponent(linkedHandle)}/`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                className="tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-4 text-[13px]"
               >
                 <span>LeetCode profile</span>
                 <ArrowSquareOut size={14} aria-hidden="true" />
@@ -223,7 +224,7 @@ export function SubmissionsHistoryPanel({
                 type="button"
                 disabled={syncBusy}
                 onClick={handleQuickSync}
-                className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] px-3.5 text-[length:var(--text-xs)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                className="tw-pill-primary inline-flex min-h-[36px] items-center gap-1.5 px-4 text-[13px] disabled:opacity-50"
               >
                 <ArrowsClockwise size={14} aria-hidden="true" />
                 <span>{syncBusy ? "Syncing..." : "Sync"}</span>
@@ -232,7 +233,7 @@ export function SubmissionsHistoryPanel({
           ) : (
             <Link
               href="/settings#leetcode-sync"
-              className="inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] px-3.5 text-[length:var(--text-xs)] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+              className="tw-pill-primary inline-flex min-h-[36px] items-center gap-1.5 px-4 text-[13px]"
             >
               <span>Connect LeetCode ID</span>
             </Link>
@@ -265,14 +266,14 @@ export function SubmissionsHistoryPanel({
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative lg:col-span-4">
+          <div className="tw-search-wrap lg:col-span-4">
             <label htmlFor="sub-search" className="visually-hidden">
               Search submissions by problem
             </label>
             <MagnifyingGlass
-              size={15}
+              size={16}
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+              className="tw-search-icon"
             />
             <input
               id="sub-search"
@@ -280,61 +281,61 @@ export function SubmissionsHistoryPanel({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search problem title..."
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] pl-9 pr-3 text-[length:var(--text-sm)] text-[var(--text)]"
+              className="tw-search-input"
             />
           </div>
 
-          <select
-            aria-label="Filter by verdict"
+          <FilterSelect
+            label="Filter by verdict"
             value={verdictFilter}
-            onChange={(e) => setVerdictFilter(e.target.value)}
-            className="min-h-[var(--control-md)] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)] lg:col-span-2"
-          >
-            <option value="">All verdicts</option>
-            <option value="Accepted">Accepted</option>
-            <option value="Wrong Answer">Wrong Answer</option>
-            <option value="Time Limit Exceeded">Time Limit Exceeded</option>
-            <option value="Runtime Error">Runtime Error</option>
-            <option value="Compilation Error">Compilation Error</option>
-          </select>
+            onChange={setVerdictFilter}
+            className="lg:col-span-2"
+            options={[
+              { value: "", label: "All verdicts" },
+              { value: "Accepted", label: "Accepted" },
+              { value: "Wrong Answer", label: "Wrong Answer" },
+              { value: "Time Limit Exceeded", label: "Time Limit Exceeded" },
+              { value: "Runtime Error", label: "Runtime Error" },
+              { value: "Compilation Error", label: "Compilation Error" },
+            ]}
+          />
 
-          <select
-            aria-label="Filter by language"
+          <FilterSelect
+            label="Filter by language"
             value={languageFilter}
-            onChange={(e) => setLanguageFilter(e.target.value)}
-            className="min-h-[var(--control-md)] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)] lg:col-span-2"
-          >
-            <option value="">All languages</option>
-            {languages.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
-              </option>
-            ))}
-          </select>
+            onChange={setLanguageFilter}
+            className="lg:col-span-2"
+            options={[
+              { value: "", label: "All languages" },
+              ...languages.map((lang) => ({ value: lang, label: lang })),
+            ]}
+          />
 
-          <select
-            aria-label="Filter by analysis state"
+          <FilterSelect
+            label="Filter by analysis state"
             value={analysisFilter}
-            onChange={(e) => setAnalysisFilter(e.target.value)}
-            className="min-h-[var(--control-md)] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)] lg:col-span-2"
-          >
-            <option value="">All states</option>
-            <option value="analysed">Analysed</option>
-            <option value="pending">Pending analysis</option>
-            <option value="failed">Analysis failed</option>
-            <option value="unsupported">Unsupported language</option>
-          </select>
+            onChange={setAnalysisFilter}
+            className="lg:col-span-2"
+            options={[
+              { value: "", label: "All states" },
+              { value: "analysed", label: "Analysed" },
+              { value: "pending", label: "Pending analysis" },
+              { value: "failed", label: "Analysis failed" },
+              { value: "unsupported", label: "Unsupported language" },
+            ]}
+          />
 
-          <select
-            aria-label="Filter by date"
+          <FilterSelect
+            label="Filter by date"
             value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="min-h-[var(--control-md)] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)] lg:col-span-2"
-          >
-            <option value="">All dates</option>
-            <option value="7d">Last 7 days</option>
-            <option value="30d">Last 30 days</option>
-          </select>
+            onChange={setDateFilter}
+            className="lg:col-span-2"
+            options={[
+              { value: "", label: "All dates" },
+              { value: "7d", label: "Last 7 days" },
+              { value: "30d", label: "Last 30 days" },
+            ]}
+          />
         </div>
 
         {hasFilters ? (
@@ -368,13 +369,13 @@ export function SubmissionsHistoryPanel({
             tabIndex={0}
             role="region"
             aria-labelledby="submissions-caption"
-            className="overflow-x-auto rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]"
+            className="tw-card overflow-x-auto"
           >
-            <table className="w-full border-collapse text-left text-[length:var(--text-sm)]">
+            <table className="w-full border-collapse text-left text-[14px]">
               <caption id="submissions-caption" className="visually-hidden">
                 Recorded coding attempts sorted newest first
               </caption>
-              <thead className="border-b border-[var(--border)] bg-[var(--surface-muted)] text-[length:var(--text-xs)] uppercase tracking-wide text-[var(--text-muted)]">
+              <thead className="border-b border-[var(--border)] bg-[var(--surface-chip)]/50 text-[12px] font-[540] text-[var(--ink-muted)]">
                 <tr>
                   <th scope="col" className="px-4 py-3.5 font-medium">
                     Problem

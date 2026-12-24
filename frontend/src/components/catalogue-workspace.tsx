@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ProblemStatusBadge } from "@/components/status-badge";
 import { EmptyState, InfoHint } from "@/components/ui/primitives";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { ALLOWED_PAGE_SIZES, buildCatalogueHref, type CatalogueQueryState } from "@/lib/catalogue";
 import type { ConceptSummary, ProblemSummary } from "@/types/api";
 
@@ -123,14 +124,14 @@ export function CatalogueWorkspace({
     <div className="space-y-5">
       <search>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative lg:col-span-5">
+          <div className="tw-search-wrap lg:col-span-5">
             <label htmlFor="problem-search" className="visually-hidden">
               Search problems by title or slug
             </label>
             <MagnifyingGlass
               size={16}
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+              className="tw-search-icon"
             />
             <input
               id="problem-search"
@@ -138,62 +139,52 @@ export function CatalogueWorkspace({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search problem title or slug..."
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] pl-9 pr-3 text-[length:var(--text-sm)] text-[var(--text)]"
+              className="tw-search-input"
             />
           </div>
 
           <div className="lg:col-span-2">
-            <label htmlFor="difficulty-filter" className="visually-hidden">
-              Filter by difficulty
-            </label>
-            <select
+            <FilterSelect
               id="difficulty-filter"
+              label="Filter by difficulty"
               value={state.difficulty}
-              onChange={(e) => navigateWith({ difficulty: e.target.value })}
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)]"
-            >
-              <option value="">All difficulties</option>
-              <option value="Easy">Easy</option>
-              <option value="Medium">Medium</option>
-              <option value="Hard">Hard</option>
-            </select>
+              onChange={(val) => navigateWith({ difficulty: val })}
+              options={[
+                { value: "", label: "All difficulties" },
+                { value: "Easy", label: "Easy" },
+                { value: "Medium", label: "Medium" },
+                { value: "Hard", label: "Hard" },
+              ]}
+            />
           </div>
 
           <div className="lg:col-span-3">
-            <label htmlFor="concept-filter" className="visually-hidden">
-              Filter by concept
-            </label>
-            <select
+            <FilterSelect
               id="concept-filter"
+              label="Filter by concept"
               value={state.concept}
-              onChange={(e) => navigateWith({ concept: e.target.value })}
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)]"
-            >
-              <option value="">All concepts</option>
-              {concepts.map((c) => (
-                <option key={c.id} value={c.key}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => navigateWith({ concept: val })}
+              options={[
+                { value: "", label: "All concepts" },
+                ...concepts.map((c) => ({ value: c.key, label: c.name })),
+              ]}
+            />
           </div>
 
           <div className="lg:col-span-2">
-            <label htmlFor="status-filter" className="visually-hidden">
-              Filter by status
-            </label>
-            <select
+            <FilterSelect
               id="status-filter"
+              label="Filter by status"
               value={state.status}
-              onChange={(e) => navigateWith({ status: e.target.value })}
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--text-sm)] text-[var(--text)]"
-            >
-              <option value="">All statuses</option>
-              <option value="New">New</option>
-              <option value="Attempted">Attempted</option>
-              <option value="Solved">Solved</option>
-              <option value="Mastered">Mastered</option>
-            </select>
+              onChange={(val) => navigateWith({ status: val })}
+              options={[
+                { value: "", label: "All statuses" },
+                { value: "New", label: "New" },
+                { value: "Attempted", label: "Attempted" },
+                { value: "Solved", label: "Solved" },
+                { value: "Mastered", label: "Mastered" },
+              ]}
+            />
           </div>
         </div>
       </search>
@@ -229,18 +220,15 @@ export function CatalogueWorkspace({
           <label htmlFor="page-size-select" className="text-[var(--text-muted)]">
             Rows
           </label>
-          <select
+          <FilterSelect
             id="page-size-select"
-            value={state.limit}
-            onChange={(e) => navigateWith({ limit: Number(e.target.value) })}
-            className="min-h-[32px] rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[length:var(--text-xs)] text-[var(--text)]"
-          >
-            {ALLOWED_PAGE_SIZES.map((sz) => (
-              <option key={sz} value={sz}>
-                {sz}
-              </option>
-            ))}
-          </select>
+            label="Rows per page"
+            compact
+            value={String(state.limit)}
+            onChange={(val) => navigateWith({ limit: Number(val) })}
+            options={ALLOWED_PAGE_SIZES.map((sz) => ({ value: String(sz), label: String(sz) }))}
+            className="w-[82px]"
+          />
         </div>
       </div>
 
@@ -267,13 +255,13 @@ export function CatalogueWorkspace({
           tabIndex={0}
           role="region"
           aria-labelledby="catalogue-caption"
-          className="overflow-x-auto rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]"
+          className="tw-card overflow-x-auto"
         >
-          <table className="w-full border-collapse text-left text-[length:var(--text-sm)]">
+          <table className="w-full border-collapse text-left text-[14px]">
             <caption id="catalogue-caption" className="visually-hidden">
               Tracked DSA problem catalogue
             </caption>
-            <thead className="border-b border-[var(--border)] bg-[var(--surface-muted)] text-[length:var(--text-xs)] uppercase tracking-wide text-[var(--text-muted)]">
+            <thead className="border-b border-[var(--border)] bg-[var(--surface-chip)]/50 text-[12px] font-[540] text-[var(--ink-muted)]">
               <tr>
                 <th scope="col" className="px-4 py-3.5 font-medium">
                   <button
@@ -386,25 +374,23 @@ export function CatalogueWorkspace({
           <Link
             href={buildCatalogueHref(state, Math.max(1, state.page - 1))}
             aria-disabled={state.page <= 1}
-            className={`inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 text-[length:var(--text-xs)] font-medium ${
-              state.page <= 1 ? "pointer-events-none opacity-40" : "hover:bg-[var(--surface-muted)]"
+            className={`tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-4 text-[13px] ${
+              state.page <= 1 ? "pointer-events-none opacity-40" : ""
             }`}
           >
             <ArrowLeft size={13} aria-hidden="true" />
             <span>Previous</span>
           </Link>
 
-          <span className="text-[length:var(--text-xs)] tabular-nums text-[var(--text-muted)]">
+          <span className="text-[13px] tabular-nums text-[var(--ink-muted)]">
             Page {state.page} of {totalPages}
           </span>
 
           <Link
             href={buildCatalogueHref(state, Math.min(totalPages, state.page + 1))}
             aria-disabled={state.page >= totalPages}
-            className={`inline-flex min-h-[var(--control-sm)] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 text-[length:var(--text-xs)] font-medium ${
-              state.page >= totalPages
-                ? "pointer-events-none opacity-40"
-                : "hover:bg-[var(--surface-muted)]"
+            className={`tw-pill-chip inline-flex min-h-[36px] items-center gap-1.5 px-4 text-[13px] ${
+              state.page >= totalPages ? "pointer-events-none opacity-40" : ""
             }`}
           >
             <span>Next</span>

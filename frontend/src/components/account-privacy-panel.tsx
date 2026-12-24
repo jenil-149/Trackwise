@@ -69,7 +69,7 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
   return (
     <section
       aria-labelledby="privacy-controls-heading"
-      className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--danger-border)]/50 bg-[var(--surface)] p-[var(--space-6)]"
+      className="tw-card space-y-4 p-6"
     >
       <div className="space-y-1">
         <h2
@@ -88,7 +88,7 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
         <button
           type="button"
           onClick={openDeleteDialog}
-          className="inline-flex min-h-[var(--control-md)] items-center gap-2 rounded-[var(--radius-md)] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-2 text-[length:var(--text-sm)] font-medium text-[var(--danger)] hover:opacity-90"
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[var(--danger-soft)] px-5 py-2 text-[14px] font-[500] text-[var(--danger)] transition hover:opacity-90"
         >
           <Trash size={16} aria-hidden="true" />
           <span>Delete account data</span>
@@ -126,7 +126,7 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
       <dialog
         ref={dialogRef}
         aria-labelledby="delete-dialog-title"
-        className="m-auto w-[min(92vw,30rem)] rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-[var(--space-6)] text-[var(--text)] shadow-xl"
+        className="m-auto w-[min(92vw,30rem)] rounded-[var(--radius-md)] bg-[var(--surface-elevated)] p-7 text-[var(--ink)] shadow-[var(--shadow-elevated)]"
       >
         <h1
           id="delete-dialog-title"
@@ -144,25 +144,25 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
             <legend className="text-[length:var(--text-xs)] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Deletion scope
             </legend>
-            <label className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-md)] border border-[var(--border)] p-2.5 text-[length:var(--text-sm)]">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-sm)] bg-[var(--surface-chip)]/75 px-4 py-3 text-[14px] transition hover:bg-[var(--surface-chip)]">
               <input
                 type="radio"
                 name="delete-mode"
                 value="learning_data_only"
                 checked={deleteMode === "learning_data_only"}
                 onChange={() => setDeleteMode("learning_data_only")}
-                className="mt-0.5"
+                className="mt-1"
               />
               <span>Clear Trackwise learning history only (keep login credentials)</span>
             </label>
-            <label className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-md)] border border-[var(--border)] p-2.5 text-[length:var(--text-sm)]">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-sm)] bg-[var(--surface-chip)]/75 px-4 py-3 text-[14px] transition hover:bg-[var(--surface-chip)]">
               <input
                 type="radio"
                 name="delete-mode"
                 value="full_account"
                 checked={deleteMode === "full_account"}
                 onChange={() => setDeleteMode("full_account")}
-                className="mt-0.5"
+                className="mt-1"
               />
               <span>Delete all Trackwise records and revoke my login account</span>
             </label>
@@ -181,7 +181,7 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
               value={confirmationText}
               onChange={(e) => setConfirmationText(e.target.value)}
               placeholder="DELETE MY ACCOUNT"
-              className="min-h-[var(--control-md)] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-[var(--space-3)] font-mono text-[length:var(--text-sm)] text-[var(--text)]"
+              className="tw-input font-mono"
             />
           </div>
 
@@ -196,14 +196,14 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
               type="button"
               autoFocus
               onClick={closeDeleteDialog}
-              className="min-h-[var(--control-md)] rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[length:var(--text-sm)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+              className="tw-pill-chip min-h-[40px] px-5 py-2 text-[14px]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={deleting || confirmationText.trim() !== "DELETE MY ACCOUNT"}
-              className="min-h-[var(--control-md)] rounded-[var(--radius-md)] bg-[var(--danger)] px-4 py-2 text-[length:var(--text-sm)] font-medium text-white hover:opacity-90 disabled:opacity-50"
+              className="min-h-[40px] rounded-full bg-[var(--danger)] px-5 py-2 text-[14px] font-[500] text-white transition hover:opacity-90 disabled:opacity-50"
             >
               {deleting ? "Deleting..." : "Confirm deletion"}
             </button>

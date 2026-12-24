@@ -4,12 +4,12 @@ import { DesignSystemPreview } from "@/components/design-system-preview";
 import { ThemeControl } from "@/components/theme-control";
 
 describe("DesignSystemPreview", () => {
-  it("renders balanced slate & multi-tone token swatches and preview lifecycle states", () => {
+  it("renders Sky & Canvas token swatches and preview lifecycle states", () => {
     render(<DesignSystemPreview />);
 
-    expect(screen.getByText("--accent")).toBeInTheDocument();
-    expect(screen.getByText("Primary CTA accent")).toBeInTheDocument();
-    expect(screen.getByText("L: #ea580c / D: #fb923c")).toBeInTheDocument();
+    expect(screen.getByText("--primary")).toBeInTheDocument();
+    expect(screen.getByText("Primary CTA fill (black label)")).toBeInTheDocument();
+    expect(screen.getByText("L: #9dd2ff / D: #9dd2ff")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "loading" }));
     expect(screen.getByRole("status", { name: "Loading preview" })).toBeInTheDocument();

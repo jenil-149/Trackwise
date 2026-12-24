@@ -68,9 +68,9 @@ export function ThemeControl() {
   }
 
   return (
-    <fieldset className="space-y-2">
-      <legend className="text-sm font-medium text-[var(--text)]">Appearance</legend>
-      <p className="text-xs text-[var(--text-muted)]">
+    <fieldset className="space-y-3">
+      <legend className="tw-card-title text-[var(--ink)]">Appearance</legend>
+      <p className="text-[13px] leading-[17px] text-[var(--ink-muted)]">
         Follows your operating system by default, or pin light or dark mode.
       </p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -78,10 +78,11 @@ export function ThemeControl() {
           type="button"
           onClick={() => applyTheme("system")}
           aria-pressed={pref === "system"}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition ${pref === "system"
-              ? "border-[var(--accent)] bg-[var(--surface-muted)] text-[var(--text)]"
-              : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
-            }`}
+          className={`flex min-h-[40px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[14px] font-[500] transition ${
+            pref === "system"
+              ? "bg-[var(--primary)] text-[var(--on-primary)]"
+              : "bg-[var(--surface-chip)] text-[var(--ink-black)] hover:bg-[var(--surface-hover)]"
+          }`}
         >
           <Desktop size={16} aria-hidden="true" />
           <span>System ({systemScheme})</span>
@@ -90,10 +91,11 @@ export function ThemeControl() {
           type="button"
           onClick={() => applyTheme("light")}
           aria-pressed={pref === "light"}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition ${pref === "light"
-              ? "border-[var(--accent)] bg-[var(--surface-muted)] text-[var(--text)]"
-              : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
-            }`}
+          className={`flex min-h-[40px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[14px] font-[500] transition ${
+            pref === "light"
+              ? "bg-[var(--primary)] text-[var(--on-primary)]"
+              : "bg-[var(--surface-chip)] text-[var(--ink-black)] hover:bg-[var(--surface-hover)]"
+          }`}
         >
           <Sun size={16} aria-hidden="true" />
           <span>Light</span>
@@ -102,10 +104,11 @@ export function ThemeControl() {
           type="button"
           onClick={() => applyTheme("dark")}
           aria-pressed={pref === "dark"}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition ${pref === "dark"
-              ? "border-[var(--accent)] bg-[var(--surface-muted)] text-[var(--text)]"
-              : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
-            }`}
+          className={`flex min-h-[40px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[14px] font-[500] transition ${
+            pref === "dark"
+              ? "bg-[var(--primary)] text-[var(--on-primary)]"
+              : "bg-[var(--surface-chip)] text-[var(--ink-black)] hover:bg-[var(--surface-hover)]"
+          }`}
         >
           <Moon size={16} aria-hidden="true" />
           <span>Dark</span>

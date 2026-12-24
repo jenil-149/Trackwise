@@ -81,7 +81,7 @@ export function PublicSyncPanel({
     <section
       id="leetcode-sync"
       aria-labelledby={headingId}
-      className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-6)]"
+      className="tw-card space-y-4 p-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
@@ -153,14 +153,14 @@ export function PublicSyncPanel({
               autoCapitalize="none"
               spellCheck={false}
               pattern="[A-Za-z0-9_-]{1,64}"
-              className="block h-[42px] w-full rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg)] px-[var(--space-3)] text-[length:var(--text-sm)] text-[var(--text)]"
+              className="tw-input"
             />
           </div>
 
           <button
             type="submit"
             disabled={busy}
-            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-[var(--space-4)] text-[length:var(--text-sm)] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="tw-pill-primary inline-flex h-[44px] shrink-0 items-center justify-center gap-2 px-5 text-[14px] disabled:opacity-50"
           >
             <ArrowsClockwise size={18} weight="bold" aria-hidden="true" />
             <span>{busy ? "Syncing..." : "Sync LeetCode submissions"}</span>

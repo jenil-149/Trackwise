@@ -42,7 +42,7 @@ function MistakeCard({ mistake }: { mistake: DetectedMistake }) {
   ].filter(Boolean);
 
   return (
-    <article className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-card)] transition duration-150 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-elevated)]">
+    <article className="tw-card space-y-4 p-6 hover:-translate-y-0.5 hover:shadow-[var(--shadow-elevated)]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <h3 className="text-[length:var(--text-base)] font-semibold leading-snug tracking-[-0.01em] text-[var(--text)]">
@@ -56,7 +56,7 @@ function MistakeCard({ mistake }: { mistake: DetectedMistake }) {
       </div>
 
       {mistake.pattern_description || latestEvidence?.observed_evidence ? (
-        <ul className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-snug">
+        <ul className="space-y-1.5 rounded-[var(--radius-sm)] bg-[var(--canvas)] px-4 py-3 text-[14px] leading-snug">
           {mistake.pattern_description ? (
             <li className="line-clamp-1 text-[var(--text-secondary)]">
               {mistake.pattern_description}
@@ -71,7 +71,7 @@ function MistakeCard({ mistake }: { mistake: DetectedMistake }) {
       ) : null}
 
       {evidenceItems.length > 0 ? (
-        <details className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 py-2 text-[length:var(--text-xs)]">
+        <details className="rounded-[var(--radius-sm)] bg-[var(--surface-chip)]/65 px-4 py-2.5 text-[13px]">
           <summary className="cursor-pointer font-medium text-[var(--text-secondary)] hover:text-[var(--text)]">
             View evidence ({evidenceItems.length})
           </summary>
@@ -180,10 +180,10 @@ export function MistakeHistoryPanel({ initialData }: { initialData: MistakeListR
                   type="button"
                   aria-pressed={active}
                   onClick={() => setStatusFilter(btn.value)}
-                  className={`min-h-[var(--control-sm)] rounded-[var(--radius-md)] border px-3 py-1.5 text-[length:var(--text-xs)] font-medium transition ${
+                  className={`min-h-[36px] rounded-full px-4 py-1.5 text-[13px] font-[500] transition ${
                     active
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text)]"
+                      ? "bg-[var(--primary)] text-[var(--on-primary)]"
+                      : "bg-[var(--surface-chip)] text-[var(--ink-black)] hover:bg-[var(--surface-hover)]"
                   }`}
                 >
                   {btn.label}
@@ -194,7 +194,7 @@ export function MistakeHistoryPanel({ initialData }: { initialData: MistakeListR
         </div>
 
         {visibleRecurring.length === 0 ? (
-          <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
+          <div className="tw-card p-8 text-center">
             <WarningOctagon
               size={24}
               className="mx-auto text-[var(--text-muted)]"
@@ -217,7 +217,7 @@ export function MistakeHistoryPanel({ initialData }: { initialData: MistakeListR
         )}
       </section>
 
-      <section className="space-y-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-muted)]/60 p-5">
+      <section className="tw-card space-y-3 bg-[var(--surface-chip)]/55 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-[length:var(--text-base)] font-semibold text-[var(--text)]">
@@ -232,7 +232,7 @@ export function MistakeHistoryPanel({ initialData }: { initialData: MistakeListR
           <button
             type="button"
             onClick={() => setShowObserving((prev) => !prev)}
-            className="min-h-[var(--control-sm)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+            className="tw-pill-chip min-h-[36px] bg-[var(--surface)] px-4 py-1.5 text-[13px] shadow-[var(--shadow-card)]"
           >
             {showObserving ? "Hide single sightings" : "Show single sightings"}
           </button>

@@ -114,7 +114,7 @@ export default async function ProblemDetailPage({
                     href={problem.external_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                    className="tw-pill-chip inline-flex min-h-[38px] items-center gap-1.5 px-4 py-1.5 text-[13px]"
                   >
                     <span>Open on platform</span>
                     <ArrowSquareOut size={15} aria-hidden="true" />
@@ -124,12 +124,12 @@ export default async function ProblemDetailPage({
             </section>
 
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-              <div className="space-y-8 lg:col-span-7">
-                <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div className="space-y-6 lg:col-span-7">
+                <section className="tw-card p-6">
                   <ManualSubmissionForm problemId={problem.id} accessToken={session.access_token} />
                 </section>
 
-                <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+                <section className="tw-card p-6">
                   <ReflectionForm
                     problemId={problem.id}
                     submissionId={submissions[0]?.id ?? null}
@@ -139,8 +139,8 @@ export default async function ProblemDetailPage({
               </div>
 
               <aside className="space-y-6 lg:col-span-5">
-                <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-                  <h2 className="text-sm font-semibold">Recent attempts</h2>
+                <section className="tw-card space-y-3 p-6">
+                  <h2 className="tw-card-title text-[var(--ink)]">Recent attempts</h2>
                   {submissions.length === 0 ? (
                     <p className="text-xs text-[var(--text-muted)]">No attempts recorded yet.</p>
                   ) : (
@@ -170,8 +170,8 @@ export default async function ProblemDetailPage({
                   )}
                 </section>
 
-                <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-                  <h2 className="text-sm font-semibold">Recent reflections</h2>
+                <section className="tw-card space-y-3 p-6">
+                  <h2 className="tw-card-title text-[var(--ink)]">Recent reflections</h2>
                   {events.length === 0 ? (
                     <p className="text-xs text-[var(--text-muted)]">
                       No reflections logged yet.

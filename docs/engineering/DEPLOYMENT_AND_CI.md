@@ -45,7 +45,7 @@ flowchart LR
 - **Backend liveness:** `GET /health` (unauthenticated, checked every 15s in `docker-compose.yml`).
 - **Frontend liveness:** `GET /api/health` (checked every 15s in `docker-compose.yml`).
 - **Request hygiene:** `RequestGuardMiddleware` enforces `1 MiB` request cap, `X-Correlation-ID` propagation, and recursive redaction of `source_code`, `code_id`, `code_id_hash`, `encrypted_session`, and `iv` in `422` errors.
-- **Rate limits & daily quotas:** Sliding-window per-minute limits plus daily quotas (`llm=20`, `mentor=30`, `combined=45`) prevent runaway Gemini spend.
+- **Rate limits & daily quotas:** Configurable per-minute/per-day sliding-window limits plus daily AI quotas (`llm=20`, `mentor=30`, `combined=45`). See [PRODUCTION_TESTING.md](./PRODUCTION_TESTING.md) for the full rate-limit policy, k6 scripts, and production smoke/E2E workflows.
 - **Secrets management:** Never commit `.env` files, service-role keys, or Gemini keys. Gitleaks scans full commit history on every PR.
 
 ---

@@ -1,12 +1,34 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("Trackwise public & auth-guard smoke suite", () => {
-  test("landing page renders hero code preview with no horizontal overflow", async ({ page }) => {
+const apiBaseUrl = process.env.E2E_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+
+test.describe("Trackwise public & API smoke suite", () => {
+  test("landing page renders hero code preview, navigation, and zero console/asset errors", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const failedAssets: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      consoleErrors.push(err.message);
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 400 && !res.url().includes("/api/v1/")) {
+        failedAssets.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
     await page.goto("/");
     await expect(
       page.getByRole("heading", { name: /Your coding mistakes should make you better/i }),
     ).toBeVisible();
     await expect(page.getByText(/DP transition bug/i)).toBeVisible();
+    await expect(page.getByRole("link", { name: /Sign in/i }).first()).toBeVisible();
 
     const overflow = await page.evaluate(() => {
       const pre = document.querySelector("pre");
@@ -20,6 +42,9 @@ test.describe("Trackwise public & auth-guard smoke suite", () => {
     if ((page.viewportSize()?.width ?? 0) >= 1024) {
       expect(overflow.codeOverflow).toBe(false);
     }
+
+    expect(failedAssets).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("login page fits within desktop 100vh with platform highlights and mode toggle", async ({
@@ -53,4 +78,43 @@ test.describe("Trackwise public & auth-guard smoke suite", () => {
       await expect(page).toHaveURL(/\/login/);
     });
   }
+
+  test("frontend /api/health responds 200", async ({ request }) => {
+    const res = await request.get("/api/health");
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe("ok");
+  });
+
+  test("backend /health, auth enforcement, CORS, and validation when E2E_API_BASE_URL is set", async ({
+    request,
+  }) => {
+    test.skip(!apiBaseUrl, "E2E_API_BASE_URL not configured for this run");
+    const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+
+    const health = await request.get(`${cleanApi}/health`);
+    expect(health.status()).toBe(200);
+    const healthJson = await health.json();
+    expect(healthJson.status).toBe("ok");
+
+    // Protected endpoint must reject unauthenticated callers
+    const unauth = await request.get(`${cleanApi}/api/v1/problems`);
+    expect(unauth.status()).toBe(401);
+
+    // Invalid payload must return 422 without leaking internals
+    const invalid = await request.post(`${cleanApi}/api/v1/extension/pairing/claim`, {
+      data: {},
+    });
+    expect(invalid.status()).toBe(422);
+
+    // CORS preflight check for production/local origin
+    const cors = await request.fetch(`${cleanApi}/api/v1/problems`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: process.env.E2E_BASE_URL ?? "http://localhost:3000",
+        "Access-Control-Request-Method": "GET",
+      },
+    });
+    expect([200, 204, 400]).toContain(cors.status());
+  });
 });

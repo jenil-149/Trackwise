@@ -9,9 +9,12 @@ function hasChromeStorage(): boolean {
   return typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
 }
 
+export const DEFAULT_PRODUCTION_API_URL = "https://trackwise-backend-ypmt.onrender.com";
+
 export function getDefaultConfig(): ExtensionConfig {
   const apiBaseUrl =
-    (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || "http://localhost:8000";
+    (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+    DEFAULT_PRODUCTION_API_URL;
   const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || "";
   const supabasePublishableKey =
     (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined)?.trim() || "";

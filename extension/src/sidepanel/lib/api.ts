@@ -53,6 +53,12 @@ async function apiRequest<T>(
     if (err instanceof DOMException && err.name === "AbortError") {
       throw new ExtensionApiError(408, "Request timed out. Check backend connection and retry.");
     }
+    if (err instanceof TypeError) {
+      throw new ExtensionApiError(
+        0,
+        `Could not reach backend (${apiBaseUrl}). Check connection or Extension Settings.`,
+      );
+    }
     throw err;
   } finally {
     window.clearTimeout(timeoutId);

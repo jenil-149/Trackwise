@@ -29,6 +29,11 @@ jobs:
           cache-dependency-path: extension/package-lock.json
 
       - name: Install, verify, build, and package unpacked ZIP
+        env:
+          VITE_API_BASE_URL: ${{ vars.PROD_BACKEND_URL || 'https://trackwise-backend-ypmt.onrender.com' }}
+          VITE_WEB_APP_URL: ${{ vars.PROD_FRONTEND_URL || 'https://trackwise-seven-roan.vercel.app' }}
+          VITE_SUPABASE_URL: ${{ vars.PROD_SUPABASE_URL || '' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PROD_SUPABASE_PUBLISHABLE_KEY || '' }}
         run: |
           npm ci
           npm run lint

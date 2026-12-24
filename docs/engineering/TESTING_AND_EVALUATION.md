@@ -13,12 +13,12 @@ Primary source of truth for Trackwise testing across backend, frontend, Chrome e
 | Backend pytest | `cd backend && uv run pytest -q` | **Passed** | `106 passed, 5 skipped in 3.50s` |
 | Frontend lint | `cd frontend && npm run lint` | **Passed** | `0 errors, 0 warnings` |
 | Frontend TypeScript | `cd frontend && npx tsc --noEmit` | **Passed** | `0 errors` |
-| Frontend unit tests | `cd frontend && npm test` | **Passed** *(prior run)* | `13/13` files, `48/48` tests (last full run before Playwright scaffold) |
-| Frontend production build | `cd frontend && npm run build` | **Passed** *(prior run)* | `17/17` static pages generated (last full run before Playwright scaffold) |
+| Frontend unit tests | `cd frontend && npm test` | **Passed** | `13/13` files, `48/48` tests |
+| Frontend production build | `cd frontend && npm run build` | **Passed** | `18/18` static pages generated (incl. `/icon.svg`) |
 | Extension lint/tsc/test/build | `cd extension && npm run lint && npx tsc --noEmit && npm test && npm run build` | **Passed** | `9/9` tests; MV3 `dist/` built cleanly |
 | Database migrations | `npx supabase db push --remote` | **Applied (Cloud)** | `0001`–`0011` applied on `pboswzutagzaxtqbbgvs` |
 | Playwright E2E config & scaffold | `frontend/playwright.config.ts`, `frontend/e2e/smoke.spec.ts` | **Implemented** | `@playwright/test 1.66.1` installed |
-| Playwright browser execution | `cd frontend && npm run test:e2e` | **Pending** | `NO_CHROMIUM_BINARY` — run `npx playwright install chromium` first |
+| Playwright browser execution | `cd frontend && npm run test:e2e` | **Passed (`2026-12-24`)** | `14/14` passed (`3.7s`, desktop & mobile); HTML report at `frontend/playwright-report/index.html` |
 | Live Gemini prompt eval | `TRACKWISE_LIVE_PROMPT_EVAL=1 uv run python -m tests.evals.live_prompt_eval --max-cases 20` | **Pending (opt-in)** | Not yet executed; incurs ~20 Gemini API calls |
 | Live manual E2E (cross-device `/mentor`, live LeetCode extension) | Manual | **Not executed** | Ready to run against Cloud backend |
 
@@ -31,7 +31,7 @@ Primary source of truth for Trackwise testing across backend, frontend, Chrome e
 ```mermaid
 flowchart TB
     Manual["Manual Verification<br/>(Live LeetCode extension, cross-device /mentor, Cloud RLS)"]
-    E2E["Browser E2E (Playwright)<br/>(Landing zero-scroll, Login 100vh, Auth redirects — Pending Chromium)"]
+    E2E["Browser E2E (Playwright)<br/>(Landing zero-scroll, Login 100vh, Auth redirects — 14/14 passed)"]
     API["API & Integration Tests<br/>(FastAPI TestClient, InMemoryStore, anti-IDOR, quotas, guardrails)"]
     Unit["Unit & Component Tests<br/>(pytest domain logic, Vitest React/Extension, AST & mastery rules)"]
 
@@ -164,13 +164,16 @@ Source files: [playwright.config.ts](../../frontend/playwright.config.ts), [smok
   1. Landing-page hero DP code snippet renders with zero horizontal overflow.
   2. Login page fits cleanly within desktop `100vh` with highlights and mode toggle.
   3. Unauthenticated redirects from `/dashboard`, `/workout`, `/mentor`, `/readiness`, and `/mistakes` to `/login` (desktop & mobile).
+- **HTML Report:** Generated at `frontend/playwright-report/index.html` (`524 KB`, gitignored). View locally with `cd frontend && npx playwright show-report`.
+- **Production smoke, authenticated E2E & k6:** See [PRODUCTION_TESTING.md](./PRODUCTION_TESTING.md) for production rate-limit policy, `e2e/authenticated.spec.ts`, k6 scripts, and GitHub Actions automation.
 - **Ignored output directories (`.gitignore`):** `frontend/playwright-report/`, `frontend/test-results/`.
-- **Status:** Infrastructure **implemented**; browser execution **pending** (`NO_CHROMIUM_BINARY` in current environment).
+- **Status (`2026-12-24`):** **Passed** (`14/14` tests in `3.7s` across `desktop-chromium` and `mobile-chromium` against `next start`).
 
 ```bash
 cd frontend
-npx playwright install chromium   # one-time browser install
-npm run test:e2e
+npm run build        # required before E2E when frontend code changes
+npm run test:e2e     # runs tests and writes playwright-report/index.html
+npx playwright show-report
 npm run test:e2e:ui
 ```
 
@@ -182,6 +185,6 @@ npm run test:e2e:ui
 |---|---|
 | Live Gemini faithfulness / groundedness & token cost | **Not measured** (run opt-in `live_prompt_eval.py`) |
 | Live `pgvector` + embedding Cloud latency | **Not measured** (record against Supabase Cloud) |
-| Playwright Chromium execution | **Pending** (`NO_CHROMIUM_BINARY`) |
+| Authenticated Playwright E2E flows | **Pending** (smoke suite covers public pages & `/login` redirects) |
 | Human-labelled RAG corpus (50–100+ queries) | **Not created** |
 | Automated LLM-as-judge rubric execution | **Not implemented** (`--judge` metadata flag only) |

@@ -27,6 +27,7 @@
   "permissions": ["sidePanel", "tabs", "storage", "scripting"],
   "host_permissions": [
     "https://leetcode.com/*",
+    "https://trackwise-backend-ypmt.onrender.com/*",
     "http://localhost:8000/*",
     "https://*.supabase.co/*"
   ],

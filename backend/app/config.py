@@ -64,10 +64,17 @@ class Settings(BaseSettings):
     allowed_origin_regex: str = ""
     max_request_bytes: int = 1_048_576  # 1 MiB request cap
     analysis_max_code_bytes: int = 65_536  # 64 KiB transient code cap
-    analysis_rate_limit_per_minute: int = 12
+    read_rate_limit_per_minute: int = 60
+    read_rate_limit_per_day: int = 2000
+    analysis_rate_limit_per_minute: int = 20
+    analysis_rate_limit_per_day: int = 100
     pairing_code_ttl_seconds: int = 120
-    pairing_rate_limit_per_minute: int = 10
-    account_privacy_rate_limit_per_minute: int = 5
+    pairing_rate_limit_per_minute: int = 5
+    pairing_rate_limit_per_day: int = 10
+    pairing_claim_rate_limit_per_minute: int = 10
+    pairing_claim_rate_limit_per_day: int = 30
+    account_privacy_rate_limit_per_minute: int = 3
+    account_privacy_rate_limit_per_day: int = 5
 
     # Optional Sprint 3 LLM qualitative feedback & enrichment settings
     llm_provider: str = "gemini"
@@ -80,6 +87,9 @@ class Settings(BaseSettings):
     mentor_daily_quota_per_user: int = 30
     combined_ai_daily_quota_per_user: int = 45
     mentor_timeout_seconds: float = 15.0
+    mentor_max_question_chars: int = 1000
+    mentor_max_history_turns: int = 6
+    mentor_max_retrieved_chunks: int = 8
     leetcode_tag_enrichment_max_per_sync: int = 25
 
     # Sprint 4 Knowledge Chunks & Gemini Embeddings (768d)
@@ -90,7 +100,8 @@ class Settings(BaseSettings):
     embedding_timeout_seconds: float = 12.0
     embedding_batch_size: int = 20
     embedding_max_retries: int = 3
-    embedding_rate_limit_per_minute: int = 6
+    embedding_rate_limit_per_minute: int = 10
+    embedding_rate_limit_per_day: int = 60
 
     @property
     def cors_origins(self) -> list[str]:

@@ -24,8 +24,8 @@ Verified directly from source code, migrations, tests, and CI workflows on **202
 | Hybrid RAG Evaluation (`10q` baseline + `40q` expanded) | **IMPLEMENTED (Measured Offline)** | `rag_eval_dataset_v1.json`, `test_rag_evaluation.py`, [TESTING_AND_EVALUATION.md](./TESTING_AND_EVALUATION.md) | Build larger human-labelled corpus + Cloud latency telemetry |
 | Prompt Quality Evaluation (`prompt-eval-v2`, `20` cases) | **IMPLEMENTED (Measured Offline)** | `prompt_eval_dataset_v1.json`, `prompt_eval.py` | Distinct from live Gemini accuracy |
 | Live Gemini Evaluation Runner | **IMPLEMENTED (Pending Run)** | `backend/tests/evals/live_prompt_eval.py` (`TRACKWISE_LIVE_PROMPT_EVAL=1`) | Execute explicitly with API key (~20 calls) |
-| Playwright E2E Infrastructure | **IMPLEMENTED** | `frontend/playwright.config.ts`, `frontend/e2e/smoke.spec.ts` (`@playwright/test 1.66.1`) | Run `npx playwright install chromium` + `npm run test:e2e` |
-| Playwright Browser Execution | **IN TESTING (Pending)** | `NO_CHROMIUM_BINARY` in current environment | Install Chromium and execute smoke suite |
+| Playwright E2E Infrastructure | **IMPLEMENTED** | `frontend/playwright.config.ts`, `frontend/e2e/smoke.spec.ts` (`@playwright/test 1.66.1`) | Expand beyond smoke suite to authenticated flows |
+| Playwright Browser Execution | **IMPLEMENTED** | `14/14` passed (`3.7s`, desktop & mobile); HTML report at `frontend/playwright-report/index.html` | Open locally with `cd frontend && npx playwright show-report` |
 | Offline ML (`scikit-learn` baseline) | **PLANNED (Deferred)** | Explicitly excluded from current roadmap | Revisit once sufficient consented data exists |
 | Production Web/API Hosting | **PLANNED** | Docker dev stack only (`docker-compose.yml`) | Configure staging/prod deployment pipelines |
 | Cost Telemetry Dashboard & LLM-as-Judge | **PLANNED** | `--judge` metadata flag scaffolded in `live_prompt_eval.py` | Implement rubric judge & usage dashboards |

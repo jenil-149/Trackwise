@@ -1,0 +1,40 @@
+name: Production Performance (k6)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_rate_limit_check:
+        description: "Run isolated 429 burst probe (avoid against shared production if unwanted)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  k6-smoke:
+    name: Lightweight k6 Health & Read Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BACKEND_URL: ${{ vars.PROD_BACKEND_URL || 'https://trackwise-backend-ypmt.onrender.com' }}
+      FRONTEND_URL: ${{ vars.PROD_FRONTEND_URL || 'https://trackwise-seven-roan.vercel.app' }}
+      ACCESS_TOKEN: ${{ secrets.K6_TEST_ACCESS_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run lightweight health and read API check (5 VUs, 30s)
+        run: k6 run tests/k6/health_and_read.js
+
+      - name: Optional isolated rate-limit 429 verification
+        if: ${{ inputs.run_rate_limit_check }}
+        run: k6 run tests/k6/rate_limit_check.js

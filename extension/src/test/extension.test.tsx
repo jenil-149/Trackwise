@@ -681,4 +681,35 @@ describe("Trackwise Chrome MV3 Extension", () => {
     expect(resOk.pendingCount).toBe(0);
     expect(resOk.lastSynced?.outcome).toBe("Compilation Error");
   });
+
+  it("includes production backend host_permissions, defaults to Render backend, and handles network errors", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const manifestPath = path.resolve(process.cwd(), "public/manifest.template.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as {
+      host_permissions: string[];
+    };
+    expect(manifest.host_permissions).toContain("https://trackwise-backend-ypmt.onrender.com/*");
+
+    const { getDefaultConfig } = await import("../sidepanel/lib/storage");
+    expect(getDefaultConfig().apiBaseUrl).toBe("https://trackwise-backend-ypmt.onrender.com");
+
+    const { ExtensionApiError, resolveProblemBySlug } = await import("../sidepanel/lib/api");
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      resolveProblemBySlug("https://trackwise-backend-ypmt.onrender.com", "jwt-abc", "two-sum"),
+    ).rejects.toThrowError(ExtensionApiError);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://trackwise-backend-ypmt.onrender.com/api/v1/problems/resolve",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer jwt-abc",
+        }),
+      }),
+    );
+  });
 });

@@ -41,6 +41,7 @@ import {
   loadStoredSession,
   persistHintLevel,
   saveExtensionConfig,
+  DEFAULT_PRODUCTION_API_URL,
 } from "./lib/storage";
 
 type WorkspaceTab = "hint" | "analyse" | "explain";
@@ -95,7 +96,7 @@ async function extractCodeOnExplicitAction(): Promise<EditorExtractResult> {
 
 export function App() {
   const [config, setConfig] = useState<ExtensionConfig>({
-    apiBaseUrl: "http://localhost:8000",
+    apiBaseUrl: DEFAULT_PRODUCTION_API_URL,
     supabaseUrl: "",
     supabasePublishableKey: "",
   });

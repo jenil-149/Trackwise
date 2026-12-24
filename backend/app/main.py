@@ -46,7 +46,12 @@ from app.mentor import MentorProvider, MentorService, build_optional_mentor_prov
 from app.rag.embeddings import EmbeddingProvider, GeminiEmbeddingProvider
 from app.rag.indexer import index_user_knowledge
 from app.rag.retriever import HybridRetriever, build_optional_embedding_provider
-from app.rate_limit import SlidingWindowRateLimiter
+from app.rate_limit import (
+    AsyncUserLockPool,
+    RateLimitExceededError,
+    SlidingWindowRateLimiter,
+    extract_client_ip,
+)
 from app.schemas import (
     AccountDeleteRequest,
     AccountDeleteResponse,
@@ -371,9 +376,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Correlation-ID"],
     )
     app.add_middleware(RequestGuardMiddleware, max_request_bytes=cfg.max_request_bytes)
+    read_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.read_rate_limit_per_minute,
+        window_seconds=60,
+        max_requests_per_day=cfg.read_rate_limit_per_day,
+    )
     analysis_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.analysis_rate_limit_per_minute,
         window_seconds=60,
+        max_requests_per_day=cfg.analysis_rate_limit_per_day,
     )
     llm_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.llm_rate_limit_per_minute,
@@ -382,16 +393,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     embedding_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.embedding_rate_limit_per_minute,
         window_seconds=60,
+        max_requests_per_day=cfg.embedding_rate_limit_per_day,
     )
     pairing_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.pairing_rate_limit_per_minute,
         window_seconds=60,
+        max_requests_per_day=cfg.pairing_rate_limit_per_day,
+    )
+    pairing_claim_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.pairing_claim_rate_limit_per_minute,
+        window_seconds=60,
+        max_requests_per_day=cfg.pairing_claim_rate_limit_per_day,
     )
     privacy_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.account_privacy_rate_limit_per_minute,
         window_seconds=60,
+        max_requests_per_day=cfg.account_privacy_rate_limit_per_day,
     )
+    ai_user_locks = AsyncUserLockPool()
     enrichment_limit = 0 if cfg.backend_env == "test" else cfg.leetcode_tag_enrichment_max_per_sync
+
+    async def enforce_read_limit(
+        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    ) -> None:
+        read_limiter.check_and_record(user.user_id)
+
+    @app.exception_handler(RateLimitExceededError)
+    async def rate_limit_exception_handler(
+        request: Request, exc: RateLimitExceededError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={
+                "detail": exc.detail,
+                "error_code": exc.error_code,
+                "retry_after": exc.retry_after,
+            },
+            headers=exc.headers,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def sanitized_validation_handler(
@@ -418,14 +457,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "trackwise-backend", "version": "0.1.0"}
 
-    @app.get("/api/v1/me/profile", response_model=ProfileResponse, tags=["profile"])
+    @app.get(
+        "/api/v1/me/profile",
+        response_model=ProfileResponse,
+        tags=["profile"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def get_my_profile(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> ProfileResponse:
         return await store.get_or_create_profile(user)
 
-    @app.patch("/api/v1/me/profile", response_model=ProfileResponse, tags=["profile"])
+    @app.patch(
+        "/api/v1/me/profile",
+        response_model=ProfileResponse,
+        tags=["profile"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def update_my_profile(
         patch: ProfileUpdate,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -433,7 +482,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> ProfileResponse:
         return await store.update_profile(user, patch)
 
-    @app.get("/api/v1/problems", response_model=ProblemListResponse, tags=["problems"])
+    @app.get(
+        "/api/v1/problems",
+        response_model=ProblemListResponse,
+        tags=["problems"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def list_problems(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -457,7 +511,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return ProblemListResponse(items=items, total=total, limit=limit, offset=offset)
 
-    @app.post("/api/v1/problems/resolve", response_model=ProblemDetail, tags=["problems"])
+    @app.post(
+        "/api/v1/problems/resolve",
+        response_model=ProblemDetail,
+        tags=["problems"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def resolve_problem(
         payload: ProblemResolveRequest,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -481,7 +540,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return await store.get_problem(user, summary.id)
 
-    @app.get("/api/v1/problems/{problem_id}", response_model=ProblemDetail, tags=["problems"])
+    @app.get(
+        "/api/v1/problems/{problem_id}",
+        response_model=ProblemDetail,
+        tags=["problems"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def get_problem(
         problem_id: UUID,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -489,7 +553,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> ProblemDetail:
         return await store.get_problem(user, problem_id)
 
-    @app.get("/api/v1/submissions", response_model=SubmissionListResponse, tags=["submissions"])
+    @app.get(
+        "/api/v1/submissions",
+        response_model=SubmissionListResponse,
+        tags=["submissions"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def list_submissions(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -507,6 +576,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response_model=SubmissionResponse,
         status_code=status.HTTP_201_CREATED,
         tags=["submissions"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def create_submission(
         payload: SubmissionCreate,
@@ -521,6 +591,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/submissions/import-json",
         response_model=JsonImportResponse,
         tags=["submissions"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def import_submissions_json(
         payload: JsonImportRequest,
@@ -529,7 +600,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> JsonImportResponse:
         return await ingest_json_batch(store, user, payload, enrichment_limit=enrichment_limit)
 
-    @app.post("/api/v1/sync/{provider}", response_model=SyncResponse, tags=["sync"])
+    @app.post(
+        "/api/v1/sync/{provider}",
+        response_model=SyncResponse,
+        tags=["sync"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def sync_provider(
         provider: str,
         payload: SyncRequest,
@@ -545,6 +621,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response_model=PracticeEventResponse,
         status_code=status.HTTP_201_CREATED,
         tags=["practice"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def create_practice_event(
         payload: PracticeEventCreate,
@@ -564,6 +641,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/practice-events",
         response_model=PracticeEventListResponse,
         tags=["practice"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def list_practice_events(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -577,14 +655,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return PracticeEventListResponse(items=items, total=total, limit=limit, offset=offset)
 
-    @app.get("/api/v1/concepts", response_model=ConceptListResponse, tags=["problems"])
+    @app.get(
+        "/api/v1/concepts",
+        response_model=ConceptListResponse,
+        tags=["problems"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def list_concepts(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> ConceptListResponse:
         return ConceptListResponse(items=await store.list_concepts(user))
 
-    @app.get("/api/v1/sync", response_model=SyncStateListResponse, tags=["sync"])
+    @app.get(
+        "/api/v1/sync",
+        response_model=SyncStateListResponse,
+        tags=["sync"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def list_sync_states(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -697,77 +785,100 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                 )
 
-            if not payload.force_refresh:
-                cached = await store.find_cached_llm_feedback(
+            async with ai_user_locks.get_lock(user.user_id):
+                if not payload.force_refresh:
+                    cached = await store.find_cached_llm_feedback(
+                        user,
+                        analysis_id=analysis.id,
+                        code_sha256=computed_sha256,
+                        prompt_version=provider.prompt_version,
+                        llm_model_version=provider.model_version,
+                    )
+                    if cached is not None:
+                        return cached
+
+                now_utc = datetime.now(UTC)
+                day_start = datetime.combine(now_utc.date(), time.min, tzinfo=UTC)
+                next_day = day_start + timedelta(days=1)
+                day_retry_after = max(1, int((next_day - now_utc).total_seconds()))
+                day_reset_at = int(next_day.timestamp())
+
+                llm_limiter.check_and_record(user.user_id)
+                daily_count, mentor_count = await asyncio.gather(
+                    store.count_user_llm_calls_since(user, day_start),
+                    store.count_user_mentor_calls_since(user, day_start),
+                )
+                if daily_count >= settings.llm_daily_quota_per_user:
+                    raise RateLimitExceededError(
+                        limit=settings.llm_daily_quota_per_user,
+                        remaining=0,
+                        retry_after=day_retry_after,
+                        reset_at=day_reset_at,
+                        detail=(
+                            f"Daily Gemini qualitative feedback quota "
+                            f"({settings.llm_daily_quota_per_user}/day) reached."
+                        ),
+                    )
+                if (daily_count + mentor_count) >= settings.combined_ai_daily_quota_per_user:
+                    raise RateLimitExceededError(
+                        limit=settings.combined_ai_daily_quota_per_user,
+                        remaining=0,
+                        retry_after=day_retry_after,
+                        reset_at=day_reset_at,
+                        detail=(
+                            f"Combined daily AI quota "
+                            f"({settings.combined_ai_daily_quota_per_user}/day) reached."
+                        ),
+                    )
+
+                problem = await store.get_problem(user, submission.problem_id)
+                from app.prompts import format_deterministic_findings_json
+
+                det_summary = format_deterministic_findings_json(analysis)
+                concept_keys = tuple(c.key for c in problem.concepts)
+                code_buffer = bytearray(encoded)
+                canonical_text = bytes(code_buffer).decode("utf-8", errors="replace")
+                result = await provider.generate_feedback(
+                    problem_title=problem.title,
+                    problem_difficulty=problem.difficulty.value,
+                    language=analysis.language,
+                    submission_outcome=submission.outcome.value,
+                    deterministic_summary=det_summary,
+                    source_code=canonical_text,
+                    line_count=analysis.line_count,
+                    concept_keys=concept_keys,
+                    use_few_shot=True,
+                )
+                saved = await store.create_llm_feedback(
                     user,
+                    submission_id=submission.id,
                     analysis_id=analysis.id,
                     code_sha256=computed_sha256,
-                    prompt_version=provider.prompt_version,
+                    llm_provider=provider.provider_name,
                     llm_model_version=provider.model_version,
+                    prompt_version=provider.prompt_version,
+                    status_value=result.status_value,
+                    feedback=result.feedback,
+                    error_code=result.error_code,
+                    input_tokens=result.input_tokens,
+                    output_tokens=result.output_tokens,
+                    latency_ms=result.latency_ms,
+                    payload_bytes=len(encoded),
+                    correlation_id=_correlation_id_ctx.get(None),
                 )
-                if cached is not None:
-                    return cached
-
-            llm_limiter.check_and_record(user.user_id)
-            day_start = datetime.combine(datetime.now(UTC).date(), time.min, tzinfo=UTC)
-            daily_count = await store.count_user_llm_calls_since(user, day_start)
-            if daily_count >= settings.llm_daily_quota_per_user:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=(
-                        f"Daily Gemini qualitative feedback quota "
-                        f"({settings.llm_daily_quota_per_user}/day) reached."
-                    ),
-                )
-
-            problem = await store.get_problem(user, submission.problem_id)
-            from app.prompts import format_deterministic_findings_json
-
-            det_summary = format_deterministic_findings_json(analysis)
-            concept_keys = tuple(c.key for c in problem.concepts)
-            code_buffer = bytearray(encoded)
-            canonical_text = bytes(code_buffer).decode("utf-8", errors="replace")
-            result = await provider.generate_feedback(
-                problem_title=problem.title,
-                problem_difficulty=problem.difficulty.value,
-                language=analysis.language,
-                submission_outcome=submission.outcome.value,
-                deterministic_summary=det_summary,
-                source_code=canonical_text,
-                line_count=analysis.line_count,
-                concept_keys=concept_keys,
-                use_few_shot=True,
-            )
-            saved = await store.create_llm_feedback(
-                user,
-                submission_id=submission.id,
-                analysis_id=analysis.id,
-                code_sha256=computed_sha256,
-                llm_provider=provider.provider_name,
-                llm_model_version=provider.model_version,
-                prompt_version=provider.prompt_version,
-                status_value=result.status_value,
-                feedback=result.feedback,
-                error_code=result.error_code,
-                input_tokens=result.input_tokens,
-                output_tokens=result.output_tokens,
-                latency_ms=result.latency_ms,
-                payload_bytes=len(encoded),
-                correlation_id=_correlation_id_ctx.get(None),
-            )
-            if result.status_value != "succeeded":
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail={
-                        "message": (
-                            "Gemini qualitative feedback could not be completed. "
-                            "Deterministic local analysis remains intact."
-                        ),
-                        "error_code": result.error_code or result.status_value,
-                        "llm_feedback_id": str(saved.id),
-                    },
-                )
-            return saved
+                if result.status_value != "succeeded":
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail={
+                            "message": (
+                                "Gemini qualitative feedback could not be completed. "
+                                "Deterministic local analysis remains intact."
+                            ),
+                            "error_code": result.error_code or result.status_value,
+                            "llm_feedback_id": str(saved.id),
+                        },
+                    )
+                return saved
         finally:
             if code_buffer is not None:
                 code_buffer[:] = b"\x00" * len(code_buffer)
@@ -777,6 +888,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/submissions/{submission_id}/analysis",
         response_model=SubmissionAnalysisHistoryResponse,
         tags=["analysis"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def get_submission_analysis(
         submission_id: UUID,
@@ -828,6 +940,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/learner-profile",
         response_model=LearnerProfileResponse,
         tags=["mastery"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def get_learner_profile(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -877,6 +990,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/learner-profile/concepts/{concept_key}",
         response_model=ConceptDetailResponse,
         tags=["mastery"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def get_concept_detail(
         concept_key: str,
@@ -922,14 +1036,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             related_mistakes=related_mistakes,
         )
 
-    @app.get("/api/v1/workout", response_model=WorkoutResponse, tags=["workout"])
+    @app.get(
+        "/api/v1/workout",
+        response_model=WorkoutResponse,
+        tags=["workout"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def get_workout(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> WorkoutResponse:
         return await sync_and_build_workout(store, user)
 
-    @app.post("/api/v1/recommendations/pull", response_model=WorkoutResponse, tags=["workout"])
+    @app.post(
+        "/api/v1/recommendations/pull",
+        response_model=WorkoutResponse,
+        tags=["workout"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def pull_recommendations(
         payload: RecommendationPullRequest,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -944,6 +1068,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/recommendations/{recommendation_id}/{action}",
         response_model=RecommendationResponse,
         tags=["workout"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def transition_recommendation_action(
         recommendation_id: UUID,
@@ -990,7 +1115,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return updated
 
-    @app.get("/api/v1/analytics", response_model=AnalyticsResponse, tags=["analytics"])
+    @app.get(
+        "/api/v1/analytics",
+        response_model=AnalyticsResponse,
+        tags=["analytics"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def get_analytics(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -998,7 +1128,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> AnalyticsResponse:
         return await store.get_analytics(user, window_days=window_days)
 
-    @app.get("/api/v1/mistakes", response_model=MistakeListResponse, tags=["mistakes"])
+    @app.get(
+        "/api/v1/mistakes",
+        response_model=MistakeListResponse,
+        tags=["mistakes"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def list_mistakes(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -1019,6 +1154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response_model=FeedbackResponse,
         status_code=status.HTTP_201_CREATED,
         tags=["feedback"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def submit_feedback(
         payload: FeedbackCreateRequest,
@@ -1039,6 +1175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/knowledge/chunks",
         response_model=KnowledgeChunkListResponse,
         tags=["knowledge"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def list_knowledge_chunks(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -1113,6 +1250,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             mentor_provider=mentor_provider,
             embedding_provider=embedding_provider,
             rate_limiter=llm_limiter,
+            ai_user_locks=ai_user_locks,
         )
 
     @app.post(
@@ -1220,6 +1358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/mentor/sessions",
         response_model=MentorSessionListResponse,
         tags=["mentor"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def list_mentor_sessions(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -1244,6 +1383,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/mentor/sessions/{session_id}",
         response_model=MentorSessionDetailResponse,
         tags=["mentor"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def get_mentor_session_detail(
         session_id: UUID,
@@ -1275,6 +1415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/mentor/sessions/{session_id}",
         response_model=MentorSessionResponse,
         tags=["mentor"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def update_mentor_session(
         session_id: UUID,
@@ -1299,6 +1440,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/mentor/sessions/{session_id}",
         status_code=status.HTTP_204_NO_CONTENT,
         tags=["mentor"],
+        dependencies=[Depends(enforce_read_limit)],
     )
     async def delete_mentor_session(
         session_id: UUID,
@@ -1316,7 +1458,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Sprint 6 — Interview Readiness, Extension Pairing, Export & Account Deletion
     # -----------------------------------------------------------------------
 
-    @app.get("/api/v1/readiness", response_model=ReadinessOverviewResponse, tags=["readiness"])
+    @app.get(
+        "/api/v1/readiness",
+        response_model=ReadinessOverviewResponse,
+        tags=["readiness"],
+        dependencies=[Depends(enforce_read_limit)],
+    )
     async def get_readiness(
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -1435,9 +1582,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> ExtensionPairingClaimResponse:
-        client_host = request.client.host if request.client else "unknown"
+        client_host = extract_client_ip(request)
         bucket_id = uuid.uuid5(uuid.NAMESPACE_DNS, f"pairing:{client_host}")
-        pairing_limiter.check_and_record(bucket_id)
+        pairing_claim_limiter.check_and_record(bucket_id)
         code_id_hash = hashlib.sha256(payload.code_id.strip().encode("utf-8")).hexdigest()
         claimed = await store.claim_extension_pairing_code(code_id_hash=code_id_hash)
         if claimed is None:

@@ -47,22 +47,73 @@ import {
 type WorkspaceTab = "hint" | "analyse" | "explain";
 type AuthMode = "pairing" | "password";
 
+function renderInlineText(text: string) {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code key={idx} className="sp-inline-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 function renderConciseHint(hint: string) {
   const lines = hint
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  const bulletLines = lines.filter((line) => /^[-*•]\s+/.test(line));
-  if (bulletLines.length > 0 && bulletLines.length === lines.length) {
-    return (
-      <ul className="sp-hint-list">
-        {bulletLines.map((line, idx) => (
-          <li key={`${idx}-${line.slice(0, 24)}`}>{line.replace(/^[-*•]\s+/, "")}</li>
-        ))}
-      </ul>
-    );
-  }
-  return <p style={{ margin: 0 }}>{hint}</p>;
+  const nodes: React.ReactNode[] = [];
+  let listItems: string[] = [];
+  let listOrdered = false;
+
+  const flushList = (keySuffix: number) => {
+    if (listItems.length === 0) return;
+    if (listOrdered) {
+      nodes.push(
+        <ol key={`ol-${keySuffix}`} className="sp-hint-list">
+          {listItems.map((item, idx) => (
+            <li key={`${idx}-${item.slice(0, 24)}`}>{renderInlineText(item)}</li>
+          ))}
+        </ol>,
+      );
+    } else {
+      nodes.push(
+        <ul key={`ul-${keySuffix}`} className="sp-hint-list">
+          {listItems.map((item, idx) => (
+            <li key={`${idx}-${item.slice(0, 24)}`}>{renderInlineText(item)}</li>
+          ))}
+        </ul>,
+      );
+    }
+    listItems = [];
+  };
+
+  lines.forEach((line, idx) => {
+    const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+    const orderedMatch = line.match(/^\d+[.)]\s+(.*)$/);
+    if (bulletMatch) {
+      if (listItems.length > 0 && listOrdered) flushList(idx);
+      listOrdered = false;
+      listItems.push(bulletMatch[1]);
+    } else if (orderedMatch) {
+      if (listItems.length > 0 && !listOrdered) flushList(idx);
+      listOrdered = true;
+      listItems.push(orderedMatch[1]);
+    } else {
+      flushList(idx);
+      nodes.push(<p key={`p-${idx}`}>{renderInlineText(line)}</p>);
+    }
+  });
+  flushList(lines.length);
+
+  return <div className="sp-hint-body">{nodes}</div>;
 }
 
 async function fetchActiveTabMeta(): Promise<PageMetaResult> {
@@ -556,11 +607,30 @@ export function App() {
           <Code size={18} weight="bold" aria-hidden="true" />
           <span>Trackwise</span>
         </div>
-        <div className="sp-row">
+        <div className="sp-row" style={{ gap: "6px" }}>
+          {session ? (
+            <button
+              type="button"
+              disabled={syncBusy || !pageMeta.supported}
+              onClick={handleSyncLatestSubmission}
+              className="sp-btn sp-btn-secondary"
+              style={{ padding: "6px 9px", fontSize: "12px" }}
+              title="Sync latest LeetCode submission"
+              aria-label="Sync latest LeetCode submission"
+            >
+              <ArrowClockwise
+                size={14}
+                className={syncBusy ? "sp-spin" : undefined}
+                aria-hidden="true"
+              />
+              <span>{syncBusy ? "Syncing..." : "Sync"}</span>
+            </button>
+          ) : null}
           <button
             type="button"
-            className="sp-btn sp-btn-secondary"
+            className="sp-btn sp-btn-secondary sp-icon-btn"
             aria-label="Extension settings"
+            title="Settings"
             onClick={() => setShowSettings((prev) => !prev)}
           >
             <GearSix size={15} aria-hidden="true" />
@@ -568,8 +638,9 @@ export function App() {
           {session ? (
             <button
               type="button"
-              className="sp-btn sp-btn-secondary"
+              className="sp-btn sp-btn-secondary sp-icon-btn"
               aria-label="Sign out"
+              title="Sign out"
               onClick={handleSignOut}
             >
               <SignOut size={15} aria-hidden="true" />
@@ -580,50 +651,63 @@ export function App() {
 
       {showSettings ? (
         <form onSubmit={handleSaveConfig} className="sp-card">
-          <strong>Connection settings</strong>
-          <div>
-            <label htmlFor="cfg-api" className="sp-label">
-              Backend API URL
-            </label>
-            <input
-              id="cfg-api"
-              className="sp-input sp-mono"
-              value={config.apiBaseUrl}
-              onChange={(e) => setConfig({ ...config, apiBaseUrl: e.target.value })}
-            />
+          <div className="sp-row">
+            <strong>Settings</strong>
+            <span className="sp-badge sp-badge-ok">Trackwise Cloud</span>
           </div>
-          <div>
-            <label htmlFor="cfg-sb-url" className="sp-label">
-              Supabase URL (for email/password sign-in)
-            </label>
-            <input
-              id="cfg-sb-url"
-              className="sp-input sp-mono"
-              value={config.supabaseUrl}
-              onChange={(e) => setConfig({ ...config, supabaseUrl: e.target.value })}
-            />
-          </div>
-          <div>
-            <label htmlFor="cfg-sb-key" className="sp-label">
-              Supabase Publishable Key
-            </label>
-            <input
-              id="cfg-sb-key"
-              className="sp-input sp-mono"
-              value={config.supabasePublishableKey}
-              onChange={(e) => setConfig({ ...config, supabasePublishableKey: e.target.value })}
-            />
-          </div>
-          <p className="sp-muted sp-mono">Extension ID: {extId}</p>
-          <button type="submit" className="sp-btn sp-btn-primary">
-            Save configuration
-          </button>
+          <p className="sp-muted" style={{ margin: 0 }}>
+            Pre-configured and ready to use. No setup is required for normal accounts.
+          </p>
+          <details className="sp-details">
+            <summary>Advanced (self-hosted)</summary>
+            <div className="sp-details-body">
+              <div>
+                <label htmlFor="cfg-api" className="sp-label">
+                  Backend API URL
+                </label>
+                <input
+                  id="cfg-api"
+                  className="sp-input sp-mono"
+                  value={config.apiBaseUrl}
+                  onChange={(e) => setConfig({ ...config, apiBaseUrl: e.target.value })}
+                />
+              </div>
+              <div>
+                <label htmlFor="cfg-sb-url" className="sp-label">
+                  Supabase URL (optional override)
+                </label>
+                <input
+                  id="cfg-sb-url"
+                  className="sp-input sp-mono"
+                  value={config.supabaseUrl}
+                  onChange={(e) => setConfig({ ...config, supabaseUrl: e.target.value })}
+                />
+              </div>
+              <div>
+                <label htmlFor="cfg-sb-key" className="sp-label">
+                  Supabase Publishable Key
+                </label>
+                <input
+                  id="cfg-sb-key"
+                  className="sp-input sp-mono"
+                  value={config.supabasePublishableKey}
+                  onChange={(e) => setConfig({ ...config, supabasePublishableKey: e.target.value })}
+                />
+              </div>
+              <p className="sp-muted sp-mono" style={{ margin: 0 }}>
+                Extension ID: {extId}
+              </p>
+              <button type="submit" className="sp-btn sp-btn-primary">
+                Save configuration
+              </button>
+            </div>
+          </details>
         </form>
       ) : null}
 
       {!session ? (
         <section className="sp-card" aria-label="Authentication">
-          <div className="sp-tabs" role="tablist">
+          <div className="sp-tabs sp-tabs-2" role="tablist">
             <button
               type="button"
               role="tab"
@@ -642,9 +726,6 @@ export function App() {
             >
               Email &amp; Password
             </button>
-            <span className="sp-tab" aria-hidden="true">
-              MV3 Zero-Secret
-            </span>
           </div>
 
           <form onSubmit={handleSignInSubmit} className="sp-card" style={{ border: 0, padding: 0 }}>
@@ -710,17 +791,20 @@ export function App() {
         <>
           <section className="sp-card" aria-label="Detected problem">
             <div className="sp-row">
-              <div>
-                <strong>{pageMeta.title ?? "No active LeetCode problem"}</strong>
-                <div className="sp-muted sp-mono">
-                  {pageMeta.slug ? `slug: ${pageMeta.slug}` : "Enter slug manually if needed"}
-                </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <strong className="sp-problem-title">
+                  {pageMeta.title ?? "No active LeetCode problem"}
+                </strong>
+                {!pageMeta.slug ? (
+                  <div className="sp-muted">Enter a problem slug below to get started</div>
+                ) : null}
               </div>
               <button
                 type="button"
                 onClick={refreshActiveTab}
-                className="sp-btn sp-btn-secondary"
+                className="sp-btn sp-btn-secondary sp-icon-btn"
                 aria-label="Refresh active tab"
+                title="Refresh active tab"
               >
                 <ArrowClockwise size={14} aria-hidden="true" />
               </button>
@@ -740,17 +824,16 @@ export function App() {
               style={{ borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "12px" }}
             >
               <div style={{ minWidth: 0, flex: 1 }}>
-                <strong>Submission sync: </strong>
                 <span className="sp-muted">
                   {syncState.status === "syncing"
-                    ? "Saving..."
+                    ? "Saving submission..."
                     : syncState.lastSynced
-                      ? `${syncState.lastSynced.outcome} (${syncState.lastSynced.language})${syncState.status === "duplicate" ? " · already saved" : ""}`
+                      ? `Last: ${syncState.lastSynced.outcome} (${syncState.lastSynced.language})${syncState.status === "duplicate" ? " · saved" : ""}`
                       : "Waiting for LeetCode Submit"}
                 </span>
                 {syncState.pendingCount > 0 ? (
                   <div className="sp-muted">
-                    {syncState.pendingCount} submission(s) waiting to retry
+                    {syncState.pendingCount} waiting to retry
                   </div>
                 ) : null}
                 {syncState.error ? (
@@ -766,6 +849,7 @@ export function App() {
                     disabled={syncBusy}
                     onClick={handleRetryPendingSync}
                     className="sp-btn sp-btn-secondary"
+                    style={{ padding: "5px 8px", fontSize: "11.5px" }}
                   >
                     Retry
                   </button>
@@ -773,17 +857,9 @@ export function App() {
                 <button
                   type="button"
                   disabled={syncBusy || !pageMeta.supported}
-                  onClick={handleSyncLatestSubmission}
-                  className="sp-btn sp-btn-secondary"
-                  title="Fetch latest verdict from the open LeetCode problem tab"
-                >
-                  {syncBusy ? "Syncing..." : "Sync latest"}
-                </button>
-                <button
-                  type="button"
-                  disabled={syncBusy || !pageMeta.supported}
                   onClick={handleSync30Days}
                   className="sp-btn sp-btn-secondary"
+                  style={{ padding: "5px 8px", fontSize: "11.5px" }}
                   title="Import past 30 days of submissions from your signed-in LeetCode tab"
                 >
                   Sync 30d
@@ -909,15 +985,20 @@ export function App() {
               </div>
 
               {hintTurn ? (
-                <div aria-live="polite" className="sp-card">
-                  <div className="sp-row">
-                    <strong>{hintTurn.summary}</strong>
-                    <span className="sp-mono">L{hintTurn.hint_level}</span>
+                <div aria-live="polite" className="sp-hint-card">
+                  <div className="sp-hint-header">
+                    <strong style={{ fontSize: "13.5px", lineHeight: 1.35 }}>
+                      {hintTurn.summary}
+                    </strong>
+                    <span className="sp-badge sp-badge-accent sp-mono">
+                      Hint {hintTurn.hint_level} / {hintTurn.max_hint_level}
+                    </span>
                   </div>
                   {renderConciseHint(hintTurn.hint)}
-                  <p className="sp-muted" style={{ margin: 0 }}>
-                    Next check: {hintTurn.next_step_question}
-                  </p>
+                  <div className="sp-next-check">
+                    <span className="sp-next-check-label">Next check</span>
+                    <span>{renderInlineText(hintTurn.next_step_question)}</span>
+                  </div>
                   {hintTurn.evidence.length > 0 ? (
                     <details className="sp-details">
                       <summary>Supporting evidence ({hintTurn.evidence.length})</summary>
@@ -933,7 +1014,7 @@ export function App() {
                   ) : null}
                   {hintTurn.uncertainties.length > 0 ? (
                     <div className="sp-banner sp-banner-warn">
-                      Uncertainty: {hintTurn.uncertainties[0]}
+                      <strong>Uncertainty:</strong> {hintTurn.uncertainties[0]}
                     </div>
                   ) : null}
                 </div>
@@ -989,23 +1070,36 @@ export function App() {
               </button>
 
               {analysisResult ? (
-                <div aria-live="polite" className="sp-card">
-                  <div className="sp-row sp-mono">
-                    <span>{analysisResult.parse_status}</span>
-                    <span>
+                <div aria-live="polite" className="sp-hint-card">
+                  <div className="sp-hint-header">
+                    <span className="sp-badge sp-badge-ok">{analysisResult.parse_status}</span>
+                    <span className="sp-muted sp-mono">
                       {analysisResult.line_count} lines · loop depth{" "}
                       {analysisResult.features.max_loop_depth}
                     </span>
                   </div>
                   {analysisResult.findings.length === 0 ? (
-                    <p className="sp-muted">No deterministic risk patterns flagged.</p>
+                    <p className="sp-muted" style={{ margin: 0 }}>
+                      No deterministic risk patterns flagged.
+                    </p>
                   ) : (
                     analysisResult.findings.map((f) => (
-                      <div key={f.finding_key} className="sp-card">
-                        <strong className="sp-mono">{f.pattern_code}</strong>
-                        <div>Observed: {f.observed_evidence}</div>
-                        <div className="sp-muted">Risk: {f.inferred_risk}</div>
-                        <div className="sp-muted">Uncertainty: {f.uncertainty_note}</div>
+                      <div key={f.finding_key} className="sp-finding-card">
+                        <strong className="sp-mono" style={{ color: "var(--warn)" }}>
+                          {f.pattern_code}
+                        </strong>
+                        <div className="sp-finding-row">
+                          <span className="sp-finding-key">Observed</span>
+                          <span>{f.observed_evidence}</span>
+                        </div>
+                        <div className="sp-finding-row">
+                          <span className="sp-finding-key">Risk</span>
+                          <span className="sp-muted">{f.inferred_risk}</span>
+                        </div>
+                        <div className="sp-finding-row">
+                          <span className="sp-finding-key">Note</span>
+                          <span className="sp-muted">{f.uncertainty_note}</span>
+                        </div>
                       </div>
                     ))
                   )}
@@ -1083,20 +1177,37 @@ export function App() {
               </button>
 
               {readinessResult ? (
-                <div aria-live="polite" className="sp-card">
-                  <div className="sp-mono">
-                    Ready {readinessResult.ready_count} · Developing{" "}
-                    {readinessResult.developing_count} · Needs work{" "}
-                    {readinessResult.needs_work_count}
+                <div aria-live="polite" className="sp-hint-card">
+                  <div className="sp-summary-pills">
+                    <span className="sp-badge sp-badge-ok">
+                      Ready {readinessResult.ready_count}
+                    </span>
+                    <span className="sp-badge sp-badge-warn">
+                      Developing {readinessResult.developing_count}
+                    </span>
+                    <span className="sp-badge sp-badge-err">
+                      Needs work {readinessResult.needs_work_count}
+                    </span>
                   </div>
                   {readinessResult.dimensions
                     .filter((d) => d.status !== "insufficient_evidence")
                     .slice(0, 4)
                     .map((d) => (
-                      <div key={d.dimension} style={{ borderTop: "1px solid var(--border)", paddingTop: "6px" }}>
-                        <strong>
-                          {d.label} ({d.status})
-                        </strong>
+                      <div key={d.dimension} className="sp-dim-item">
+                        <div className="sp-row">
+                          <strong>{d.label}</strong>
+                          <span
+                            className={`sp-badge ${
+                              d.status === "ready"
+                                ? "sp-badge-ok"
+                                : d.status === "developing"
+                                  ? "sp-badge-warn"
+                                  : "sp-badge-err"
+                            }`}
+                          >
+                            {d.status.replace(/_/g, " ")}
+                          </span>
+                        </div>
                         <div className="sp-muted">{d.recommended_next_action}</div>
                       </div>
                     ))}

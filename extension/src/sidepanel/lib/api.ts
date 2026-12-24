@@ -21,7 +21,7 @@ async function apiRequest<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 16_000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 60_000);
   try {
     const resp = await fetch(`${apiBaseUrl}${path}`, {
       ...init,
@@ -51,7 +51,7 @@ async function apiRequest<T>(
     return (await resp.json()) as T;
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ExtensionApiError(408, "Request timed out. Check backend connection and retry.");
+      throw new ExtensionApiError(408, "Request timed out (backend may be waking up). Please retry in a moment.");
     }
     if (err instanceof TypeError) {
       throw new ExtensionApiError(

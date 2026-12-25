@@ -31,8 +31,6 @@ flowchart LR
 | `production-e2e.yml` | Daily (`04:00 UTC`), manual | Authenticated Playwright journey against dedicated test account; traces disabled on remote `E2E_BASE_URL`, HTML report retained `3` days | `contents: read` |
 | `performance.yml` | Manual (`workflow_dispatch`) | SHA-pinned `grafana/setup-k6-action` running `tests/k6/health_and_read.js` and optional `tests/k6/rate_limit_check.js` | `contents: read` |
 
-Dependency updates are scheduled weekly via `.github/dependabot.yml` (`npm` for `frontend/` and `extension/`, `uv` for `backend/`, and `github-actions`).
-
 ---
 
 ## 3. Hosting & Deployment Targets

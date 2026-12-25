@@ -136,10 +136,16 @@ export async function claimPairingCode(
     detail?: unknown;
   };
   if (!claimResp.ok || !claimData.encrypted_session || !claimData.iv) {
-    const fallback =
-      claimResp.status === 503
-        ? "Pairing service is temporarily unavailable on the backend. Try Email & Password."
-        : "Pairing code is invalid, expired, or already used.";
+    let fallback = "Pairing code is invalid, expired, or already used.";
+    if (claimResp.status === 502 || claimResp.status === 503 || claimResp.status === 504) {
+      fallback =
+        "Backend is waking up or temporarily unavailable. Wait a moment and retry (or try Email & Password).";
+    } else if (claimResp.status === 429) {
+      fallback = "Too many pairing attempts. Wait a minute and try again.";
+    } else if (claimResp.status === 400 || claimResp.status >= 500) {
+      fallback =
+        "Pairing service encountered a server error. Please retry later or try Email & Password.";
+    }
     throw new Error(extractFastApiErrorDetail(claimData, fallback));
   }
 
@@ -202,8 +208,12 @@ export async function getValidAccessToken(config: ExtensionConfig): Promise<stri
       body: JSON.stringify({ refresh_token: session.refreshToken }),
     });
     if (!resp.ok) {
-      await saveStoredSession(null);
-      return null;
+      // Only clear stored session on explicit auth rejection; keep it across transient 5xx/429.
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+        await saveStoredSession(null);
+        return null;
+      }
+      return session.accessToken;
     }
     const body = (await resp.json()) as {
       access_token?: string;

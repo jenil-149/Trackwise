@@ -827,6 +827,63 @@ describe("Trackwise Chrome MV3 Extension", () => {
       /decrypt pairing code/i,
     );
 
+    // 502 HTML, 429, and 400 map to distinct user-facing messages instead of "invalid/expired"
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new Error("not json");
+      },
+    } as unknown as Response);
+    await expect(claimPairingCode(cfg, `${"a".repeat(32)}.key`)).rejects.toThrow(
+      /waking up or temporarily unavailable/i,
+    );
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      json: async () => ({}),
+    } as Response);
+    await expect(claimPairingCode(cfg, `${"a".repeat(32)}.key`)).rejects.toThrow(
+      /too many pairing attempts/i,
+    );
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({}),
+    } as Response);
+    await expect(claimPairingCode(cfg, `${"a".repeat(32)}.key`)).rejects.toThrow(/server error/i);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 404,
+      json: async () => ({}),
+    } as Response);
+    await expect(claimPairingCode(cfg, `${"a".repeat(32)}.key`)).rejects.toThrow(
+      /invalid, expired, or already used/i,
+    );
+
+    // Transient 503 during token refresh must NOT wipe stored session
+    memStore[SESSION_KEY] = {
+      accessToken: "stale-but-kept",
+      refreshToken: "ref-token",
+      email: "dev@example.com",
+      expiresAt: Math.floor(Date.now() / 1000) - 10,
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      json: async () => ({}),
+    } as Response);
+    const keptToken = await getValidAccessToken({
+      apiBaseUrl: "https://api.trackwise.dev",
+      supabaseUrl: "https://example.supabase.co",
+      supabasePublishableKey: "sb_publishable_test",
+    });
+    expect(keptToken).toBe("stale-but-kept");
+    expect(memStore[SESSION_KEY]).toBeDefined();
+
     // Settings UI must NOT render editable Supabase URL or key inputs
     render(<App />);
     await waitFor(() => {

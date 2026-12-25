@@ -107,7 +107,9 @@ class HybridRetrievalResult:
     retrieval_latency_ms: int | None = None
 
 
-def build_optional_embedding_provider(settings: Settings) -> EmbeddingProvider | None:
+def build_optional_embedding_provider(
+    settings: Settings, *, client: Any | None = None
+) -> EmbeddingProvider | None:
     """Return GeminiEmbeddingProvider when configured and SDK-available, else None."""
     if not is_embedding_configured(settings) or not is_gemini_sdk_available():
         return None
@@ -118,6 +120,7 @@ def build_optional_embedding_provider(settings: Settings) -> EmbeddingProvider |
         dimension=settings.embedding_dimension,
         timeout_seconds=settings.embedding_timeout_seconds,
         max_retries=settings.embedding_max_retries,
+        client=client,
     )
 
 

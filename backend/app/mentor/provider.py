@@ -155,7 +155,9 @@ class GeminiMentorProvider:
         )
 
 
-def build_optional_mentor_provider(settings: Settings) -> MentorProvider | None:
+def build_optional_mentor_provider(
+    settings: Settings, *, client: Any | None = None
+) -> MentorProvider | None:
     """Return GeminiMentorProvider when LLM is configured and SDK installed, else None."""
     if not is_llm_configured(settings) or not is_gemini_sdk_available():
         return None
@@ -164,4 +166,5 @@ def build_optional_mentor_provider(settings: Settings) -> MentorProvider | None:
         model_version=settings.gemini_model,
         timeout_seconds=settings.mentor_timeout_seconds,
         max_output_tokens=settings.llm_max_output_tokens,
+        client=client,
     )

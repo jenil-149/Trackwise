@@ -294,15 +294,17 @@ def test_supabase_pairing_handles_db_errors_and_migration_wipe_constraint() -> N
     import pytest
     from fastapi import HTTPException
 
-    sql_path = (
-        Path(__file__).resolve().parents[2]
-        / "supabase"
-        / "migrations"
-        / "0010_readiness_and_exports.sql"
+    migrations_dir = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+    sql_0010 = (migrations_dir / "0010_readiness_and_exports.sql").read_text(encoding="utf-8")
+    sql_0012 = (migrations_dir / "0012_fix_extension_pairing_constraints.sql").read_text(
+        encoding="utf-8"
     )
-    sql_text = sql_path.read_text(encoding="utf-8")
     # Regression guard for pairing 400 fix: consumed rows with wiped iv='' must satisfy CHECK.
-    assert "consumed_at IS NOT NULL OR char_length(iv) BETWEEN 1 AND 128" in sql_text
+    assert "consumed_at IS NOT NULL OR char_length(iv) BETWEEN 1 AND 128" in sql_0010
+    assert "DROP CONSTRAINT IF EXISTS extension_pairing_codes_iv_check" in sql_0012
+    assert "consumed_at IS NOT NULL OR char_length(iv) BETWEEN 1 AND 128" in sql_0012
+    assert "DROP CONSTRAINT IF EXISTS extension_pairing_codes_encrypted_session_check" in sql_0012
+    assert "BETWEEN 1 AND 16384" in sql_0012
 
     def _bad_400_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -319,7 +321,7 @@ def test_supabase_pairing_handles_db_errors_and_migration_wipe_constraint() -> N
     sb_store = SupabaseStore(cfg, transport=httpx.MockTransport(_bad_400_handler))
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(sb_store.claim_extension_pairing_code(code_id_hash="a" * 64))
-    assert exc_info.value.status_code == 502
+    assert exc_info.value.status_code == 400
     assert "Database request failed (400)" in str(exc_info.value.detail)
     assert "23514" not in str(exc_info.value.detail)
 
@@ -334,3 +336,29 @@ def test_supabase_pairing_handles_db_errors_and_migration_wipe_constraint() -> N
     with pytest.raises(HTTPException) as no_sr_exc:
         asyncio.run(no_sr_store.claim_extension_pairing_code(code_id_hash="a" * 64))
     assert no_sr_exc.value.status_code == 503
+
+
+async def test_concurrent_pairing_redemption_succeeds_exactly_once() -> None:
+    import asyncio
+
+    store = InMemoryStore()
+    user_a = AuthenticatedUser(user_id=USER_A_ID, access_token=make_token(USER_A_ID))
+    code_hash = hashlib.sha256(b"concurrent-pair-code-1234567890").hexdigest()
+    await store.create_extension_pairing_code(
+        user_a,
+        code_id_hash=code_hash,
+        encrypted_session="cipher-once",
+        iv="iv-once-12bytes",
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+
+    results = await asyncio.gather(
+        store.claim_extension_pairing_code(code_id_hash=code_hash),
+        store.claim_extension_pairing_code(code_id_hash=code_hash),
+        store.claim_extension_pairing_code(code_id_hash=code_hash),
+    )
+    claimed = [item for item in results if item is not None]
+    assert len(claimed) == 1
+    assert claimed[0].encrypted_session == "cipher-once"
+    assert store.extension_pairing_codes[code_hash]["encrypted_session"] == ""
+    assert store.extension_pairing_codes[code_hash]["iv"] == ""

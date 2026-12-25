@@ -33,7 +33,10 @@ async function apiRequest<T>(
       },
     });
     if (!resp.ok) {
-      let detail = `Request failed (${resp.status})`;
+      let detail =
+        resp.status === 502 || resp.status === 503 || resp.status === 504
+          ? "Backend is waking up or temporarily unavailable. Please retry in a moment."
+          : `Request failed (${resp.status})`;
       try {
         const errBody = (await resp.json()) as {
           detail?: string | { message?: string };

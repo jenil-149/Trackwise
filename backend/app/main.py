@@ -3,7 +3,11 @@
 import asyncio
 import contextvars
 import hashlib
+import json
 import logging
+import os
+import threading
+import time as monotonic_time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,7 +32,13 @@ from app.analysis.providers.base import LLMProvider
 from app.analysis.providers.llm_gemini import is_gemini_sdk_available
 from app.analysis.types import MistakeStatus
 from app.auth import AuthenticatedUser, get_current_user
-from app.config import Settings, get_settings, is_embedding_configured, is_llm_configured
+from app.config import (
+    Settings,
+    get_settings,
+    is_configured,
+    is_embedding_configured,
+    is_llm_configured,
+)
 from app.ingestion import ingest_json_batch, ingest_manual_submission, run_provider_sync
 from app.learning.backfill import enrich_problems_with_curated_tags
 from app.learning.orchestrator import (
@@ -127,7 +137,80 @@ class _CorrelationIdFilter(logging.Filter):
         return True
 
 
-logger.addFilter(_CorrelationIdFilter())
+class _StructuredJsonFormatter(logging.Formatter):
+    """Single-line JSON log formatter without leaking request bodies or credentials."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, Any] = {
+            "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "correlation_id": getattr(record, "correlation_id", "-"),
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exc_type"] = record.exc_info[0].__name__ if record.exc_info[0] else "Exception"
+        return json.dumps(payload, separators=(",", ":"))
+
+
+def _configure_logging(level_name: str) -> None:
+    level = getattr(logging, level_name.strip().upper(), logging.INFO)
+    tw_logger = logging.getLogger("trackwise")
+    tw_logger.setLevel(level)
+    if not tw_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(_StructuredJsonFormatter())
+        handler.addFilter(_CorrelationIdFilter())
+        tw_logger.addHandler(handler)
+        tw_logger.propagate = False
+
+
+def _read_process_rss_mb() -> float | None:
+    try:
+        with open("/proc/self/status", encoding="utf-8") as status_file:
+            for line in status_file:
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024, 1)
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+_gemini_client_lock = threading.Lock()
+
+
+def _get_shared_gemini_client(request: Request | None, api_key: str) -> Any | None:
+    """Lazily create and reuse one google-genai Client per FastAPI app instance."""
+    if request is None:
+        return None
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    state = request.app.state
+    with _gemini_client_lock:
+        existing = getattr(state, "gemini_client", None)
+        if existing is not None and getattr(state, "gemini_client_key_hash", None) == key_hash:
+            return existing
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        state.gemini_client = client
+        state.gemini_client_key_hash = key_hash
+        return client
+
+
+async def _close_gemini_client(client: Any | None) -> None:
+    if client is None:
+        return
+    try:
+        aio = getattr(client, "aio", None)
+        if aio is not None and callable(getattr(aio, "aclose", None)):
+            await aio.aclose()
+    except Exception as exc:
+        logger.warning("gemini_aio_aclose_failed error=%s", type(exc).__name__)
+    try:
+        if callable(getattr(client, "close", None)):
+            client.close()
+    except Exception as exc:
+        logger.warning("gemini_close_failed error=%s", type(exc).__name__)
 
 
 _REDACTED_FIELDS = frozenset({"source_code", "code_id", "code_id_hash", "encrypted_session", "iv"})
@@ -312,6 +395,18 @@ def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider 
     )
 
 
+def _attach_shared_gemini_client(provider: Any, request: Request, settings: Settings) -> Any:
+    """Attach the app-scoped lazy google-genai client to a Gemini provider if unset."""
+    if (
+        provider is not None
+        and getattr(provider, "_client", None) is None
+        and hasattr(provider, "_client")
+        and is_configured(settings.gemini_api_key)
+    ):
+        provider._client = _get_shared_gemini_client(request, settings.gemini_api_key)
+    return provider
+
+
 def _build_embedding_provider(settings: Settings) -> EmbeddingProvider:
     if not is_embedding_configured(settings):
         raise HTTPException(
@@ -343,36 +438,72 @@ def _build_embedding_provider(settings: Settings) -> EmbeddingProvider:
 
 
 def get_mentor_provider(
+    request: Request,
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> MentorProvider | None:
-    return build_optional_mentor_provider(settings)
+    if not is_llm_configured(settings) or not is_gemini_sdk_available():
+        return None
+    return build_optional_mentor_provider(
+        settings, client=_get_shared_gemini_client(request, settings.gemini_api_key)
+    )
 
 
 def get_mentor_embedding_provider(
+    request: Request,
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> EmbeddingProvider | None:
-    return build_optional_embedding_provider(settings)
+    if not is_embedding_configured(settings) or not is_gemini_sdk_available():
+        return None
+    return build_optional_embedding_provider(
+        settings, client=_get_shared_gemini_client(request, settings.gemini_api_key)
+    )
 
 
 @asynccontextmanager
 async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    cfg: Settings = getattr(app.state, "settings", None) or get_settings()
+    app.state.gemini_client = None
+    app.state.gemini_client_key_hash = None
+    app.state.ready_check_cache = None
     async with httpx.AsyncClient(
-        timeout=10.0,
-        limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+        timeout=httpx.Timeout(connect=3.0, read=10.0, write=10.0, pool=3.0),
+        limits=httpx.Limits(
+            max_connections=50,
+            max_keepalive_connections=20,
+            keepalive_expiry=30.0,
+        ),
     ) as client:
         app.state.http_client = client
-        yield
+        logger.info(
+            "backend_startup env=%s pid=%s rss_mb=%s supabase=%s service_role=%s gemini=%s",
+            cfg.backend_env,
+            os.getpid(),
+            _read_process_rss_mb(),
+            is_configured(cfg.supabase_url) and is_configured(cfg.supabase_publishable_key),
+            is_configured(cfg.supabase_service_role_key),
+            is_llm_configured(cfg),
+        )
+        try:
+            yield
+        finally:
+            gemini_client = getattr(app.state, "gemini_client", None)
+            app.state.gemini_client = None
+            app.state.gemini_client_key_hash = None
+            await _close_gemini_client(gemini_client)
+            logger.info("backend_shutdown pid=%s rss_mb=%s", os.getpid(), _read_process_rss_mb())
     app.state.http_client = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
+    _configure_logging(cfg.log_level)
     app = FastAPI(
         title="Trackwise API",
         version="0.1.0",
         description="Adaptive coding intelligence and interview-readiness backend.",
         lifespan=_app_lifespan,
     )
+    app.state.settings = cfg
 
     cors_regex = cfg.allowed_origin_regex.strip() or None
     app.add_middleware(
@@ -461,9 +592,72 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"detail": jsonable_encoder(sanitized_errors)},
         )
 
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.error(
+            "unhandled_exception method=%s path=%s error=%s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error."},
+        )
+
     @app.get("/health", tags=["system"])
-    async def health() -> dict[str, str]:
+    @app.get("/health/live", tags=["system"])
+    async def health_live() -> dict[str, str]:
         return {"status": "ok", "service": "trackwise-backend", "version": "0.1.0"}
+
+    @app.get("/health/ready", tags=["system"])
+    async def health_ready(
+        request: Request,
+        settings: Annotated[Settings, Depends(get_settings)],
+        deep: bool = Query(default=False),
+    ) -> JSONResponse:
+        checks: dict[str, str] = {
+            "http_client": (
+                "ok" if getattr(request.app.state, "http_client", None) is not None else "missing"
+            ),
+            "supabase_config": (
+                "ok"
+                if is_configured(settings.supabase_url)
+                and is_configured(settings.supabase_publishable_key)
+                else "missing"
+            ),
+        }
+        ready = all(v == "ok" for v in checks.values())
+        if deep and ready:
+            now_mono = monotonic_time.monotonic()
+            cached = getattr(request.app.state, "ready_check_cache", None)
+            if cached is not None and (now_mono - cached[0]) < 30.0:
+                checks["supabase_reachable"] = cached[1]
+            else:
+                http_client: httpx.AsyncClient = request.app.state.http_client
+                probe_url = f"{settings.supabase_url.rstrip('/')}/rest/v1/"
+                try:
+                    probe = await http_client.get(
+                        probe_url,
+                        headers={"apikey": settings.supabase_publishable_key},
+                        timeout=2.0,
+                    )
+                    reachable = "ok" if probe.status_code < 500 else f"error_{probe.status_code}"
+                except httpx.HTTPError as exc:
+                    logger.warning("readiness_probe_failed error=%s", type(exc).__name__)
+                    reachable = "unreachable"
+                request.app.state.ready_check_cache = (now_mono, reachable)
+                checks["supabase_reachable"] = reachable
+            ready = ready and checks["supabase_reachable"] == "ok"
+        return JSONResponse(
+            status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "ready" if ready else "not_ready",
+                "service": "trackwise-backend",
+                "version": "0.1.0",
+                "checks": checks,
+            },
+        )
 
     @app.get(
         "/api/v1/me/profile",
@@ -702,6 +896,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def analyse_submission(
         submission_id: UUID,
         payload: AnalyseSubmissionRequest,
+        request: Request,
         background_tasks: BackgroundTasks,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
@@ -717,7 +912,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         analysis_id = uuid.uuid4()
         optional_embedder = (
-            _build_embedding_provider(cfg)
+            _attach_shared_gemini_client(_build_embedding_provider(cfg), request, cfg)
             if (
                 cfg.backend_env != "test"
                 and is_embedding_configured(cfg)
@@ -755,6 +950,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def analyse_submission_llm(
         submission_id: UUID,
         payload: AnalyseLlmRequest,
+        request: Request,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
         provider: Annotated[LLMProvider | None, Depends(get_llm_provider)],
@@ -765,6 +961,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Optional external LLM qualitative feedback is disabled or unconfigured.",
             )
+        _attach_shared_gemini_client(provider, request, settings)
 
         submission = await store.get_submission(user, submission_id)
         analysis = await store.get_analysis(user, payload.analysis_id)
@@ -1208,13 +1405,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def index_knowledge(
         payload: KnowledgeIndexRequest,
+        request: Request,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> KnowledgeIndexResponse:
         embedding_limiter.check_and_record(user.user_id)
         if payload.submission_id is not None:
             await store.get_submission(user, payload.submission_id)
-        provider = _build_embedding_provider(cfg)
+        provider = _attach_shared_gemini_client(_build_embedding_provider(cfg), request, cfg)
         summary = await index_user_knowledge(
             store=store,
             provider=provider,

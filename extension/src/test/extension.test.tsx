@@ -25,7 +25,15 @@ import {
 } from "../shared/problem";
 import { MONACO_BRIDGE_CHANNEL } from "../shared/types";
 import { App } from "../sidepanel/App";
-import { claimPairingCode } from "../sidepanel/lib/auth";
+import { claimPairingCode, getValidAccessToken, signOutExtension } from "../sidepanel/lib/auth";
+import {
+  HINT_STATE_KEY,
+  loadExtensionConfig,
+  PENDING_QUEUE_KEY,
+  SESSION_KEY,
+  SYNC_STATE_KEY,
+  SYNCED_IDS_KEY,
+} from "../sidepanel/lib/storage";
 
 function resetEditorDomAndGlobals() {
   document.body.innerHTML = "";
@@ -465,7 +473,8 @@ describe("Trackwise Chrome MV3 Extension", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Analyse Code$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/parsed/i)).toBeInTheDocument();
+      expect(screen.getByText(/^parsed$/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 function parsed/i)).toBeInTheDocument();
     });
   });
 
@@ -695,7 +704,7 @@ describe("Trackwise Chrome MV3 Extension", () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as {
       host_permissions: string[];
     };
-    expect(manifest.host_permissions).toContain("https://trackwise-backend-ypmt.onrender.com/*");
+      expect(manifest.host_permissions).toContain("https://trackwise-backend-ypmt.onrender.com/*");
 
     const { getDefaultConfig } = await import("../sidepanel/lib/storage");
     expect(getDefaultConfig().apiBaseUrl).toBe("https://trackwise-backend-ypmt.onrender.com");
@@ -717,5 +726,365 @@ describe("Trackwise Chrome MV3 Extension", () => {
         }),
       }),
     );
+  });
+
+  it("clears all per-user storage on sign-out, hardens pairing errors, and hides editable Supabase fields", async () => {
+    const memStore: Record<string, unknown> = {
+      trackwise_ext_config: {
+        apiBaseUrl: "http://insecure.example.com",
+        supabaseUrl: "http://evil.example.com",
+        supabasePublishableKey: "override-key",
+      },
+      [SESSION_KEY]: {
+        accessToken: "expired-jwt",
+        refreshToken: "ref-1",
+        email: "a@example.com",
+        expiresAt: Math.floor(Date.now() / 1000) - 10,
+      },
+      [SYNCED_IDS_KEY]: ["100"],
+      [PENDING_QUEUE_KEY]: [
+        {
+          externalSubmissionId: "101",
+          problemSlug: "two-sum",
+          outcome: "Accepted",
+          language: "cpp",
+          submittedAt: "2026-12-25T00:00:00Z",
+          source: "leetcode_submit_check",
+        },
+      ],
+      [SYNC_STATE_KEY]: { status: "saved", pendingCount: 1 },
+      [HINT_STATE_KEY]: { "two-sum": 3 },
+    };
+
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: { id: "nddkdoadlpbjclmnamkbfbdnebeodmmd" },
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => ({ [key]: memStore[key] })),
+          set: vi.fn(async (items: Record<string, unknown>) => Object.assign(memStore, items)),
+          remove: vi.fn(async (keys: string | string[]) => {
+            const list = Array.isArray(keys) ? keys : [keys];
+            for (const k of list) delete memStore[k];
+          }),
+        },
+      },
+    };
+
+    // Corrupted HTTP API URL recovers safely and ignores stored Supabase overrides
+    const loadedCfg = await loadExtensionConfig();
+    expect(loadedCfg.apiBaseUrl).toMatch(/^https:\/\/|http:\/\/localhost/);
+    expect(loadedCfg.supabaseUrl).not.toBe("http://evil.example.com");
+    expect(loadedCfg.supabasePublishableKey).not.toBe("override-key");
+
+    // Expired token with missing Supabase config returns null instead of stale JWT
+    expect(
+      await getValidAccessToken({
+        apiBaseUrl: "https://api.trackwise.dev",
+        supabaseUrl: "",
+        supabasePublishableKey: "",
+      }),
+    ).toBeNull();
+    expect(memStore[SESSION_KEY]).toBeUndefined();
+
+    // Re-seed session, then sign out -> all per-user keys must be wiped, config preserved
+    memStore[SESSION_KEY] = {
+      accessToken: "jwt-2",
+      refreshToken: "ref-2",
+      email: "b@example.com",
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    };
+    await signOutExtension();
+    expect(memStore[SESSION_KEY]).toBeUndefined();
+    expect(memStore[SYNCED_IDS_KEY]).toBeUndefined();
+    expect(memStore[PENDING_QUEUE_KEY]).toBeUndefined();
+    expect(memStore[SYNC_STATE_KEY]).toBeUndefined();
+    expect(memStore[HINT_STATE_KEY]).toBeUndefined();
+    expect(memStore.trackwise_ext_config).toBeDefined();
+
+    // Pairing validation handles whitespace, short code IDs, 422 array detail, and bad ciphertext
+    const cfg = {
+      apiBaseUrl: "https://api.trackwise.dev",
+      supabaseUrl: "",
+      supabasePublishableKey: "",
+    };
+    await expect(claimPairingCode(cfg, "short.key")).rejects.toThrow(/incomplete/i);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      json: async () => ({ detail: [{ msg: "String should have at least 16 characters" }] }),
+    } as Response);
+    await expect(claimPairingCode(cfg, `${"a".repeat(32)}.key`)).rejects.toThrow(
+      /at least 16 characters/i,
+    );
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ encrypted_session: "AAAA", iv: "BBBB" }),
+    } as Response);
+    await expect(claimPairingCode(cfg, `${"a".repeat(32)}\n.badkey`)).rejects.toThrow(
+      /decrypt pairing code/i,
+    );
+
+    // Settings UI must NOT render editable Supabase URL or key inputs
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Extension settings/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Extension settings/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Backend API URL/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText(/Supabase URL/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Supabase Publishable Key/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps manifest content scripts scoped to top frame (all_frames: false)", () => {
+    const extRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(extRoot, "public/manifest.template.json"), "utf-8"),
+    ) as { content_scripts: Array<{ all_frames: boolean }> };
+    for (const cs of manifest.content_scripts) {
+      expect(cs.all_frames).toBe(false);
+    }
+  });
+
+  it("persists per-problem conversation history across tab switches, prioritizes explicit questions, and renders incomplete analysis guidance", async () => {
+    const localMap: Record<string, unknown> = {
+      [SESSION_KEY]: {
+        accessToken: "jwt-token",
+        refreshToken: "refresh-token",
+        email: "dev@example.com",
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      },
+    };
+    const sessionMap: Record<string, unknown> = {};
+    const runtimeListeners: Array<(msg: unknown) => void> = [];
+
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        id: "nddkdoadlpbjclmnamkbfbdnebeodmmd",
+        sendMessage: vi.fn(async (msg: { type: string }) => {
+          if (msg.type === "TRACKWISE_SW_GET_ACTIVE_PROBLEM") {
+            return {
+              ok: true,
+              meta: {
+                slug: "two-sum",
+                title: "Two Sum",
+                url: "https://leetcode.com/problems/two-sum/",
+                supported: true,
+              },
+            };
+          }
+          return { ok: false, code: "", language: "cpp", reason: "monaco_unavailable" };
+        }),
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => runtimeListeners.push(fn),
+          removeListener: (fn: (msg: unknown) => void) => {
+            const idx = runtimeListeners.indexOf(fn);
+            if (idx >= 0) runtimeListeners.splice(idx, 1);
+          },
+        },
+      },
+      storage: {
+        local: {
+          get: async (k: string) => ({ [k]: localMap[k] }),
+          set: async (obj: Record<string, unknown>) => Object.assign(localMap, obj),
+          remove: async (keys: string | string[]) => {
+            for (const k of Array.isArray(keys) ? keys : [keys]) delete localMap[k];
+          },
+        },
+        session: {
+          get: async (k: string) => ({ [k]: sessionMap[k] }),
+          set: async (obj: Record<string, unknown>) => Object.assign(sessionMap, obj),
+          remove: async (keys: string | string[]) => {
+            for (const k of Array.isArray(keys) ? keys : [keys]) delete sessionMap[k];
+          },
+        },
+      },
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: "prob-1",
+          provider: "leetcode",
+          external_id: "1",
+          slug: "two-sum",
+          title: "Two Sum",
+          difficulty: "Easy",
+          concepts: [],
+          user_status: "Attempted",
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          session_id: "sess-a",
+          message_id: "msg-a1",
+          problem_id: "prob-1",
+          hint_level: 1,
+          max_hint_level: 5,
+          summary: "Check complement lookup",
+          hint: "- Store seen values in a hash map.",
+          evidence: [],
+          uncertainties: [],
+          next_step_question: "What key maps to the index?",
+          solution_revealed: false,
+          guardrail_flags: {
+            leakage_blocked_and_rewritten: false,
+            sparse_only_retrieval: false,
+            degraded_fallback: false,
+            unverified_citations_stripped: false,
+          },
+          model_version: "gemini-2.5-flash-lite",
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          session_id: "sess-a",
+          message_id: "msg-a2",
+          problem_id: "prob-1",
+          hint_level: 1,
+          max_hint_level: 5,
+          summary: "Duplicate values check",
+          hint: "- Process lookup before inserting the current index.",
+          evidence: [],
+          uncertainties: [],
+          next_step_question: "What happens when target is 2 * x?",
+          solution_revealed: false,
+          guardrail_flags: {
+            leakage_blocked_and_rewritten: false,
+            sparse_only_retrieval: false,
+            degraded_fallback: false,
+            unverified_citations_stripped: false,
+          },
+          model_version: "gemini-2.5-flash-lite",
+        }),
+      } as Response);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Two Sum")).toBeInTheDocument());
+
+    // First hint turn
+    fireEvent.click(screen.getByRole("button", { name: /^Get Hint$/i }));
+    await waitFor(() => expect(screen.getByText("Check complement lookup")).toBeInTheDocument());
+
+    // Explicit follow-up question sends advance_level: false
+    fireEvent.change(screen.getByLabelText(/Ask specifically/i), {
+      target: { value: "What about duplicate values?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask Mentor$/i }));
+    await waitFor(() => expect(screen.getByText("Duplicate values check")).toBeInTheDocument());
+    expect(screen.getByText("What about duplicate values?")).toBeInTheDocument();
+    const askBody = JSON.parse(String(fetchMock.mock.calls[2][1]?.body ?? "{}")) as {
+      advance_level?: boolean;
+      question?: string;
+    };
+    expect(askBody.advance_level).toBe(false);
+    expect(askBody.question).toBe("What about duplicate values?");
+
+    // Navigate away to a different problem -> history is isolated
+    await act(async () => {
+      for (const listener of runtimeListeners) {
+        listener({
+          type: "TRACKWISE_SP_ACTIVE_TAB_UPDATED",
+          meta: {
+            slug: "valid-anagram",
+            title: "Valid Anagram",
+            url: "https://leetcode.com/problems/valid-anagram/",
+            supported: true,
+          },
+        });
+      }
+    });
+    expect(screen.queryByText("Check complement lookup")).not.toBeInTheDocument();
+    expect(screen.queryByText("Duplicate values check")).not.toBeInTheDocument();
+
+    // Navigate back to Two Sum -> exact conversation restored with ZERO extra fetch calls
+    const callsBeforeReturn = fetchMock.mock.calls.length;
+    await act(async () => {
+      for (const listener of runtimeListeners) {
+        listener({
+          type: "TRACKWISE_SP_ACTIVE_TAB_UPDATED",
+          meta: {
+            slug: "two-sum",
+            title: "Two Sum",
+            url: "https://leetcode.com/problems/two-sum/",
+            supported: true,
+          },
+        });
+      }
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Check complement lookup")).toBeInTheDocument();
+      expect(screen.getByText("Duplicate values check")).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(callsBeforeReturn);
+
+    // Raw source code is never stored in session storage
+    const serializedSession = JSON.stringify(sessionMap);
+    expect(serializedSession).not.toContain("source_code");
+
+    // Incomplete C++ analysis displays Progress, Next step, Consider, and Issue sections
+    fireEvent.click(screen.getByRole("tab", { name: /Analyse Code/i }));
+    fireEvent.change(screen.getByLabelText(/Source code for transient analysis/i), {
+      target: { value: "class Solution { int f(int l, int r) { while (l < r) {} } };" },
+    });
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "sub-inc-1" }) } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: "ana-inc-1",
+          submission_id: "sub-inc-1",
+          problem_id: "prob-1",
+          language: "cpp",
+          analyser_version: "cpp-ts-0.1.0",
+          code_bytes: 60,
+          line_count: 1,
+          parse_status: "parsed",
+          features: {
+            function_count: 1,
+            max_function_lines: 1,
+            max_loop_depth: 1,
+            max_branch_depth: 1,
+            loop_count: 1,
+          },
+          findings: [
+            {
+              finding_key: "loop_progress_missing:L1",
+              pattern_code: "loop_progress_missing",
+              severity: "warning",
+              line_start: 1,
+              line_end: 1,
+              observed_evidence: "while condition (l, r) not updated in loop body.",
+              inferred_risk: "Loop may not terminate.",
+              uncertainty_note: "Ensure pointers advance in every branch.",
+              confidence: 0.75,
+            },
+          ],
+          limitations: [],
+          confidence: 0.75,
+        }),
+      } as Response);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Analyse Code$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/1 function parsed · 1 loop/i)).toBeInTheDocument();
+      expect(screen.getByText(/Issue · loop_progress_missing/i)).toBeInTheDocument();
+      expect(screen.getByText(/Update the loop pointer/i)).toBeInTheDocument();
+    });
+
+    // Raw code pasted for analysis must NOT leak into chrome.storage.session
+    expect(JSON.stringify(sessionMap)).not.toContain("while (l < r) {}");
+
+    // Sign out clears chrome.storage.session as well
+    await signOutExtension();
+    expect(Object.keys(sessionMap)).toHaveLength(0);
   });
 });

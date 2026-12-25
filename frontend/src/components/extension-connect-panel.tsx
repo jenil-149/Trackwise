@@ -247,7 +247,7 @@ export function ExtensionConnectPanel({
           <div>
             <dt className="font-semibold text-[var(--text)]">Extension not connecting?</dt>
             <dd>
-              Generate a fresh one-time pairing code (valid for 2 minutes) or verify the Backend API
+              Generate a fresh one-time pairing code (valid for 5 minutes) or verify the Backend API
               URL inside extension settings.
             </dd>
           </div>
@@ -273,7 +273,7 @@ export function ExtensionConnectPanel({
             <span>{creating ? "Generating code..." : "Generate one-time pairing code"}</span>
           </button>
           <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-            Single-use encrypted connection code (expires in 2 minutes).
+            Single-use encrypted connection code (expires in 5 minutes).
           </span>
         </div>
 

@@ -45,17 +45,16 @@ export function readLivePageMeta(doc: Document = document, href: string = window
   };
 }
 
-export function extractEditorCodeViaBridge(
-  timeoutMs = 2500,
-  maxWaitMs = 1200,
-): Promise<EditorExtractResult> {
+function requestFromBridge<T>(
+  requestType: string,
+  responseType: string,
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+  onResponse: (data: Record<string, unknown>) => T,
+  onFallback: (reason: string) => T,
+): Promise<T> {
   if (!isAllowedPageOrigin(window.location.origin)) {
-    return Promise.resolve({
-      ok: false,
-      code: "",
-      language: "cpp",
-      reason: "unsupported_origin",
-    });
+    return Promise.resolve(onFallback("unsupported_origin"));
   }
 
   const requestId =
@@ -69,7 +68,7 @@ export function extractEditorCodeViaBridge(
       if (settled) return;
       settled = true;
       window.removeEventListener("message", onMessage);
-      resolve({ ok: false, code: "", language: "cpp", reason: "bridge_timeout" });
+      resolve(onFallback("bridge_timeout"));
     }, timeoutMs);
 
     function onMessage(event: MessageEvent) {
@@ -80,7 +79,7 @@ export function extractEditorCodeViaBridge(
       if (
         !data ||
         data.channel !== MONACO_BRIDGE_CHANNEL ||
-        data.type !== "TRACKWISE_EDITOR_RESULT" ||
+        data.type !== responseType ||
         data.requestId !== requestId
       ) {
         return;
@@ -89,139 +88,76 @@ export function extractEditorCodeViaBridge(
       settled = true;
       window.clearTimeout(timer);
       window.removeEventListener("message", onMessage);
-
-      resolve({
-        ok: Boolean(data.ok),
-        code: typeof data.code === "string" ? data.code : "",
-        language: typeof data.language === "string" ? data.language : "cpp",
-        reason: typeof data.reason === "string" ? data.reason : undefined,
-      });
+      resolve(onResponse(data));
     }
 
     window.addEventListener("message", onMessage);
     window.postMessage(
       {
         channel: MONACO_BRIDGE_CHANNEL,
-        type: "TRACKWISE_READ_EDITOR",
+        type: requestType,
         requestId,
-        maxWaitMs,
+        ...payload,
       },
       window.location.origin,
     );
   });
+}
+
+export function extractEditorCodeViaBridge(
+  timeoutMs = 2500,
+  maxWaitMs = 1200,
+): Promise<EditorExtractResult> {
+  return requestFromBridge(
+    "TRACKWISE_READ_EDITOR",
+    "TRACKWISE_EDITOR_RESULT",
+    { maxWaitMs },
+    timeoutMs,
+    (data) => ({
+      ok: Boolean(data.ok),
+      code: typeof data.code === "string" ? data.code : "",
+      language: typeof data.language === "string" ? data.language : "cpp",
+      reason: typeof data.reason === "string" ? data.reason : undefined,
+    }),
+    (reason) => ({ ok: false, code: "", language: "cpp", reason }),
+  );
 }
 
 export function fetchLatestSubmissionViaBridge(
   problemSlug: string | null,
   timeoutMs = 5000,
 ): Promise<{ ok: boolean; submission?: DetectedSubmissionEvent | null; reason?: string }> {
-  if (!isAllowedPageOrigin(window.location.origin)) {
-    return Promise.resolve({ ok: false, submission: null, reason: "unsupported_origin" });
-  }
-  const requestId =
-    typeof crypto?.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener("message", onMessage);
-      resolve({ ok: false, submission: null, reason: "bridge_timeout" });
-    }, timeoutMs);
-
-    function onMessage(event: MessageEvent) {
-      if (event.source !== window || event.origin !== window.location.origin) return;
-      const data = event.data as Record<string, unknown> | null;
-      if (
-        !data ||
-        data.channel !== MONACO_BRIDGE_CHANNEL ||
-        data.type !== "TRACKWISE_SUBMISSION_FETCH_RESULT" ||
-        data.requestId !== requestId
-      ) {
-        return;
-      }
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
-      resolve({
-        ok: Boolean(data.ok),
-        submission: (data.submission as DetectedSubmissionEvent | null) ?? null,
-        reason: typeof data.reason === "string" ? data.reason : undefined,
-      });
-    }
-
-    window.addEventListener("message", onMessage);
-    window.postMessage(
-      {
-        channel: MONACO_BRIDGE_CHANNEL,
-        type: "TRACKWISE_FETCH_LATEST_SUBMISSION",
-        requestId,
-        problemSlug,
-      },
-      window.location.origin,
-    );
-  });
+  return requestFromBridge(
+    "TRACKWISE_FETCH_LATEST_SUBMISSION",
+    "TRACKWISE_SUBMISSION_FETCH_RESULT",
+    { problemSlug },
+    timeoutMs,
+    (data) => ({
+      ok: Boolean(data.ok),
+      submission: (data.submission as DetectedSubmissionEvent | null) ?? null,
+      reason: typeof data.reason === "string" ? data.reason : undefined,
+    }),
+    (reason) => ({ ok: false, submission: null, reason }),
+  );
 }
 
 export function fetch30DaySubmissionsViaBridge(
   days = 30,
   timeoutMs = 10000,
 ): Promise<{ ok: boolean; submissions: DetectedSubmissionEvent[]; reason?: string }> {
-  if (!isAllowedPageOrigin(window.location.origin)) {
-    return Promise.resolve({ ok: false, submissions: [], reason: "unsupported_origin" });
-  }
-  const requestId =
-    typeof crypto?.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener("message", onMessage);
-      resolve({ ok: false, submissions: [], reason: "bridge_timeout" });
-    }, timeoutMs);
-
-    function onMessage(event: MessageEvent) {
-      if (event.source !== window || event.origin !== window.location.origin) return;
-      const data = event.data as Record<string, unknown> | null;
-      if (
-        !data ||
-        data.channel !== MONACO_BRIDGE_CHANNEL ||
-        data.type !== "TRACKWISE_SUBMISSION_30D_RESULT" ||
-        data.requestId !== requestId
-      ) {
-        return;
-      }
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
-      resolve({
-        ok: Boolean(data.ok),
-        submissions: Array.isArray(data.submissions)
-          ? (data.submissions as DetectedSubmissionEvent[])
-          : [],
-      });
-    }
-
-    window.addEventListener("message", onMessage);
-    window.postMessage(
-      {
-        channel: MONACO_BRIDGE_CHANNEL,
-        type: "TRACKWISE_FETCH_30D_SUBMISSIONS",
-        requestId,
-        days,
-      },
-      window.location.origin,
-    );
-  });
+  return requestFromBridge(
+    "TRACKWISE_FETCH_30D_SUBMISSIONS",
+    "TRACKWISE_SUBMISSION_30D_RESULT",
+    { days },
+    timeoutMs,
+    (data) => ({
+      ok: Boolean(data.ok),
+      submissions: Array.isArray(data.submissions)
+        ? (data.submissions as DetectedSubmissionEvent[])
+        : [],
+    }),
+    (reason) => ({ ok: false, submissions: [], reason }),
+  );
 }
 
 const INSTALLED_KEY = "__trackwiseContentScriptInstalled";
@@ -319,14 +255,21 @@ if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.run
     // Notify service worker on top-frame SPA navigations (URL & heading only; zero code reads).
     if (window.top === window) {
       let lastHref = window.location.href;
+      let lastDocTitle = document.title;
       let lastSlug = readLivePageMeta().slug ?? "";
       let lastTitle = readLivePageMeta().title ?? "";
 
       const emitIfChanged = () => {
+        const hrefChanged = window.location.href !== lastHref;
+        const docTitleChanged = document.title !== lastDocTitle;
+        if (!hrefChanged && !docTitleChanged) {
+          return;
+        }
+        lastDocTitle = document.title;
         const current = readLivePageMeta();
         const nextSlug = current.slug ?? "";
         const nextTitle = current.title ?? "";
-        if (window.location.href !== lastHref || nextSlug !== lastSlug || nextTitle !== lastTitle) {
+        if (hrefChanged || nextSlug !== lastSlug || nextTitle !== lastTitle) {
           lastHref = window.location.href;
           lastSlug = nextSlug;
           lastTitle = nextTitle;
@@ -347,19 +290,23 @@ if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.run
           emitIfChanged();
           return;
         }
+        if (document.title === lastDocTitle) {
+          return;
+        }
         if (debounceTimer !== null) {
           window.clearTimeout(debounceTimer);
         }
         debounceTimer = window.setTimeout(() => {
           debounceTimer = null;
           emitIfChanged();
-        }, 60);
+        }, 120);
       };
 
       window.addEventListener("popstate", () => window.setTimeout(emitIfChanged, 50));
       const observer = new MutationObserver(() => scheduleEmit());
-      if (document.documentElement) {
-        observer.observe(document.documentElement, {
+      const titleTarget = document.querySelector("head") ?? document.documentElement;
+      if (titleTarget) {
+        observer.observe(titleTarget, {
           childList: true,
           subtree: true,
           characterData: false,

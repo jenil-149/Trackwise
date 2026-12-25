@@ -392,6 +392,23 @@ body {
   color: var(--danger);
 }
 
+.sp-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sp-user-q {
+  align-self: flex-end;
+  max-width: 92%;
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in oklab, var(--primary) 28%, var(--surface));
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
 .sp-hint-card {
   background: var(--bg);
   border: 0;

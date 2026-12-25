@@ -1,12 +1,5 @@
 export const MONACO_BRIDGE_CHANNEL = "trackwise-monaco-bridge";
 
-export type BridgeMessageType =
-  | "TRACKWISE_READ_EDITOR"
-  | "TRACKWISE_EDITOR_RESULT"
-  | "TRACKWISE_SUBMISSION_DETECTED"
-  | "TRACKWISE_FETCH_LATEST_SUBMISSION"
-  | "TRACKWISE_SUBMISSION_FETCH_RESULT";
-
 export type SubmissionOutcomeLabel =
   | "Accepted"
   | "Wrong Answer"
@@ -138,10 +131,32 @@ export interface SubmissionAnalysisResponse {
     max_function_lines: number;
     max_loop_depth: number;
     max_branch_depth: number;
+    loop_count?: number;
+    recursive_functions?: string[];
+    has_recursion_base_case_guard?: boolean | null;
+    nested_scan_count?: number;
+    repeated_call_in_loop_count?: number;
+    size_subtraction_without_guard_count?: number;
   };
   findings: AnalysisFinding[];
   limitations: string[];
   confidence: number;
+}
+
+export interface ConversationTurn {
+  id: string;
+  question: string;
+  response: MentorTurnResponse;
+  createdAt: string;
+}
+
+export interface ProblemSessionSnapshot {
+  slug: string;
+  sessionId: string | null;
+  hintLevel: number;
+  turns: ConversationTurn[];
+  lastAnalysis: SubmissionAnalysisResponse | null;
+  updatedAt: number;
 }
 
 export interface ReadinessDimensionFeedback {

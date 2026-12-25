@@ -1,4 +1,4 @@
-import { parseLeetCodeTabUrl } from "../shared/problem";
+import { isAllowedPageOrigin, parseLeetCodeTabUrl } from "../shared/problem";
 import { logSyncStage } from "../shared/submissions";
 import type {
   DetectedSubmissionEvent,
@@ -8,12 +8,12 @@ import type {
   SubmissionSyncState,
 } from "../shared/types";
 import { getValidAccessToken } from "../sidepanel/lib/auth";
-import { loadExtensionConfig } from "../sidepanel/lib/storage";
-
-const HINT_STATE_KEY = "trackwise_hint_levels";
-const SYNCED_IDS_KEY = "trackwise_synced_submission_ids";
-const PENDING_QUEUE_KEY = "trackwise_pending_submissions";
-const SYNC_STATE_KEY = "trackwise_submission_sync_state";
+import {
+  loadExtensionConfig,
+  PENDING_QUEUE_KEY,
+  SYNC_STATE_KEY,
+  SYNCED_IDS_KEY,
+} from "../sidepanel/lib/storage";
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onInstalled) {
   chrome.runtime.onInstalled.addListener(async () => {
@@ -21,22 +21,20 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onInstalled) {
   });
 }
 
-if (typeof chrome !== "undefined" && chrome.action?.onClicked) {
-  chrome.action.onClicked.addListener(async (tab) => {
-    if (tab.windowId !== undefined) {
-      await chrome.sidePanel.open({ windowId: tab.windowId });
-    }
-  });
+let storageLockChain: Promise<unknown> = Promise.resolve();
+function withStorageLock<T>(task: () => Promise<T>): Promise<T> {
+  const next = storageLockChain.then(task, task);
+  storageLockChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 function isLeetCodeUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false;
   try {
-    const parsed = new URL(rawUrl);
-    return (
-      parsed.protocol === "https:" &&
-      (parsed.hostname === "leetcode.com" || parsed.hostname.endsWith(".leetcode.com"))
-    );
+    return isAllowedPageOrigin(new URL(rawUrl).origin);
   } catch {
     return false;
   }
@@ -220,28 +218,46 @@ export async function getSubmissionSyncState(): Promise<SubmissionSyncState> {
 }
 
 async function enqueuePendingSubmission(sub: DetectedSubmissionEvent): Promise<number> {
-  const data = await storageGet(PENDING_QUEUE_KEY);
-  const existing = Array.isArray(data[PENDING_QUEUE_KEY])
-    ? (data[PENDING_QUEUE_KEY] as DetectedSubmissionEvent[])
-    : [];
-  const filtered = existing.filter(
-    (item) => item.externalSubmissionId !== sub.externalSubmissionId,
-  );
-  const updated = [sub, ...filtered].slice(0, 50);
-  await storageSet({ [PENDING_QUEUE_KEY]: updated });
-  return updated.length;
+  return withStorageLock(async () => {
+    const data = await storageGet(PENDING_QUEUE_KEY);
+    const existing = Array.isArray(data[PENDING_QUEUE_KEY])
+      ? (data[PENDING_QUEUE_KEY] as DetectedSubmissionEvent[])
+      : [];
+    const filtered = existing.filter(
+      (item) => item.externalSubmissionId !== sub.externalSubmissionId,
+    );
+    const updated = [sub, ...filtered].slice(0, 50);
+    await storageSet({ [PENDING_QUEUE_KEY]: updated });
+    return updated.length;
+  });
 }
 
 async function dequeuePendingSubmission(externalSubmissionId: string): Promise<number> {
-  const data = await storageGet(PENDING_QUEUE_KEY);
-  const existing = Array.isArray(data[PENDING_QUEUE_KEY])
-    ? (data[PENDING_QUEUE_KEY] as DetectedSubmissionEvent[])
-    : [];
-  const updated = existing.filter(
-    (item) => item.externalSubmissionId !== externalSubmissionId,
-  );
-  await storageSet({ [PENDING_QUEUE_KEY]: updated });
-  return updated.length;
+  return withStorageLock(async () => {
+    const data = await storageGet(PENDING_QUEUE_KEY);
+    const existing = Array.isArray(data[PENDING_QUEUE_KEY])
+      ? (data[PENDING_QUEUE_KEY] as DetectedSubmissionEvent[])
+      : [];
+    const updated = existing.filter(
+      (item) => item.externalSubmissionId !== externalSubmissionId,
+    );
+    await storageSet({ [PENDING_QUEUE_KEY]: updated });
+    return updated.length;
+  });
+}
+
+async function recordSyncedId(externalSubmissionId: string): Promise<void> {
+  return withStorageLock(async () => {
+    const data = await storageGet(SYNCED_IDS_KEY);
+    const existing = Array.isArray(data[SYNCED_IDS_KEY])
+      ? (data[SYNCED_IDS_KEY] as string[])
+      : [];
+    const nextIds = [
+      externalSubmissionId,
+      ...existing.filter((id) => id !== externalSubmissionId),
+    ].slice(0, 200);
+    await storageSet({ [SYNCED_IDS_KEY]: nextIds });
+  });
 }
 
 export async function syncDetectedSubmission(
@@ -381,11 +397,7 @@ export async function syncDetectedSubmission(
       submitted_at?: string;
     };
 
-    const nextIds = [
-      submission.externalSubmissionId,
-      ...syncedIds.filter((id) => id !== submission.externalSubmissionId),
-    ].slice(0, 200);
-    await storageSet({ [SYNCED_IDS_KEY]: nextIds });
+    await recordSyncedId(submission.externalSubmissionId);
     const pendingCount = await dequeuePendingSubmission(submission.externalSubmissionId);
 
     const record: SubmissionSyncRecord = {
@@ -614,6 +626,10 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
             duplicate_count: number;
           };
           const latestEv = events[0];
+          const queueData = await storageGet(PENDING_QUEUE_KEY);
+          const pendingCount = Array.isArray(queueData[PENDING_QUEUE_KEY])
+            ? queueData[PENDING_QUEUE_KEY].length
+            : 0;
           const batchState: SubmissionSyncState = {
             status: summary.imported_count > 0 ? "saved" : "duplicate",
             lastSynced: {
@@ -625,7 +641,7 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
               deduplicated: summary.imported_count === 0,
               syncedAt: new Date().toISOString(),
             },
-            pendingCount: 0,
+            pendingCount,
             error: null,
           };
           await storageSet({ [SYNC_STATE_KEY]: batchState });
@@ -701,21 +717,6 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
             error: err instanceof Error ? err.message : "Failed to sync latest submission.",
           });
         }
-      })();
-      return true;
-    }
-
-    if (message.type === "TRACKWISE_SW_SET_HINT_LEVEL") {
-      (async () => {
-        const slug = String(message.slug ?? "");
-        const level = Number(message.level ?? 1);
-        if (slug) {
-          const existing = await chrome.storage.local.get(HINT_STATE_KEY);
-          const map = (existing[HINT_STATE_KEY] as Record<string, number> | undefined) ?? {};
-          map[slug] = level;
-          await chrome.storage.local.set({ [HINT_STATE_KEY]: map });
-        }
-        sendResponse({ ok: true });
       })();
       return true;
     }

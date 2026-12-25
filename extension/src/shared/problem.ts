@@ -67,10 +67,6 @@ export function resolveTitleForSlug(rawTitle: string | undefined, slug: string):
   return slugToTitle(slug);
 }
 
-export function cleanProblemTitle(rawTitle: string | undefined, slug: string): string {
-  return resolveTitleForSlug(rawTitle, slug);
-}
-
 export function normalizeEditorLanguage(rawLang: string | undefined): string {
   const cleaned = (rawLang ?? "").trim().toLowerCase();
   if (!cleaned) return "cpp";

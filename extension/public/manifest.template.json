@@ -36,14 +36,14 @@
       "matches": ["https://leetcode.com/*"],
       "js": ["content-script.js"],
       "world": "ISOLATED",
-      "all_frames": true,
+      "all_frames": false,
       "run_at": "document_idle"
     },
     {
       "matches": ["https://leetcode.com/*"],
       "js": ["page-bridge.js"],
       "world": "MAIN",
-      "all_frames": true,
+      "all_frames": false,
       "run_at": "document_idle"
     }
   ]

@@ -115,6 +115,6 @@ k6 run -e BACKEND_URL=http://localhost:8000 tests/k6/rate_limit_check.js
 - **Vercel (`trackwise`):**
   - Reads `NEXT_PUBLIC_API_BASE_URL` (not `NEXT_PUBLIC_API_URL`), `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 - **GitHub Actions:**
-  - `production-smoke.yml`, `production-e2e.yml`, and `extension-release.yml` previously referenced non-existent commit SHAs for `actions/upload-artifact` and `softprops/action-gh-release`, causing runs to fail at `Prepare all required actions`. Fixed to verified SHAs for `v4.6.2` (`ea165f8d65b6e75b5a0449e92b4886f43607fa02`) and `v2.2.2` (`da05d552573ad5aba039eaac05058a918a7bf631`).
+  - `production-smoke.yml`, `production-e2e.yml`, and `extension-release.yml` previously referenced non-existent commit SHAs for `actions/upload-artifact` and `softprops/action-gh-release`, causing runs to fail at `Prepare all required actions`. Fixed to verified SHAs for `v4.6.2` (`ea165f8d65b6e75b540449e92b4886f43607fa02`) and `v2.2.2` (`da05d552573ad5aba039eaac05058a918a7bf631`).
   - `production-e2e.yml` requires repository secrets `E2E_TEST_EMAIL` and `E2E_TEST_PASSWORD` (dedicated test account).
   - Repository variables `PROD_FRONTEND_URL` and `PROD_BACKEND_URL` are optional (defaults match `trackwise-seven-roan.vercel.app` and `trackwise-backend-ypmt.onrender.com`).

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { parseLeetCodeTabUrl } from "../shared/problem";
 import { logSyncStage } from "../shared/submissions";
 import type {
+  ConversationTurn,
   EditorExtractResult,
   ExtensionConfig,
   MentorTurnResponse,
@@ -36,13 +37,16 @@ import {
   signOutExtension,
 } from "./lib/auth";
 import {
+  clearProblemSession,
+  DEFAULT_PRODUCTION_API_URL,
   loadExtensionConfig,
   loadHintLevel,
+  loadProblemSession,
   loadStoredSession,
   persistHintLevel,
   resetExtensionConfig,
   saveExtensionConfig,
-  DEFAULT_PRODUCTION_API_URL,
+  saveProblemSession,
 } from "./lib/storage";
 
 type WorkspaceTab = "hint" | "analyse" | "explain";
@@ -146,6 +150,77 @@ async function extractCodeOnExplicitAction(): Promise<EditorExtractResult> {
   return { ok: false, code: "", language: "cpp", reason: "chrome_unavailable" };
 }
 
+function buildAnalysisSummary(analysis: SubmissionAnalysisResponse) {
+  const f = analysis.features;
+  const progressParts: string[] = [];
+  if (analysis.parse_status === "unsupported_language") {
+    progressParts.push(`${analysis.language.toUpperCase()} snippet captured (${analysis.line_count} lines).`);
+  } else {
+    if (f.function_count > 0) {
+      progressParts.push(`${f.function_count} function${f.function_count === 1 ? "" : "s"} parsed`);
+    }
+    if ((f.loop_count ?? 0) > 0) {
+      progressParts.push(`${f.loop_count} loop${f.loop_count === 1 ? "" : "s"} (max depth ${f.max_loop_depth})`);
+    } else if (f.max_loop_depth > 0) {
+      progressParts.push(`loop depth ${f.max_loop_depth}`);
+    }
+    if (f.recursive_functions && f.recursive_functions.length > 0) {
+      progressParts.push(
+        f.has_recursion_base_case_guard
+          ? `recursion with base case (${f.recursive_functions[0]})`
+          : `recursion detected (${f.recursive_functions[0]})`,
+      );
+    }
+    if (progressParts.length === 0) {
+      progressParts.push(`${analysis.line_count} lines parsed (${analysis.language})`);
+    }
+  }
+
+  const issueCodes = new Set([
+    "syntax_parse_issue",
+    "loop_progress_missing",
+    "missing_return_statement",
+    "off_by_one",
+    "recursion_base_case",
+  ]);
+  const issues = analysis.findings.filter(
+    (item) => item.severity === "high" || issueCodes.has(item.pattern_code),
+  );
+  const improvements = analysis.findings.filter((item) => !issues.includes(item));
+
+  let nextStep = "Trace your approach on empty, single-element, and duplicate-value inputs before submitting.";
+  if (analysis.parse_status === "unsupported_language") {
+    nextStep =
+      "Deterministic AST checks currently run for C++. Use Get Hint with 'Include editor code' for targeted review in this language.";
+  } else if (issues.some((i) => i.pattern_code === "syntax_parse_issue")) {
+    const first = issues.find((i) => i.pattern_code === "syntax_parse_issue")!;
+    nextStep = `Close or complete syntax near line ${first.line_start ?? 1}, then re-analyse to inspect control flow below it.`;
+  } else if (issues.some((i) => i.pattern_code === "loop_progress_missing")) {
+    nextStep = "Update the loop pointer or state variable in every branch so the search space strictly shrinks.";
+  } else if (issues.some((i) => i.pattern_code === "missing_return_statement")) {
+    nextStep = "Add the fallback return path after your main loop or conditional branches.";
+  } else if (improvements.some((i) => i.pattern_code === "incomplete_function_body")) {
+    nextStep = "Outline your data structure and loop invariant inside the function body, then re-analyse.";
+  } else if (improvements.some((i) => i.pattern_code === "inefficient_lookup")) {
+    nextStep = "Check whether a hash map/set, sorting, or two-pointer scan can eliminate the nested lookup.";
+  } else if (issues.length > 0) {
+    nextStep = issues[0].uncertainty_note;
+  }
+
+  const consider: string[] = [];
+  if (f.max_loop_depth >= 1) consider.push("empty input & bounds");
+  if ((f.nested_scan_count ?? 0) > 0) consider.push("time complexity trade-offs");
+  consider.push("duplicate elements");
+
+  return {
+    progress: progressParts.join(" · "),
+    issues,
+    improvements,
+    nextStep,
+    consider: Array.from(new Set(consider)).slice(0, 3).join(", "),
+  };
+}
+
 export function App() {
   const [config, setConfig] = useState<ExtensionConfig>({
     apiBaseUrl: DEFAULT_PRODUCTION_API_URL,
@@ -180,12 +255,12 @@ export function App() {
   const [editorLanguage, setEditorLanguage] = useState("cpp");
   const [extractStatus, setExtractStatus] = useState<string | null>(null);
 
-  // Hint tab state
+  // Hint tab state (per-problem conversation history stored in chrome.storage.session)
   const [mentorSessionId, setMentorSessionId] = useState<string | null>(null);
   const [hintLevel, setHintLevel] = useState<number>(1);
   const [hintQuestion, setHintQuestion] = useState("");
   const [includeCodeForHint, setIncludeCodeForHint] = useState(false);
-  const [hintTurn, setHintTurn] = useState<MentorTurnResponse | null>(null);
+  const [conversationTurns, setConversationTurns] = useState<ConversationTurn[]>([]);
 
   // Analyse tab state
   const [submissionOutcome, setSubmissionOutcome] = useState("Wrong Answer");
@@ -202,6 +277,8 @@ export function App() {
   const [readinessResult, setReadinessResult] = useState<ReadinessOverviewResponse | null>(null);
 
   const prevSlugRef = useRef<string | null>(null);
+  const slugLoadTokenRef = useRef(0);
+  const problemCacheRef = useRef<Map<string, ProblemDetail>>(new Map());
   const [syncState, setSyncState] = useState<SubmissionSyncState>({
     status: "idle",
     lastSynced: null,
@@ -215,24 +292,38 @@ export function App() {
   const applyActiveMeta = useCallback(async (nextMeta: PageMetaResult) => {
     setPageMeta(nextMeta);
     const nextSlug = nextMeta.slug ?? null;
-    if (nextSlug !== prevSlugRef.current) {
-      prevSlugRef.current = nextSlug;
-      setManualSlug(nextSlug ?? "");
-      setResolvedProblem(null);
-      setMentorSessionId(null);
-      setHintTurn(null);
-      setAnalysisResult(null);
-      setReadinessResult(null);
-      setActionError(null);
-      setExtractStatus(null);
-      setManualCode("");
-      if (nextSlug) {
-        const savedLevel = await loadHintLevel(nextSlug);
-        setHintLevel(savedLevel ?? 1);
-      } else {
-        setHintLevel(1);
-      }
+    if (nextSlug === prevSlugRef.current) {
+      return;
     }
+    prevSlugRef.current = nextSlug;
+    const reqToken = ++slugLoadTokenRef.current;
+
+    setManualSlug(nextSlug ?? "");
+    setResolvedProblem(nextSlug ? (problemCacheRef.current.get(nextSlug) ?? null) : null);
+    setReadinessResult(null);
+    setActionError(null);
+    setExtractStatus(null);
+    setManualCode(""); // Never carry raw source code across problems.
+    setHintQuestion("");
+
+    if (!nextSlug) {
+      setMentorSessionId(null);
+      setConversationTurns([]);
+      setAnalysisResult(null);
+      setHintLevel(1);
+      return;
+    }
+
+    const [savedSession, savedLevel] = await Promise.all([
+      loadProblemSession(nextSlug),
+      loadHintLevel(nextSlug),
+    ]);
+    if (slugLoadTokenRef.current !== reqToken) return;
+
+    setMentorSessionId(savedSession?.sessionId ?? null);
+    setConversationTurns(savedSession?.turns ?? []);
+    setAnalysisResult(savedSession?.lastAnalysis ?? null);
+    setHintLevel(savedSession?.hintLevel ?? savedLevel ?? 1);
   }, []);
 
   const refreshActiveTab = useCallback(async () => {
@@ -302,6 +393,7 @@ export function App() {
     setResolveBusy(true);
     try {
       const prob = await resolveProblemBySlug(config.apiBaseUrl, accessToken, slug, pageMeta.title);
+      problemCacheRef.current.set(slug, prob);
       setResolvedProblem(prob);
       return prob;
     } finally {
@@ -406,10 +498,17 @@ export function App() {
 
   async function handleSignOut() {
     await signOutExtension();
+    problemCacheRef.current.clear();
     setSession(null);
-    setHintTurn(null);
+    setResolvedProblem(null);
+    setMentorSessionId(null);
+    setConversationTurns([]);
     setAnalysisResult(null);
     setReadinessResult(null);
+    setManualCode("");
+    setExtractStatus(null);
+    setHintQuestion("");
+    setSyncState({ status: "idle", lastSynced: null, pendingCount: 0, error: null });
   }
 
   async function handleActionError(err: unknown) {
@@ -425,6 +524,7 @@ export function App() {
   async function handleGetHint(opts: { advanceLevel: boolean; startNewSession?: boolean }) {
     setActionBusy(true);
     setActionError(null);
+    const askedQuestion = hintQuestion.trim();
     try {
       const token = await getValidAccessToken(config);
       if (!token) throw new Error("Sign in required.");
@@ -439,7 +539,7 @@ export function App() {
           sourceCode: code,
           language,
           outcome: submissionOutcome,
-          question: hintQuestion,
+          question: askedQuestion,
           advanceLevel: opts.advanceLevel,
           startNewSession: opts.startNewSession,
         });
@@ -447,19 +547,49 @@ export function App() {
         turn = await requestMentorHint(config.apiBaseUrl, token, {
           problemId: prob.id,
           sessionId: opts.startNewSession ? null : mentorSessionId,
-          question: hintQuestion,
+          question: askedQuestion,
           advanceLevel: opts.advanceLevel,
           startNewSession: opts.startNewSession,
         });
       }
-      setHintTurn(turn);
+      const nextTurn: ConversationTurn = {
+        id: turn.message_id,
+        question: askedQuestion,
+        response: turn,
+        createdAt: new Date().toISOString(),
+      };
+      const nextTurns = opts.startNewSession ? [nextTurn] : [...conversationTurns, nextTurn];
+      setConversationTurns(nextTurns);
       setMentorSessionId(turn.session_id);
       setHintLevel(turn.hint_level);
-      await persistHintLevel(prob.slug, turn.hint_level);
+      setHintQuestion("");
+      await Promise.all([
+        persistHintLevel(prob.slug, turn.hint_level),
+        saveProblemSession({
+          slug: prob.slug,
+          sessionId: turn.session_id,
+          hintLevel: turn.hint_level,
+          turns: nextTurns,
+          lastAnalysis: analysisResult,
+          updatedAt: Date.now(),
+        }),
+      ]);
     } catch (err) {
       await handleActionError(err);
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleStartNewConversation() {
+    const slug = (pageMeta.slug || manualSlug).trim().toLowerCase();
+    setConversationTurns([]);
+    setMentorSessionId(null);
+    setHintLevel(1);
+    setHintQuestion("");
+    setActionError(null);
+    if (slug) {
+      await Promise.all([clearProblemSession(slug), persistHintLevel(slug, 1)]);
     }
   }
 
@@ -489,6 +619,14 @@ export function App() {
         externalSubmissionId: matchingSynced?.externalSubmissionId ?? null,
       });
       setAnalysisResult(analysis);
+      await saveProblemSession({
+        slug: prob.slug,
+        sessionId: mentorSessionId,
+        hintLevel,
+        turns: conversationTurns,
+        lastAnalysis: analysis,
+        updatedAt: Date.now(),
+      });
     } catch (err) {
       await handleActionError(err);
     } finally {
@@ -678,28 +816,6 @@ export function App() {
                   className="sp-input sp-mono"
                   value={config.apiBaseUrl}
                   onChange={(e) => setConfig({ ...config, apiBaseUrl: e.target.value })}
-                />
-              </div>
-              <div>
-                <label htmlFor="cfg-sb-url" className="sp-label">
-                  Supabase URL (optional override)
-                </label>
-                <input
-                  id="cfg-sb-url"
-                  className="sp-input sp-mono"
-                  value={config.supabaseUrl}
-                  onChange={(e) => setConfig({ ...config, supabaseUrl: e.target.value })}
-                />
-              </div>
-              <div>
-                <label htmlFor="cfg-sb-key" className="sp-label">
-                  Supabase Publishable Key
-                </label>
-                <input
-                  id="cfg-sb-key"
-                  className="sp-input sp-mono"
-                  value={config.supabasePublishableKey}
-                  onChange={(e) => setConfig({ ...config, supabasePublishableKey: e.target.value })}
                 />
               </div>
               <p className="sp-muted sp-mono" style={{ margin: 0 }}>
@@ -925,11 +1041,23 @@ export function App() {
             <section className="sp-card" aria-label="Progressive hints">
               <div className="sp-row">
                 <strong>Progressive Mentor</strong>
-                <span className="sp-mono">Level {hintLevel} / 5</span>
+                <div className="sp-row" style={{ gap: "6px" }}>
+                  <span className="sp-mono">Level {hintLevel} / 5</span>
+                  {conversationTurns.length > 0 ? (
+                    <button
+                      type="button"
+                      className="sp-btn sp-btn-secondary"
+                      style={{ padding: "4px 8px", fontSize: "11px" }}
+                      onClick={handleStartNewConversation}
+                    >
+                      New session
+                    </button>
+                  ) : null}
+                </div>
               </div>
               <div>
                 <label htmlFor="mentor-q" className="sp-label">
-                  Where are you stuck? (optional)
+                  Ask specifically (edge cases, complexity, duplicates...) or get next hint
                 </label>
                 <textarea
                   id="mentor-q"
@@ -937,7 +1065,7 @@ export function App() {
                   className="sp-textarea"
                   value={hintQuestion}
                   onChange={(e) => setHintQuestion(e.target.value)}
-                  placeholder="Describe your blocker without asking for full code..."
+                  placeholder="e.g. Any edge cases with duplicates? What about time complexity?"
                 />
               </div>
 
@@ -982,14 +1110,35 @@ export function App() {
                 <button
                   type="button"
                   disabled={actionBusy || resolveBusy}
-                  onClick={() => handleGetHint({ advanceLevel: true })}
+                  onClick={() =>
+                    handleGetHint({
+                      advanceLevel: !(conversationTurns.length > 0 && hintQuestion.trim()),
+                    })
+                  }
                   className="sp-btn sp-btn-primary"
                   style={{ flex: 1 }}
                 >
                   <Lightbulb size={15} aria-hidden="true" />
-                  <span>{hintTurn ? "Next Hint" : "Get Hint"}</span>
+                  <span>
+                    {actionBusy
+                      ? "Thinking..."
+                      : conversationTurns.length === 0
+                        ? "Get Hint"
+                        : hintQuestion.trim()
+                          ? "Ask Mentor"
+                          : "Next Hint"}
+                  </span>
                 </button>
-                {hintTurn ? (
+                {conversationTurns.length > 0 && hintQuestion.trim() ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleGetHint({ advanceLevel: true })}
+                    className="sp-btn sp-btn-secondary"
+                  >
+                    Next Hint
+                  </button>
+                ) : conversationTurns.length > 0 ? (
                   <button
                     type="button"
                     disabled={actionBusy}
@@ -1001,39 +1150,58 @@ export function App() {
                 ) : null}
               </div>
 
-              {hintTurn ? (
-                <div aria-live="polite" className="sp-hint-card">
-                  <div className="sp-hint-header">
-                    <strong style={{ fontSize: "13.5px", lineHeight: 1.35 }}>
-                      {hintTurn.summary}
-                    </strong>
-                    <span className="sp-badge sp-badge-accent sp-mono">
-                      Hint {hintTurn.hint_level} / {hintTurn.max_hint_level}
-                    </span>
-                  </div>
-                  {renderConciseHint(hintTurn.hint)}
-                  <div className="sp-next-check">
-                    <span className="sp-next-check-label">Next check</span>
-                    <span>{renderInlineText(hintTurn.next_step_question)}</span>
-                  </div>
-                  {hintTurn.evidence.length > 0 ? (
-                    <details className="sp-details">
-                      <summary>Supporting evidence ({hintTurn.evidence.length})</summary>
-                      <div className="sp-details-body">
-                        {hintTurn.evidence.map((ev) => (
-                          <div key={`${ev.source_type}-${ev.source_id}`} className="sp-evidence-item">
-                            <strong>{ev.label}</strong>
-                            <div className="sp-muted">{ev.excerpt}</div>
+              {conversationTurns.length === 0 && !actionBusy ? (
+                <p className="sp-muted" style={{ margin: 0 }}>
+                  Conversation history is kept per problem for this browser session.
+                </p>
+              ) : null}
+
+              {conversationTurns.length > 0 ? (
+                <div aria-live="polite" className="sp-thread">
+                  {conversationTurns.map((entry) => {
+                    const turn = entry.response;
+                    return (
+                      <div key={entry.id} className="sp-hint-card">
+                        {entry.question ? (
+                          <div className="sp-user-q">{entry.question}</div>
+                        ) : null}
+                        <div className="sp-hint-header">
+                          <strong style={{ fontSize: "13.5px", lineHeight: 1.35 }}>
+                            {turn.summary}
+                          </strong>
+                          <span className="sp-badge sp-badge-accent sp-mono">
+                            Hint {turn.hint_level} / {turn.max_hint_level}
+                          </span>
+                        </div>
+                        {renderConciseHint(turn.hint)}
+                        <div className="sp-next-check">
+                          <span className="sp-next-check-label">Next check</span>
+                          <span>{renderInlineText(turn.next_step_question)}</span>
+                        </div>
+                        {turn.evidence.length > 0 ? (
+                          <details className="sp-details">
+                            <summary>Supporting evidence ({turn.evidence.length})</summary>
+                            <div className="sp-details-body">
+                              {turn.evidence.map((ev) => (
+                                <div
+                                  key={`${ev.source_type}-${ev.source_id}`}
+                                  className="sp-evidence-item"
+                                >
+                                  <strong>{ev.label}</strong>
+                                  <div className="sp-muted">{ev.excerpt}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        ) : null}
+                        {turn.uncertainties.length > 0 ? (
+                          <div className="sp-banner sp-banner-warn">
+                            <strong>Uncertainty:</strong> {turn.uncertainties[0]}
                           </div>
-                        ))}
+                        ) : null}
                       </div>
-                    </details>
-                  ) : null}
-                  {hintTurn.uncertainties.length > 0 ? (
-                    <div className="sp-banner sp-banner-warn">
-                      <strong>Uncertainty:</strong> {hintTurn.uncertainties[0]}
-                    </div>
-                  ) : null}
+                    );
+                  })}
                 </div>
               ) : null}
             </section>
@@ -1086,24 +1254,43 @@ export function App() {
                 <span>{actionBusy ? "Analysing..." : "Analyse Code"}</span>
               </button>
 
-              {analysisResult ? (
-                <div aria-live="polite" className="sp-hint-card">
-                  <div className="sp-hint-header">
-                    <span className="sp-badge sp-badge-ok">{analysisResult.parse_status}</span>
-                    <span className="sp-muted sp-mono">
-                      {analysisResult.line_count} lines · loop depth{" "}
-                      {analysisResult.features.max_loop_depth}
-                    </span>
-                  </div>
-                  {analysisResult.findings.length === 0 ? (
-                    <p className="sp-muted" style={{ margin: 0 }}>
-                      No deterministic risk patterns flagged.
-                    </p>
-                  ) : (
-                    analysisResult.findings.map((f) => (
+              {analysisResult ? (() => {
+                const summary = buildAnalysisSummary(analysisResult);
+                return (
+                  <div aria-live="polite" className="sp-hint-card">
+                    <div className="sp-hint-header">
+                      <span
+                        className={`sp-badge ${
+                          analysisResult.parse_status === "parsed"
+                            ? "sp-badge-ok"
+                            : "sp-badge-warn"
+                        }`}
+                      >
+                        {analysisResult.parse_status.replace(/_/g, " ")}
+                      </span>
+                      <span className="sp-muted sp-mono">
+                        {analysisResult.line_count} lines · loop depth{" "}
+                        {analysisResult.features.max_loop_depth}
+                      </span>
+                    </div>
+                    <div className="sp-finding-card">
+                      <div className="sp-finding-row">
+                        <span className="sp-finding-key">Progress</span>
+                        <span>{summary.progress}</span>
+                      </div>
+                      <div className="sp-finding-row">
+                        <span className="sp-finding-key">Next step</span>
+                        <span>{summary.nextStep}</span>
+                      </div>
+                      <div className="sp-finding-row">
+                        <span className="sp-finding-key">Consider</span>
+                        <span className="sp-muted">{summary.consider}</span>
+                      </div>
+                    </div>
+                    {summary.issues.map((f) => (
                       <div key={f.finding_key} className="sp-finding-card">
-                        <strong className="sp-mono" style={{ color: "var(--warn)" }}>
-                          {f.pattern_code}
+                        <strong className="sp-mono" style={{ color: "var(--danger)" }}>
+                          Issue · {f.pattern_code}
                         </strong>
                         <div className="sp-finding-row">
                           <span className="sp-finding-key">Observed</span>
@@ -1113,15 +1300,26 @@ export function App() {
                           <span className="sp-finding-key">Risk</span>
                           <span className="sp-muted">{f.inferred_risk}</span>
                         </div>
+                      </div>
+                    ))}
+                    {summary.improvements.map((f) => (
+                      <div key={f.finding_key} className="sp-finding-card">
+                        <strong className="sp-mono" style={{ color: "var(--warn)" }}>
+                          Potential · {f.pattern_code}
+                        </strong>
+                        <div className="sp-finding-row">
+                          <span className="sp-finding-key">Observed</span>
+                          <span>{f.observed_evidence}</span>
+                        </div>
                         <div className="sp-finding-row">
                           <span className="sp-finding-key">Note</span>
                           <span className="sp-muted">{f.uncertainty_note}</span>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
-              ) : null}
+                    ))}
+                  </div>
+                );
+              })() : null}
             </section>
           ) : null}
 

@@ -18,7 +18,7 @@ export default function () {
   for (let i = 0; i < BURST_COUNT; i++) {
     const res = http.post(
       `${BACKEND_URL}/api/v1/extension/pairing/claim`,
-      JSON.stringify({ code_id: `k6-probe-${i}` }),
+      JSON.stringify({ code_id: `k6-probe-code-id-${i}` }),
       { headers: { "Content-Type": "application/json" } },
     );
 

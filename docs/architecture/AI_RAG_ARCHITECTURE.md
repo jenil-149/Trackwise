@@ -1,6 +1,6 @@
 # AI & Hybrid RAG Architecture
 
-Technical specification of Trackwise's retrieval-augmented generation (RAG) pipeline, embedding architecture, prompt engineering (`v2`), guardrails, and privacy guarantees—grounded directly in `backend/app/rag/`, `backend/app/mentor/`, and `backend/app/prompts/`.
+Technical specification of Trackwise's retrieval-augmented generation (RAG) pipeline, embedding architecture, prompt engineering (`llm-v2`, `mentor-v3`, `rag-qa-v2`), guardrails, and privacy guarantees—grounded directly in `backend/app/rag/`, `backend/app/mentor/`, and `backend/app/prompts/`.
 
 ---
 
@@ -35,7 +35,7 @@ flowchart LR
 | Embedding Version | `emb-v1` | `config.py` (`embedding_version`) |
 | Validation | Exact length `768`, finite floats (no NaN/Inf), non-zero L2 norm | `validate_embedding_vector()` |
 | Similarity Metric | Cosine distance (`<=>` with `vector_cosine_ops` HNSW index) | `0007`, `0009` |
-| Retry & Rate Limit | `embedding_max_retries=3`, `embedding_timeout_seconds=12.0`, `embedding_rate_limit_per_minute=6` | `config.py` |
+| Retry & Rate Limit | `embedding_max_retries=3`, `embedding_timeout_seconds=12.0`, `embedding_rate_limit_per_minute=10` | `config.py` |
 
 - `384d` embeddings remain a future experiment; production schema locks `VECTOR(768)`.
 - When query embeddings fail or Gemini is unconfigured, `HybridRetriever` degrades automatically to **sparse-only PostgreSQL FTS** (`p_query_embedding IS NULL`) without breaking the request.
@@ -72,14 +72,14 @@ $$
 
 ---
 
-## 5. Prompt Architecture (`v2`) & Few-Shot Library
+## 5. Prompt Architecture (`llm-v2`, `mentor-v3`, `rag-qa-v2`) & Few-Shot Library
 
 All three Gemini generation paths live behind explicit prompt versions and structured Pydantic validation:
 
 | Path | Endpoint | Prompt Version | Key Prompt Discipline |
 |---|---|---|---|
 | Qualitative Code Review | `POST /api/v1/submissions/{id}/analyse-llm` | `llm-v2` (legacy: `llm-v1`) | Prerequisite check first, correctness/root cause before style, `evidence_refs`, `causal_explanation`, `severity`, `confidence` |
-| Mentor Progressive Hints | `POST /api/v1/mentor/hint`, `/review` | `mentor-v2` | Strict server-enforced Level `1–5`, concise bullets, prerequisite check first, no full-solution leakage at L1–3 |
+| Mentor Progressive Hints | `POST /api/v1/mentor/hint`, `/review` | `mentor-v3` | Explicit user-request priority (level is default + anti-spoil ceiling), 1–2 concise bullets, no repetition of prior turns, zero full-solution leakage at L1–3 |
 | Global RAG Q&A | `POST /api/v1/mentor/ask` | `rag-qa-v2` | 4-way separation: current evidence, historical observation, hypothesis, unsupported claim; `SINGLE_SIGHTING_NOT_RECURRING` guard |
 
 - **Reusable Few-Shot Library (`backend/app/prompts/few_shot.py`):** 8 compact examples across `submission_analysis`, `mentor_hint` (L1–L3), and `rag_qa`, selected deterministically by task/concept/hint level under a strict character budget.
@@ -105,6 +105,6 @@ For all measured retrieval/prompt benchmark numbers, dataset categories, and lim
 
 ## 7. Privacy Architecture (Transient Code Processing)
 
-- **Transient code handling:** Source code sent to `/analyse`, `/analyse-llm`, `/mentor/review`, or `/readiness/assess` (optional snippet) is normalized in a mutable `bytearray` and **zeroed in a `finally` block**.
+- **Transient code handling:** Source code sent to `/analyse`, `/analyse-llm`, `/mentor/review`, or `/readiness/assess` (optional snippet) is parsed/inspected in memory and discarded after the request finishes without persisting or logging raw code. (Immutable Python `str`/`bytes` objects remain until normal garbage collection.)
 - **External transmission disclosure:** Source code is sent to Google Gemini **only** when the user explicitly clicks an AI review action with `consent_confirmed: true`. Normal local analysis (`/analyse`) never calls Gemini.
 - **Zero raw code persisted:** Neither `submissions`, `submission_analyses`, `llm_feedback`, `knowledge_chunks`, `mentor_messages`, nor `readiness_assessments` store raw source code columns or log source code text. `422` validation errors recursively redact `source_code`, `code_id`, `code_id_hash`, `encrypted_session`, and `iv`.

@@ -1,23 +1,11 @@
-import { redirect } from "next/navigation";
 import { RagChatWorkspace } from "@/components/rag-chat-workspace";
 import { AppShell } from "@/components/ui/app-shell";
 import { apiFetch } from "@/lib/api";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type { ConceptSummary, ProblemSummary } from "@/types/api";
 
 export default async function MentorPage() {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
+  const session = await requireSession();
 
   let concepts: ConceptSummary[] = [];
   let problems: ProblemSummary[] = [];

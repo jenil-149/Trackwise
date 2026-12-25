@@ -1,12 +1,11 @@
 import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { AnalysisWorkspace } from "@/components/analysis-workspace";
 import { AppShell } from "@/components/ui/app-shell";
 import { PageHeader } from "@/components/ui/primitives";
 import { ApiError, apiFetch } from "@/lib/api";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type { SubmissionAnalysisHistory } from "@/types/api";
 
 export default async function SubmissionAnalysisPage({
@@ -14,17 +13,7 @@ export default async function SubmissionAnalysisPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
+  const session = await requireSession();
 
   const { id } = await params;
 

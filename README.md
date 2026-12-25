@@ -12,11 +12,11 @@ Passing a coding problem once does not prove mastery or prevent recurring bugs. 
 
 ## Core Capabilities
 
-- **Transient C++ Code Analysis:** Local Tree-sitter AST parsing checks loop bounds, nested scans, and recursion in memory (`bytearray` zeroed after inspection)—never saving raw source code.
+- **Transient C++ Code Analysis:** Local Tree-sitter AST parsing checks loop bounds, nested scans, recursion, empty function bodies, missing fallback returns, and stalled `while` loops in memory — never saving raw source code.
 - **Mistake Recurrence Lifecycle:** Distinguishes isolated sightings (`Observing`) from recurring patterns (`Open`, `Improving`, `Resolved`, `Reopened`).
 - **Mastery & Adaptive Workout:** Deterministic rules calculate concept mastery from reflections, independence, and outcomes, driving a workload-capped daily queue.
-- **Hybrid RAG & AI Mentor:** Combines `pgvector` (`768d` Gemini embeddings) and PostgreSQL full-text search via RRF (`k=60`) to power both the contextual **Mentor Drawer** (Levels `1–5`) and the persistent **`/mentor` RAG Chat**.
-- **Interview Readiness & Chrome MV3 Extension:** 8-dimension explanation rubric and zero-cost unpacked LeetCode side-panel companion with AES-256-GCM pairing.
+- **Hybrid RAG & AI Mentor:** Combines `pgvector` (`768d` Gemini embeddings) and PostgreSQL full-text search via RRF (`k=60`) to power the contextual **Mentor Drawer** (Levels `1–5`, `mentor-v3` with explicit-request priority) and persistent **`/mentor` RAG Chat**.
+- **Interview Readiness & Chrome MV3 Extension:** 8-dimension explanation rubric and zero-cost unpacked LeetCode side-panel companion with AES-256-GCM pairing (`300s` TTL) and per-problem `chrome.storage.session` conversation history.
 
 ---
 
@@ -66,7 +66,7 @@ See [Development Setup](docs/engineering/DEVELOPMENT_SETUP.md) and [Extension In
 |---|---|
 | [System Architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) | System, component, and class/module diagrams + stack |
 | [Database Design](docs/architecture/DATABASE_DESIGN.md) | Complete ER diagram, indexes, RLS, and migrations `0001`–`0011` |
-| [AI & RAG Architecture](docs/architecture/AI_RAG_ARCHITECTURE.md) | Embeddings, chunking, Hybrid RRF, prompts (`v2`), guardrails, privacy |
+| [AI & RAG Architecture](docs/architecture/AI_RAG_ARCHITECTURE.md) | Embeddings, chunking, Hybrid RRF, prompts (`llm-v2`, `mentor-v3`, `rag-qa-v2`), guardrails, privacy |
 | [Workflows](docs/architecture/WORKFLOWS.md) | Auth, analysis, Mentor, persistent chat, and extension diagrams |
 | [Implementation Status](docs/engineering/IMPLEMENTATION_STATUS.md) | Verified feature status matrix |
 | [Testing & Evaluation](docs/engineering/TESTING_AND_EVALUATION.md) | Test suites, live results, `[RAG_EVAL]`, `[PROMPT_EVAL]` |
@@ -80,5 +80,6 @@ See [Development Setup](docs/engineering/DEVELOPMENT_SETUP.md) and [Extension In
 
 ## Project Status & Major Limitations
 
-- **Verified:** Backend (`105 passed, 5 skipped`), Frontend (`48/48`, production build green), Extension (`9/9`, MV3 build green), and Supabase Cloud migrations `0001`–`0011` applied as of `2026-12-23`.
-- **Limitations:** Tree-sitter AST rules currently support C++ only; offline hybrid Precision@5 (`0.220`) needs a larger human-labelled eval dataset; live web/API hosting is not yet deployed.
+- **Verified:** Backend (`114 passed, 1 skipped` non-cloud, Ruff clean), Frontend (unit tests, security headers, production build), Extension (`13/13`, MV3 package green), and Supabase Cloud migrations `0001`–`0011` applied as of `2026-12-23`.
+- **Hosted Targets:** Frontend on Vercel (`https://trackwise-seven-roan.vercel.app`), Backend on Render (`https://trackwise-backend-ypmt.onrender.com`), Database/Auth on Supabase Cloud.
+- **Limitations:** Tree-sitter AST rules currently support C++ only; offline hybrid Precision@5 (`0.220`) needs a larger human-labelled eval dataset; live Gemini prompt accuracy eval remains opt-in.

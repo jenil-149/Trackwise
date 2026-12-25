@@ -128,12 +128,12 @@ export function AccountPrivacyPanel({ accessToken }: { accessToken: string }) {
         aria-labelledby="delete-dialog-title"
         className="m-auto w-[min(92vw,30rem)] rounded-[var(--radius-md)] bg-[var(--surface-elevated)] p-7 text-[var(--ink)] shadow-[var(--shadow-elevated)]"
       >
-        <h1
+        <h2
           id="delete-dialog-title"
           className="text-[length:var(--text-lg)] font-semibold text-[var(--text)]"
         >
           Confirm account data deletion
-        </h1>
+        </h2>
         <p className="mt-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
           This permanently removes your Trackwise records. External LeetCode submissions remain on
           LeetCode.

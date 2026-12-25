@@ -4,7 +4,7 @@ import { ArrowsClockwise, UserCircle } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, deriveHandleFromCursor } from "@/lib/api";
 import type { SyncStateItem } from "@/types/api";
 
 interface SyncApiResult {
@@ -14,12 +14,6 @@ interface SyncApiResult {
   imported_count: number;
   duplicate_count: number;
   message: string;
-}
-
-function deriveHandleFromCursor(cursor?: string | null): string {
-  if (!cursor || cursor.startsWith("cursor-")) return "";
-  const idx = cursor.indexOf(":");
-  return idx > 0 ? cursor.slice(0, idx) : "";
 }
 
 export function PublicSyncPanel({
@@ -32,7 +26,7 @@ export function PublicSyncPanel({
   const router = useRouter();
   const headingId = useId();
   const scopeHintId = useId();
-  const [username, setUsername] = useState(deriveHandleFromCursor(initialState?.cursor));
+  const [username, setUsername] = useState(deriveHandleFromCursor(initialState?.cursor) ?? "");
   const [syncState, setSyncState] = useState<SyncStateItem | null>(initialState ?? null);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);

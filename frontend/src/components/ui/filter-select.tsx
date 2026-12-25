@@ -3,7 +3,7 @@
 import { CaretDown, Check } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 
-export interface FilterSelectOption {
+interface FilterSelectOption {
   value: string;
   label: string;
 }

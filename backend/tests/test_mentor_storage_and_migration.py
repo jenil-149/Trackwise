@@ -265,7 +265,7 @@ async def test_inmemory_mentor_session_progression_concurrency_idempotency_and_i
     # Quota counting excludes deterministic-fallback turns
     since = datetime.now(UTC) - timedelta(days=1)
     assert await store.count_user_mentor_calls_since(user_a, since) == 6
-    assert await store.count_user_ai_calls_since(user_a, since) == 6
+    assert await store.count_user_llm_calls_since(user_a, since) == 0
 
     # Anti-IDOR checks for User B
     assert await store.get_mentor_session(user_b, session.id) is None

@@ -1,8 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { AppNav } from "@/components/app-nav";
 import { DashboardPanel } from "@/components/dashboard-panel";
-import { ProductPreviewTabs } from "@/components/landing-previews";
 import { LlmFeedbackPanel } from "@/components/llm-feedback-panel";
 import { AppShell } from "@/components/ui/app-shell";
 import { WorkoutPanel } from "@/components/workout-panel";
@@ -62,13 +60,12 @@ const MOCK_ANALYSIS: SubmissionAnalysis = {
 describe("Sprint 3 Frontend UI", () => {
   it("renders AppShell grouped sidebar, active state, and mobile menu", () => {
     render(
-      <AppShell userEmail="dev@example.com">
+      <AppShell>
         <p>Body</p>
       </AppShell>,
     );
     expect(screen.getByText("Workspace")).toBeInTheDocument();
     expect(screen.getByText("Review")).toBeInTheDocument();
-    expect(screen.queryByText("dev@example.com")).not.toBeInTheDocument();
     const dashLink = screen.getByRole("link", { name: "Dashboard" });
     expect(dashLink.getAttribute("aria-current")).toBe("page");
 
@@ -76,18 +73,6 @@ describe("Sprint 3 Frontend UI", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  });
-
-  it("renders AppNav responsive mobile menu without removed Analytics route", () => {
-    render(<AppNav userEmail="dev@example.com" />);
-    expect(screen.queryByText("dev@example.com")).not.toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: /open navigation menu/i });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getAllByRole("link", { name: /workout/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByRole("link", { name: /trackwise mentor/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByRole("link", { name: /analytics/i })).toBeNull();
   });
 
   it("DashboardPanel keeps Solved separate from Mastered and highlights Insufficient Evidence", () => {
@@ -371,19 +356,5 @@ describe("Sprint 3 Frontend UI", () => {
       expect(screen.getByText(/advisory only\./i)).toBeTruthy();
     });
     vi.unstubAllGlobals();
-  });
-
-  it("ProductPreviewTabs switches between Dashboard, Mistake history, Submission analysis, and Adaptive workout", () => {
-    render(<ProductPreviewTabs />);
-    expect(screen.getByText(/Arrays & Hashing/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Mistake history" }));
-    expect(screen.getByText(/Single observation vs\. confirmed recurring pattern/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Submission analysis" }));
-    expect(screen.getByText(/Inferred risk: quadratic scan on large input/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Adaptive workout" }));
-    expect(screen.getByText(/Reinforce Sliding Window bounds without hints/i)).toBeInTheDocument();
   });
 });

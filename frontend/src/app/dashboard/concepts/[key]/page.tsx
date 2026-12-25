@@ -1,6 +1,6 @@
 import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { AppShell } from "@/components/ui/app-shell";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import {
@@ -9,8 +9,7 @@ import {
   ProblemStatusBadge,
 } from "@/components/status-badge";
 import { ApiError, apiFetch } from "@/lib/api";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type { ConceptDetailResponse } from "@/types/api";
 
 export default async function ConceptDetailPage({
@@ -18,17 +17,7 @@ export default async function ConceptDetailPage({
 }: {
   params: Promise<{ key: string }>;
 }) {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
+  const session = await requireSession();
 
   const { key } = await params;
   let detail: ConceptDetailResponse | null = null;

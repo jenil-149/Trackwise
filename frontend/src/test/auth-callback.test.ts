@@ -18,11 +18,11 @@ describe("GET /auth/callback redirect safety", () => {
     exchangeCodeForSessionMock.mockResolvedValue({ error: null });
   });
 
-  it("redirects to /problems when next is absent", async () => {
+  it("redirects to /dashboard when next is absent", async () => {
     const response = await GET(new Request("http://localhost:3000/auth/callback?code=valid-code"));
 
     expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe("http://localhost:3000/problems");
+    expect(response.headers.get("location")).toBe("http://localhost:3000/dashboard");
   });
 
   it.each(["/settings", "/problems/abc-123?difficulty=Easy#notes"])(
@@ -50,7 +50,7 @@ describe("GET /auth/callback redirect safety", () => {
     "javascript:alert(1)",
     "problems",
     "",
-  ])("rejects unsafe redirect %s and falls back to /problems", async (unsafeNext) => {
+  ])("rejects unsafe redirect %s and falls back to /dashboard", async (unsafeNext) => {
     const url = new URL("http://localhost:3000/auth/callback");
     url.searchParams.set("code", "valid-code");
     url.searchParams.set("next", unsafeNext);
@@ -58,7 +58,7 @@ describe("GET /auth/callback redirect safety", () => {
     const response = await GET(new Request(url));
 
     expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe("http://localhost:3000/problems");
+    expect(response.headers.get("location")).toBe("http://localhost:3000/dashboard");
   });
 
   it("redirects to /login when code is missing or exchange fails", async () => {

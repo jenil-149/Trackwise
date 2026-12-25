@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/client";
 
@@ -54,6 +54,31 @@ export default function LoginPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const isConfigured = Boolean(getSupabasePublicConfig());
+  const [setupMissingFromQuery, setSetupMissingFromQuery] = useState(false);
+
+  useEffect(() => {
+    setSetupMissingFromQuery(
+      new URLSearchParams(window.location.search).get("setup") === "missing_env",
+    );
+  }, []);
+
+  function getPostLoginPath(): string {
+    if (typeof window === "undefined") return "/dashboard";
+    const params = new URLSearchParams(window.location.search);
+    const rawNext = params.get("next")?.trim();
+    if (
+      rawNext &&
+      rawNext.startsWith("/") &&
+      !rawNext.startsWith("//") &&
+      !rawNext.startsWith("/\\") &&
+      !rawNext.includes("\\")
+    ) {
+      return rawNext;
+    }
+    return "/dashboard";
+  }
+
+  const setupMissing = !isConfigured || setupMissingFromQuery;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -69,7 +94,7 @@ export default function LoginPage() {
           password,
         });
         if (signInErr) throw signInErr;
-        router.push("/dashboard");
+        router.push(getPostLoginPath());
         router.refresh();
       } else if (mode === "signup") {
         const { data, error: signUpErr } = await supabase.auth.signUp({
@@ -81,7 +106,7 @@ export default function LoginPage() {
         });
         if (signUpErr) throw signUpErr;
         if (data.session) {
-          router.push("/dashboard");
+          router.push(getPostLoginPath());
           router.refresh();
         } else if (data.user && (!data.user.identities || data.user.identities.length === 0)) {
           setError("An account with this email already exists. Switch to Sign in or reset your password.");
@@ -221,7 +246,7 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {!isConfigured ? (
+          {setupMissing ? (
             <div
               role="alert"
               className="rounded-[var(--radius-sm)] bg-[var(--warn-soft)] p-3.5 text-[13px] text-[var(--warn)]"

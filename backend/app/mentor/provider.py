@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from pydantic import ValidationError
-
-from app.analysis.providers.llm_gemini import is_gemini_sdk_available
+from app.analysis.providers.llm_gemini import call_gemini_json, is_gemini_sdk_available
 from app.config import Settings, is_llm_configured
 from app.mentor.policy import (
     MENTOR_PROMPT_VERSION,
@@ -95,76 +91,22 @@ class GeminiMentorProvider:
         prompt_payload: str,
         schema_cls: Any,
     ) -> tuple[str, Any | None, str | None, int | None, int | None, int]:
-        started = time.monotonic()
         try:
             client = self._get_client()
-            config: Any
-            try:
-                from google.genai import types
-
-                config = types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    response_mime_type="application/json",
-                    response_schema=schema_cls,
-                    temperature=0.2,
-                    max_output_tokens=self._max_output_tokens,
-                )
-            except (ImportError, ModuleNotFoundError):
-                if self._client is None:
-                    raise
-                config = {
-                    "system_instruction": system_instruction,
-                    "response_mime_type": "application/json",
-                    "temperature": 0.2,
-                    "max_output_tokens": self._max_output_tokens,
-                }
-
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=self.model_version,
-                    contents=prompt_payload,
-                    config=config,
-                ),
-                timeout=self._timeout_seconds,
-            )
         except (ImportError, ModuleNotFoundError):
-            latency_ms = max(0, int((time.monotonic() - started) * 1000))
             logger.warning("google-genai SDK unavailable during mentor request")
-            return ("failed", None, "mentor_sdk_unavailable", None, None, latency_ms)
-        except TimeoutError:
-            latency_ms = max(0, int((time.monotonic() - started) * 1000))
-            logger.warning("Gemini mentor request timed out after %sms", latency_ms)
-            return ("timeout", None, "mentor_timeout", None, None, latency_ms)
-        except Exception as exc:
-            latency_ms = max(0, int((time.monotonic() - started) * 1000))
-            logger.warning("Gemini mentor request failed type=%s", type(exc).__name__)
-            return (
-                "failed",
-                None,
-                f"mentor_provider_error:{type(exc).__name__}",
-                None,
-                None,
-                latency_ms,
-            )
-
-        latency_ms = max(0, int((time.monotonic() - started) * 1000))
-        usage = getattr(response, "usage_metadata", None)
-        input_tokens = getattr(usage, "prompt_token_count", None) if usage else None
-        output_tokens = getattr(usage, "candidates_token_count", None) if usage else None
-        raw_text = getattr(response, "text", None) or ""
-        try:
-            parsed = schema_cls.model_validate_json(raw_text)
-        except ValidationError:
-            logger.warning("Gemini mentor response failed schema validation")
-            return (
-                "validation_failed",
-                None,
-                "mentor_schema_validation_failed",
-                input_tokens,
-                output_tokens,
-                latency_ms,
-            )
-        return ("succeeded", parsed, None, input_tokens, output_tokens, latency_ms)
+            return ("failed", None, "mentor_sdk_unavailable", None, None, 0)
+        return await call_gemini_json(
+            client=client,
+            model_version=self.model_version,
+            system_instruction=system_instruction,
+            contents=prompt_payload,
+            schema_cls=schema_cls,
+            timeout_seconds=self._timeout_seconds,
+            max_output_tokens=self._max_output_tokens,
+            logger_obj=logger,
+            error_prefix="mentor_",
+        )
 
     async def generate_hint(
         self,

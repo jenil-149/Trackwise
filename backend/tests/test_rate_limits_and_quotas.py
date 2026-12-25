@@ -172,16 +172,23 @@ def test_read_privacy_and_ip_pairing_claim_limits_and_headers() -> None:
     _assert_429_contract(client.get("/api/v1/me/export", headers=tok_a))
 
     # IP-based pairing claim limit: 2/min for IP 203.0.113.10 -> 3rd returns 429; IP .11 succeeds
-    ip1 = {"X-Forwarded-For": "203.0.113.10"}
+    # Spoofed leftmost X-Forwarded-For values must NOT bypass the proxy-appended rightmost IP.
+    ip1 = {"X-Forwarded-For": "1.1.1.1, 203.0.113.10"}
+    ip1_spoofed = {"X-Forwarded-For": "2.2.2.2, 203.0.113.10"}
     ip2 = {"X-Forwarded-For": "203.0.113.11"}
     payload = {"code_id": "missing-code-id-123456"}
     assert (
         client.post("/api/v1/extension/pairing/claim", json=payload, headers=ip1).status_code == 404
     )
     assert (
-        client.post("/api/v1/extension/pairing/claim", json=payload, headers=ip1).status_code == 404
+        client.post(
+            "/api/v1/extension/pairing/claim", json=payload, headers=ip1_spoofed
+        ).status_code
+        == 404
     )
-    _assert_429_contract(client.post("/api/v1/extension/pairing/claim", json=payload, headers=ip1))
+    _assert_429_contract(
+        client.post("/api/v1/extension/pairing/claim", json=payload, headers=ip1_spoofed)
+    )
     assert (
         client.post("/api/v1/extension/pairing/claim", json=payload, headers=ip2).status_code == 404
     )

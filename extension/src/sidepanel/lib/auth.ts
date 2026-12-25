@@ -1,5 +1,5 @@
 import type { ExtensionConfig, StoredAuthSession } from "../../shared/types";
-import { loadStoredSession, saveStoredSession } from "./storage";
+import { clearPerUserStorage, loadStoredSession, saveStoredSession } from "./storage";
 
 function fromBase64(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -72,48 +72,100 @@ export async function signInWithEmailPassword(
   return session;
 }
 
+function extractFastApiErrorDetail(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object" || !("detail" in body)) return fallback;
+  const detail = (body as { detail?: unknown }).detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const msgs = detail
+      .map((item) =>
+        item && typeof item === "object" && "msg" in item ? String(item.msg) : "Invalid input",
+      )
+      .slice(0, 3);
+    return msgs.join("; ");
+  }
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const msg = (detail as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.trim()) return msg;
+  }
+  return fallback;
+}
+
 export async function claimPairingCode(
   config: ExtensionConfig,
   rawPairingString: string,
 ): Promise<StoredAuthSession> {
-  const cleaned = rawPairingString.trim();
+  // Strip spaces/newlines introduced when copying wrapped pairing codes.
+  const cleaned = rawPairingString.replace(/\s+/g, "");
   const dotIdx = cleaned.indexOf(".");
-  if (dotIdx <= 0 || dotIdx === cleaned.length - 1) {
-    throw new Error("Invalid pairing code format.");
+  if (dotIdx <= 0 || dotIdx === cleaned.length - 1 || cleaned.indexOf(".", dotIdx + 1) !== -1) {
+    throw new Error("Invalid pairing code format. Copy the full code from Trackwise /settings.");
   }
   const codeId = cleaned.slice(0, dotIdx);
   const keyB64Url = cleaned.slice(dotIdx + 1);
+  if (codeId.length < 16) {
+    throw new Error("Pairing code is incomplete. Copy the full code from Trackwise /settings.");
+  }
 
-  const claimResp = await fetch(`${config.apiBaseUrl}/api/v1/extension/pairing/claim`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code_id: codeId }),
-  });
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 60_000);
+  let claimResp: Response;
+  try {
+    claimResp = await fetch(`${config.apiBaseUrl}/api/v1/extension/pairing/claim`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code_id: codeId }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error(
+        "Pairing request timed out (backend may be waking up). Generate a fresh code and retry.",
+      );
+    }
+    throw new Error(
+      `Could not reach backend (${config.apiBaseUrl}). Check connection or Backend API URL in Settings.`,
+    );
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+
   const claimData = (await claimResp.json().catch(() => ({}))) as {
     encrypted_session?: string;
     iv?: string;
-    detail?: string;
+    detail?: unknown;
   };
   if (!claimResp.ok || !claimData.encrypted_session || !claimData.iv) {
-    throw new Error(claimData.detail || "Pairing code is invalid, expired, or already used.");
+    const fallback =
+      claimResp.status === 503
+        ? "Pairing service is temporarily unavailable on the backend. Try Email & Password."
+        : "Pairing code is invalid, expired, or already used.";
+    throw new Error(extractFastApiErrorDetail(claimData, fallback));
   }
 
-  const aesKey = await globalThis.crypto.subtle.importKey(
-    "raw",
-    toArrayBuffer(fromBase64Url(keyB64Url)),
-    { name: "AES-GCM" },
-    false,
-    ["decrypt"],
-  );
-  const decryptedBuf = await globalThis.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: toArrayBuffer(fromBase64(claimData.iv)) },
-    aesKey,
-    toArrayBuffer(fromBase64(claimData.encrypted_session)),
-  );
-  const tokens = JSON.parse(new TextDecoder().decode(decryptedBuf)) as {
-    access_token?: string;
-    refresh_token?: string;
-  };
+  let tokens: { access_token?: string; refresh_token?: string };
+  try {
+    const aesKey = await globalThis.crypto.subtle.importKey(
+      "raw",
+      toArrayBuffer(fromBase64Url(keyB64Url)),
+      { name: "AES-GCM" },
+      false,
+      ["decrypt"],
+    );
+    const decryptedBuf = await globalThis.crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(fromBase64(claimData.iv)) },
+      aesKey,
+      toArrayBuffer(fromBase64(claimData.encrypted_session)),
+    );
+    tokens = JSON.parse(new TextDecoder().decode(decryptedBuf)) as {
+      access_token?: string;
+      refresh_token?: string;
+    };
+  } catch {
+    throw new Error(
+      "Could not decrypt pairing code. It may be truncated or copied incorrectly — generate a new code.",
+    );
+  }
   if (!tokens.access_token || !tokens.refresh_token) {
     throw new Error("Decrypted pairing payload was incomplete.");
   }
@@ -137,7 +189,8 @@ export async function getValidAccessToken(config: ExtensionConfig): Promise<stri
     return session.accessToken;
   }
   if (!config.supabaseUrl || !config.supabasePublishableKey) {
-    return session.accessToken;
+    await saveStoredSession(null);
+    return null;
   }
   try {
     const resp = await fetch(`${config.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
@@ -176,5 +229,5 @@ export async function getValidAccessToken(config: ExtensionConfig): Promise<stri
 }
 
 export async function signOutExtension(): Promise<void> {
-  await saveStoredSession(null);
+  await clearPerUserStorage();
 }

@@ -29,3 +29,82 @@ jobs:
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-audit:
+    name: Dependency Vulnerability Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Audit frontend production dependencies
+        working-directory: frontend
+        # Fail on any high/critical vuln EXCEPT the documented build-time-only
+        # next@15 -> postcss@8.4.31 advisories (see docs/KNOWN_LIMITATIONS.md).
+        run: |
+          npm audit --omit=dev --audit-level=high --json > /tmp/fe-audit.json || true
+          python3 - <<'PY'
+          import json, sys
+
+          ALLOWLIST = {
+              "GHSA-r28c-9q8g-f849",
+              "GHSA-6g55-p6wh-862q",
+              "GHSA-fxqj-rqcc-2cmp",
+              "GHSA-qx2v-qp2m-jg93",
+          }
+          report = json.load(open("/tmp/fe-audit.json", encoding="utf-8"))
+          vulns = report.get("vulnerabilities", {})
+          unexpected = []
+          allowed_seen = set()
+
+          for name, info in vulns.items():
+              sev = info.get("severity", "")
+              if sev not in {"high", "critical"}:
+                  continue
+              if name == "postcss" and info.get("nodes") == ["node_modules/next/node_modules/postcss"]:
+                  via_ids = {v.get("url", "").rsplit("/", 1)[-1] for v in info.get("via", []) if isinstance(v, dict)}
+                  if via_ids and via_ids.issubset(ALLOWLIST):
+                      allowed_seen |= via_ids
+                      continue
+              unexpected.append((name, sev, info.get("via", [])))
+
+          if allowed_seen:
+              ids = ", ".join(sorted(allowed_seen))
+              print(f"::warning::Accepted documented next@15 bundled postcss advisories ({ids}); see docs/KNOWN_LIMITATIONS.md")
+
+          if unexpected:
+              print("::error::Unexpected high/critical frontend vulnerabilities found:")
+              for item in unexpected:
+                  print(" ", item)
+              sys.exit(1)
+          print("No unexpected high/critical frontend vulnerabilities.")
+          PY
+          rm -f /tmp/fe-audit.json
+
+      - name: Audit extension production dependencies
+        working-directory: extension
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Audit backend Python dependencies
+        working-directory: backend
+        run: |
+          uv export --frozen --no-dev --no-hashes -o /tmp/requirements-audit.txt
+          uvx pip-audit -r /tmp/requirements-audit.txt --strict
+          rm -f /tmp/requirements-audit.txt

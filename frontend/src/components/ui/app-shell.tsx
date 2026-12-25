@@ -20,20 +20,26 @@ import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-const WORKSPACE_ITEMS = [
+interface NavItem {
+  href: string;
+  label: string;
+  icon: typeof Gauge;
+}
+
+const WORKSPACE_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: Gauge },
   { href: "/workout", label: "Workout", icon: Fire },
   { href: "/problems", label: "Catalogue", icon: ListChecks },
   { href: "/mentor", label: "Mentor", icon: ChatCircleDots },
 ];
 
-const REVIEW_ITEMS = [
+const REVIEW_ITEMS: NavItem[] = [
   { href: "/readiness", label: "Readiness", icon: Target },
   { href: "/submissions", label: "Submissions", icon: UploadSimple },
   { href: "/mistakes", label: "Mistakes", icon: WarningOctagon },
 ];
 
-const MOBILE_BOTTOM_ITEMS = [
+const MOBILE_BOTTOM_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Home", icon: Gauge },
   { href: "/workout", label: "Workout", icon: Fire },
   { href: "/problems", label: "Problems", icon: ListChecks },
@@ -42,14 +48,7 @@ const MOBILE_BOTTOM_ITEMS = [
 
 const RAIL_STORAGE_KEY = "trackwise:rail-collapsed";
 
-export function AppShell({
-  userEmail: _userEmail,
-  children,
-}: {
-  userEmail?: string | null;
-  children: ReactNode;
-}) {
-  void _userEmail;
+export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const sheetId = useId();
@@ -96,6 +95,36 @@ export function AppShell({
   const isSecondaryActive =
     REVIEW_ITEMS.some((item) => isActive(item.href)) || settingsActive;
 
+  function renderRailItem(item: NavItem) {
+    const Icon = item.icon;
+    const active = isActive(item.href);
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          aria-current={active ? "page" : undefined}
+          title={collapsed ? item.label : undefined}
+          aria-label={collapsed ? item.label : undefined}
+          className={`flex min-h-[38px] w-full items-center rounded-full transition ${
+            collapsed ? "justify-center px-0" : "gap-3 px-3"
+          } ${
+            active
+              ? "bg-[var(--surface-chip)] font-[540] text-[var(--ink-black)]"
+              : "text-[13.5px] font-normal text-[var(--ink-muted)] hover:bg-[var(--surface-chip)]/70 hover:text-[var(--ink)]"
+          }`}
+        >
+          <Icon
+            size={19}
+            weight={active ? "fill" : "regular"}
+            className={active ? "text-[var(--link)]" : undefined}
+            aria-hidden="true"
+          />
+          {!collapsed ? <span className="text-[13.5px]">{item.label}</span> : null}
+        </Link>
+      </li>
+    );
+  }
+
   return (
     <div className="min-h-[100dvh] bg-[var(--canvas)] text-[var(--ink)] lg:flex">
       {/* Single primary left sidebar (desktop) */}
@@ -136,83 +165,19 @@ export function AppShell({
 
           {/* Primary grouped navigation */}
           <nav aria-label="Primary" className="min-h-0 flex-1 space-y-6 overflow-y-auto">
-            <div className="space-y-1">
-              {!collapsed ? (
-                <p className="px-3 pb-1 text-[12px] font-medium text-[var(--ink-quiet)]">
-                  Workspace
-                </p>
-              ) : null}
-              <ul className="space-y-0.5">
-                {WORKSPACE_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActive(item.href);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        aria-current={active ? "page" : undefined}
-                        title={collapsed ? item.label : undefined}
-                        aria-label={collapsed ? item.label : undefined}
-                        className={`flex min-h-[38px] w-full items-center rounded-full transition ${
-                          collapsed ? "justify-center px-0" : "gap-3 px-3"
-                        } ${
-                          active
-                            ? "bg-[var(--surface-chip)] font-[540] text-[var(--ink-black)]"
-                            : "text-[13.5px] font-normal text-[var(--ink-muted)] hover:bg-[var(--surface-chip)]/70 hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        <Icon
-                          size={19}
-                          weight={active ? "fill" : "regular"}
-                          className={active ? "text-[var(--link)]" : undefined}
-                          aria-hidden="true"
-                        />
-                        {!collapsed ? <span className="text-[13.5px]">{item.label}</span> : null}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-
-            <div className="space-y-1">
-              {!collapsed ? (
-                <p className="px-3 pb-1 text-[12px] font-medium text-[var(--ink-quiet)]">
-                  Review
-                </p>
-              ) : null}
-              <ul className="space-y-0.5">
-                {REVIEW_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActive(item.href);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        aria-current={active ? "page" : undefined}
-                        title={collapsed ? item.label : undefined}
-                        aria-label={collapsed ? item.label : undefined}
-                        className={`flex min-h-[38px] w-full items-center rounded-full transition ${
-                          collapsed ? "justify-center px-0" : "gap-3 px-3"
-                        } ${
-                          active
-                            ? "bg-[var(--surface-chip)] font-[540] text-[var(--ink-black)]"
-                            : "text-[13.5px] font-normal text-[var(--ink-muted)] hover:bg-[var(--surface-chip)]/70 hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        <Icon
-                          size={19}
-                          weight={active ? "fill" : "regular"}
-                          className={active ? "text-[var(--link)]" : undefined}
-                          aria-hidden="true"
-                        />
-                        {!collapsed ? <span className="text-[13.5px]">{item.label}</span> : null}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+            {[
+              { heading: "Workspace", items: WORKSPACE_ITEMS },
+              { heading: "Review", items: REVIEW_ITEMS },
+            ].map((group) => (
+              <div key={group.heading} className="space-y-1">
+                {!collapsed ? (
+                  <p className="px-3 pb-1 text-[12px] font-medium text-[var(--ink-quiet)]">
+                    {group.heading}
+                  </p>
+                ) : null}
+                <ul className="space-y-0.5">{group.items.map(renderRailItem)}</ul>
+              </div>
+            ))}
           </nav>
         </div>
 

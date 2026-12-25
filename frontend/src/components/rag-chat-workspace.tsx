@@ -16,7 +16,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SkeletonRows } from "@/components/ui/primitives";
-import { ApiError } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import type {
   ConceptSummary,
   MentorAskResponse,
@@ -49,7 +49,6 @@ interface StoredConversation {
   loaded: boolean;
 }
 
-const STORAGE_KEY = "trackwise:mentor-chat:conversations:v2";
 const PAGE_SIZE = 30;
 
 const SOURCE_META: Record<
@@ -84,10 +83,6 @@ const SUGGESTED_PROMPTS = [
   "Help me understand my latest submission.",
   "How can I improve my interview readiness?",
 ];
-
-function resolveBackendBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
-}
 
 function createEmptyConversation(): StoredConversation {
   return {
@@ -236,8 +231,6 @@ export function RagChatWorkspace({
   const [totalSessions, setTotalSessions] = useState<number>(0);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
-  const [hasLegacyLocal, setHasLegacyLocal] = useState(false);
-  const [importingLocal, setImportingLocal] = useState(false);
 
   const [selectedConcept, setSelectedConcept] = useState("");
   const [selectedProblem, setSelectedProblem] = useState("");
@@ -253,14 +246,10 @@ export function RagChatWorkspace({
     async (offset = 0, append = false) => {
       setLoadingSessions(true);
       try {
-        const resp = await fetch(
-          `${resolveBackendBaseUrl()}/api/v1/mentor/sessions?session_type=chat&limit=${PAGE_SIZE}&offset=${offset}`,
-          {
-            headers: { Authorization: `Bearer ${accessToken}` },
-          },
+        const data = await apiFetch<MentorSessionListResponse>(
+          `/api/v1/mentor/sessions?session_type=chat&limit=${PAGE_SIZE}&offset=${offset}`,
+          accessToken,
         );
-        if (!resp.ok) return;
-        const data = (await resp.json()) as MentorSessionListResponse;
         setTotalSessions(data.total);
         const mapped: StoredConversation[] = data.items.map((s) => ({
           id: s.id,
@@ -270,6 +259,7 @@ export function RagChatWorkspace({
           persisted: true,
           loaded: threadCacheRef.current.has(s.id),
         }));
+        let fallbackActiveId: string | null = null;
         setConversations((prev) => {
           if (append) {
             const seen = new Set(prev.map((c) => c.id));
@@ -280,11 +270,14 @@ export function RagChatWorkspace({
           const merged = [...preserved, ...mapped];
           if (merged.length === 0) {
             const fresh = createEmptyConversation();
-            setActiveId(fresh.id);
+            fallbackActiveId = fresh.id;
             return [fresh];
           }
           return merged;
         });
+        if (fallbackActiveId) {
+          setActiveId(fallbackActiveId);
+        }
       } catch {
         // Keep current sidebar cleanly on transient network issues.
       } finally {
@@ -296,21 +289,6 @@ export function RagChatWorkspace({
 
   useEffect(() => {
     void fetchSessions(0, false);
-    if (typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Array<{ messages?: unknown[] }>;
-        if (
-          Array.isArray(parsed) &&
-          parsed.some((c) => Array.isArray(c.messages) && c.messages.length > 0)
-        ) {
-          setHasLegacyLocal(true);
-        }
-      }
-    } catch {
-      // Ignore storage errors cleanly.
-    }
   }, [fetchSessions]);
 
   const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0];
@@ -332,13 +310,10 @@ export function RagChatWorkspace({
 
     setLoadingThread(true);
     try {
-      const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/sessions/${conv.id}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (!resp.ok) {
-        throw new ApiError(resp.status, "Failed to load conversation history.");
-      }
-      const detail = (await resp.json()) as MentorSessionDetailResponse;
+      const detail = await apiFetch<MentorSessionDetailResponse>(
+        `/api/v1/mentor/sessions/${conv.id}`,
+        accessToken,
+      );
       const hydrated = hydrateSessionMessages(detail.messages);
       threadCacheRef.current.set(conv.id, hydrated);
       setConversations((prev) =>
@@ -357,54 +332,6 @@ export function RagChatWorkspace({
       setError(err instanceof Error ? err.message : "Failed to load conversation.");
     } finally {
       setLoadingThread(false);
-    }
-  }
-
-  async function handleImportLegacyChats() {
-    if (typeof window === "undefined" || importingLocal) return;
-    setImportingLocal(true);
-    setError(null);
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        setHasLegacyLocal(false);
-        return;
-      }
-      const parsed = JSON.parse(raw) as Array<{
-        title?: string;
-        messages?: Array<{ role?: string; text?: string }>;
-      }>;
-      if (!Array.isArray(parsed)) {
-        setHasLegacyLocal(false);
-        return;
-      }
-      for (const conv of parsed.slice(0, 10)) {
-        const firstUser = conv.messages?.find(
-          (m) => m.role === "user" && typeof m.text === "string" && m.text.trim().length >= 3,
-        );
-        if (!firstUser?.text) continue;
-        const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/ask`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-          },
-          body: JSON.stringify({
-            question: firstUser.text.trim().slice(0, 1000),
-            session_id: null,
-          }),
-        });
-        if (!resp.ok) {
-          throw new ApiError(resp.status, "Legacy chat import failed.");
-        }
-      }
-      window.localStorage.removeItem(STORAGE_KEY);
-      setHasLegacyLocal(false);
-      await fetchSessions(0, false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to import local chats.");
-    } finally {
-      setImportingLocal(false);
     }
   }
 
@@ -453,13 +380,9 @@ export function RagChatWorkspace({
   async function handleDeleteConversation(conv: StoredConversation) {
     if (conv.persisted) {
       try {
-        const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/sessions/${conv.id}`, {
+        await apiFetch<void>(`/api/v1/mentor/sessions/${conv.id}`, accessToken, {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${accessToken}` },
         });
-        if (!resp.ok && resp.status !== 204) {
-          throw new ApiError(resp.status, "Failed to delete conversation.");
-        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to delete conversation.");
         return;
@@ -468,18 +391,17 @@ export function RagChatWorkspace({
       setTotalSessions((t) => Math.max(0, t - 1));
     }
 
-    setConversations((prev) => {
-      const remaining = prev.filter((c) => c.id !== conv.id);
-      if (remaining.length === 0) {
-        const fresh = createEmptyConversation();
-        setActiveId(fresh.id);
-        return [fresh];
-      }
-      if (activeId === conv.id) {
-        setActiveId(remaining[0].id);
-      }
-      return remaining;
-    });
+    const remaining = conversations.filter((c) => c.id !== conv.id);
+    if (remaining.length === 0) {
+      const fresh = createEmptyConversation();
+      setConversations([fresh]);
+      setActiveId(fresh.id);
+      return;
+    }
+    setConversations(remaining);
+    if (activeId === conv.id) {
+      setActiveId(remaining[0].id);
+    }
   }
 
   async function handleSaveRename(conv: StoredConversation) {
@@ -493,18 +415,14 @@ export function RagChatWorkspace({
     if (!conv.persisted) return;
 
     try {
-      const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/sessions/${conv.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
+      const updated = await apiFetch<MentorSessionResponse>(
+        `/api/v1/mentor/sessions/${conv.id}`,
+        accessToken,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ title: clean }),
         },
-        body: JSON.stringify({ title: clean }),
-      });
-      if (!resp.ok) {
-        throw new ApiError(resp.status, "Failed to rename conversation.");
-      }
-      const updated = (await resp.json()) as MentorSessionResponse;
+      );
       setConversations((prev) =>
         prev.map((c) =>
           c.id === conv.id ? { ...c, title: updated.title?.trim() || clean } : c,
@@ -561,12 +479,8 @@ export function RagChatWorkspace({
     }
 
     try {
-      const resp = await fetch(`${resolveBackendBaseUrl()}/api/v1/mentor/ask`, {
+      const data = await apiFetch<MentorAskResponse>("/api/v1/mentor/ask", accessToken, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
         body: JSON.stringify({
           question: trimmed,
           session_id: targetConv.persisted ? targetConv.id : null,
@@ -575,13 +489,6 @@ export function RagChatWorkspace({
         }),
         signal: controller.signal,
       });
-
-      if (!resp.ok) {
-        const body = (await resp.json().catch(() => ({}))) as { detail?: string };
-        throw new ApiError(resp.status, body.detail ?? `Request failed (${resp.status})`);
-      }
-
-      const data = (await resp.json()) as MentorAskResponse;
       const mentorMsg: RagChatMessage = {
         id: `mentor-${Date.now()}`,
         role: "mentor",
@@ -647,7 +554,9 @@ export function RagChatWorkspace({
         setError(err instanceof Error ? err.message : "Failed to reach Trackwise Mentor.");
       }
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }
 
@@ -750,17 +659,6 @@ export function RagChatWorkspace({
               className="mt-1 w-full rounded-[var(--radius-sm)] border border-[var(--border)] px-2.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
             >
               {loadingSessions ? "Loading..." : "Load more"}
-            </button>
-          ) : null}
-
-          {hasLegacyLocal ? (
-            <button
-              type="button"
-              disabled={importingLocal}
-              onClick={() => void handleImportLegacyChats()}
-              className="mt-2 w-full rounded-[var(--radius-sm)] border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1.5 text-[length:var(--text-xs)] font-medium text-[var(--brand-strong)] hover:opacity-90 disabled:opacity-50"
-            >
-              {importingLocal ? "Importing..." : "Import local chats"}
             </button>
           ) : null}
         </div>

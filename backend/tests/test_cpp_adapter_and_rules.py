@@ -109,3 +109,46 @@ def test_unsupported_language_returns_explicit_limitation() -> None:
     assert result.findings == []
     assert any("C++" in msg for msg in result.limitations)
     assert result.confidence < 0.25
+
+
+def test_cpp_adapter_detects_incomplete_body_missing_return_and_stalled_while_loop() -> None:
+    empty_fn = b"class Solution { public: int solve(vector<int>& nums) { /* todo */ } };"
+    empty_res = get_language_adapter("cpp").analyse(empty_fn)
+    assert "incomplete_function_body" in {f.pattern_code for f in empty_res.findings}
+
+    stalled = b"""
+class Solution {
+public:
+    int twoPointer(vector<int>& nums, int target) {
+        int left = 0, right = nums.size() - 1;
+        while (left < right) {
+            if (nums[left] + nums[right] == target) {
+                return left;
+            }
+        }
+    }
+};
+"""
+    stalled_res = get_language_adapter("cpp").analyse(stalled)
+    stalled_codes = {f.pattern_code for f in stalled_res.findings}
+    assert "loop_progress_missing" in stalled_codes
+    assert "missing_return_statement" in stalled_codes
+
+    valid_while = b"""
+class Solution {
+public:
+    int twoPointerOk(vector<int>& nums, int target) {
+        int left = 0, right = static_cast<int>(nums.size()) - 1;
+        while (left < right) {
+            int sum = nums[left] + nums[right];
+            if (sum == target) return left;
+            if (sum < target) ++left;
+            else --right;
+        }
+        return -1;
+    }
+};
+"""
+    ok_res = get_language_adapter("cpp").analyse(valid_while)
+    assert "loop_progress_missing" not in {f.pattern_code for f in ok_res.findings}
+    assert "missing_return_statement" not in {f.pattern_code for f in ok_res.findings}

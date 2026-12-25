@@ -56,12 +56,10 @@ jobs:
       - name: Run authenticated Playwright journey
         run: npx playwright test e2e/authenticated.spec.ts
 
-      - name: Upload Playwright report and traces
+      - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b5a0449e92b4886f43607fa02 # v4.6.2
         with:
           name: production-e2e-report
-          path: |
-            frontend/playwright-report/
-            frontend/test-results/
-          retention-days: 14
+          path: frontend/playwright-report/
+          retention-days: 3

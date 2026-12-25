@@ -1,11 +1,9 @@
-import { redirect } from "next/navigation";
 import { CatalogueWorkspace } from "@/components/catalogue-workspace";
 import { AppShell } from "@/components/ui/app-shell";
 import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import { buildProblemsApiQuery, parseCatalogueSearchParams } from "@/lib/catalogue";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type { ConceptSummary, ProblemSummary } from "@/types/api";
 
 interface ProblemListResult {
@@ -27,17 +25,7 @@ export default async function ProblemsPage({
     limit?: string;
   }>;
 }) {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
+  const session = await requireSession();
 
   const rawParams = await searchParams;
   const state = parseCatalogueSearchParams(rawParams);

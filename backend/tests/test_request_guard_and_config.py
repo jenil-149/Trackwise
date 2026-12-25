@@ -117,6 +117,19 @@ async def test_conflicting_content_length_headers_return_400() -> None:
     )
     assert status_code == 400
     assert headers["x-correlation-id"] == "cid-conflict-1"
+    assert headers["x-content-type-options"] == "nosniff"
+    assert headers["x-frame-options"] == "DENY"
+    assert headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_security_headers_attached_to_normal_responses() -> None:
+    app = _make_small_limit_app()
+    client = TestClient(app)
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["x-frame-options"] == "DENY"
+    assert resp.headers["referrer-policy"] == "strict-origin-when-cross-origin"
 
 
 def test_oversized_content_length_returns_413_and_preserves_correlation_id() -> None:

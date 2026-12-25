@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import nextConfig from "../../next.config";
 import { DesignSystemPreview } from "@/components/design-system-preview";
 import { ThemeControl } from "@/components/theme-control";
 
@@ -54,5 +55,17 @@ describe("ThemeControl", () => {
         Object.defineProperty(window, "localStorage", originalDescriptor);
       }
     }
+  });
+});
+
+describe("nextConfig security headers", () => {
+  it("defines baseline security headers on all routes", async () => {
+    expect(nextConfig.headers).toBeDefined();
+    const rules = await nextConfig.headers!();
+    expect(rules[0].source).toBe("/(.*)");
+    const byKey = Object.fromEntries(rules[0].headers.map((h) => [h.key, h.value]));
+    expect(byKey["X-Content-Type-Options"]).toBe("nosniff");
+    expect(byKey["X-Frame-Options"]).toBe("DENY");
+    expect(byKey["Referrer-Policy"]).toBe("strict-origin-when-cross-origin");
   });
 });

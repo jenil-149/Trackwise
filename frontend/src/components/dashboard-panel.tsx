@@ -19,7 +19,6 @@ import type {
   AnalyticsResponse,
   LearnerProfileResponse,
   MasteryState,
-  WorkoutResponse,
 } from "@/types/api";
 
 const ORDER: Record<MasteryState, number> = {
@@ -81,7 +80,6 @@ export function DashboardPanel({
 }: {
   accessToken?: string;
   profile: LearnerProfileResponse;
-  workout?: WorkoutResponse | null;
   analytics?: AnalyticsResponse | null;
 }) {
   const [showAllConcepts, setShowAllConcepts] = useState(false);
@@ -242,20 +240,18 @@ export function DashboardPanel({
         </div>
       ) : (
         <MetricStrip
-          items={[
-            { label: "Problems solved", value: profile.solved_problem_count, tone: "accent" },
-            { label: "Mastered", value: profile.mastered_problem_count, tone: "ok" },
-            {
-              label: "Proficient concepts",
-              value: `${profile.proficient_count + profile.strong_count} / ${profile.concepts.length}`,
-              tone: "default",
-            },
-            {
-              label: "Active mistakes",
-              value: profile.active_mistake_patterns.length,
-              tone: profile.active_mistake_patterns.length > 0 ? "danger" : "default",
-            },
-          ]}
+          items={summaryStats.map((stat) => ({
+            label: stat.label,
+            value: stat.value,
+            tone:
+              stat.label === "Problems solved"
+                ? "accent"
+                : stat.label === "Mastered"
+                  ? "ok"
+                  : stat.label === "Active mistakes" && profile.active_mistake_patterns.length > 0
+                    ? "danger"
+                    : "default",
+          }))}
         />
       )}
 

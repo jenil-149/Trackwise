@@ -33,6 +33,9 @@ class CppFunctionSignal:
     line_end: int
     line_count: int
     max_nesting: int
+    return_type: str = ""
+    has_return_statement: bool = False
+    is_empty_body: bool = False
     is_recursive: bool = False
     has_early_base_return: bool = False
     constant_subscript_lines: list[tuple[int, str]] = field(default_factory=list)
@@ -46,6 +49,7 @@ class CppSignals:
     functions: list[CppFunctionSignal] = field(default_factory=list)
     inclusive_size_loops: list[tuple[int, int, str]] = field(default_factory=list)
     unsigned_size_sub_loops: list[tuple[int, int, str]] = field(default_factory=list)
+    unupdated_while_loops: list[tuple[int, int, str, list[str]]] = field(default_factory=list)
     nested_scan_spots: list[tuple[int, int, str]] = field(default_factory=list)
     repeated_loop_call_spots: list[tuple[int, int, str]] = field(default_factory=list)
     max_loop_depth: int = 0
@@ -152,6 +156,110 @@ def _collect_declared_names(decl_node: tree_sitter.Node) -> list[str]:
     return names
 
 
+_IGNORED_COND_IDENTS = frozenset({"true", "false", "nullptr", "NULL", "size", "length", "empty"})
+
+
+def _has_fallback_return(body: tree_sitter.Node) -> bool:
+    """Return True if the function body has a top-level return or covering if/else return."""
+    for child in body.children:
+        if child.type == "return_statement":
+            return True
+        if child.type == "if_statement":
+            cons = child.child_by_field_name("consequence")
+            alt = child.child_by_field_name("alternative")
+            if (
+                cons is not None
+                and alt is not None
+                and _subtree_has_return(cons)
+                and _subtree_has_return(alt)
+            ):
+                return True
+    return False
+
+
+def _subtree_has_return(node: tree_sitter.Node) -> bool:
+    if node.type == "return_statement":
+        return True
+    return any(_subtree_has_return(c) for c in node.children)
+
+
+def _body_is_empty(body: tree_sitter.Node | None) -> bool:
+    if body is None:
+        return True
+    return not any(c.type not in {"{", "}", "comment"} for c in body.children)
+
+
+def _inspect_while_loop_progress(loop_node: tree_sitter.Node, signals: CppSignals) -> None:
+    """Flag while(cond) loops where none of the condition identifiers are mutated in the body."""
+    if loop_node.type != "while_statement":
+        return
+    cond = loop_node.child_by_field_name("condition")
+    body = loop_node.child_by_field_name("body")
+    if cond is None or body is None:
+        return
+
+    cond_idents: list[str] = []
+    seen: set[str] = set()
+    stack = [cond]
+    while stack:
+        cur = stack.pop()
+        if cur.type == "identifier":
+            name = _node_text(cur)
+            if name and name not in _IGNORED_COND_IDENTS and name not in seen:
+                seen.add(name)
+                cond_idents.append(name)
+        elif cur.type == "field_expression":
+            arg = cur.child_by_field_name("argument")
+            if arg is not None:
+                stack.append(arg)
+        else:
+            stack.extend(cur.children)
+
+    if not cond_idents:
+        return
+
+    # Consider an identifier progressed if mutated via =/+=/-=/++/-- or method call (e.g. q.pop()).
+    mutated = False
+    body_stack = [body]
+    while body_stack and not mutated:
+        cur = body_stack.pop()
+        if cur.type in {"update_expression", "assignment_expression"}:
+            target = (
+                cur.child_by_field_name("left")
+                if cur.type == "assignment_expression"
+                else cur.child_by_field_name("argument")
+            )
+            if target is not None:
+                target_text = _node_text(target)
+                if any(
+                    target_text == name or target_text.startswith((f"{name}.", f"{name}->"))
+                    for name in cond_idents
+                ):
+                    mutated = True
+                    break
+        elif cur.type == "call_expression":
+            fn_node = cur.child_by_field_name("function")
+            if fn_node is not None and fn_node.type == "field_expression":
+                recv = fn_node.child_by_field_name("argument")
+                if recv is not None and _node_text(recv) in seen:
+                    mutated = True
+                    break
+        elif cur.type == "return_statement" and len(cond_idents) == 1:
+            # Skip simple single-guard loops that only return? No, still check mutation.
+            pass
+        body_stack.extend(cur.children)
+
+    if not mutated:
+        signals.unupdated_while_loops.append(
+            (
+                loop_node.start_point.row + 1,
+                loop_node.end_point.row + 1,
+                _node_text(cond)[:120],
+                cond_idents[:4],
+            )
+        )
+
+
 def _inspect_for_condition(loop_node: tree_sitter.Node, signals: CppSignals) -> None:
     if loop_node.type != "for_statement":
         return
@@ -247,12 +355,16 @@ def _walk_tree(root: tree_sitter.Node) -> CppSignals:
             fn_start = node.start_point.row + 1
             fn_end = node.end_point.row + 1
             body = node.child_by_field_name("body")
+            ret_node = node.child_by_field_name("type")
             fn_ctx = CppFunctionSignal(
                 name=fn_name,
                 line_start=fn_start,
                 line_end=fn_end,
                 line_count=fn_end - fn_start + 1,
                 max_nesting=0,
+                return_type=_node_text(ret_node) if ret_node is not None else "",
+                has_return_statement=_has_fallback_return(body) if body is not None else False,
+                is_empty_body=_body_is_empty(body),
                 has_emptiness_guard=_has_emptiness_guard(body) if body is not None else False,
                 has_early_base_return=(
                     _has_early_base_return(body, fn_name) if body is not None else False
@@ -267,6 +379,7 @@ def _walk_tree(root: tree_sitter.Node) -> CppSignals:
             next_loop_depth = loop_depth + 1
             signals.max_loop_depth = max(signals.max_loop_depth, next_loop_depth)
             _inspect_for_condition(node, signals)
+            _inspect_while_loop_progress(node, signals)
             if next_loop_depth == 2:
                 signals.nested_scan_spots.append(
                     (

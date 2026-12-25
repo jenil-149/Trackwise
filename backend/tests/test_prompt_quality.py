@@ -137,7 +137,7 @@ def test_deterministic_findings_serializer_and_single_sighting_guard() -> None:
 
 def test_prompt_versions_and_v2_schema_backward_compatibility() -> None:
     assert LLM_PROMPT_VERSION == "llm-v2"
-    assert MENTOR_PROMPT_VERSION == "mentor-v2"
+    assert MENTOR_PROMPT_VERSION == "mentor-v3"
     assert RAG_QA_PROMPT_VERSION == "rag-qa-v2"
 
     assert "prerequisite" in _SYSTEM_INSTRUCTION.lower()

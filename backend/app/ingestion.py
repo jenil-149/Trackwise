@@ -272,6 +272,7 @@ async def fetch_leetcode_public_submissions(
     username: str,
     limit: int = 20,
     transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> list[JsonImportItem]:
     """Fetch permitted public recent submissions for a LeetCode handle (no cookies/code)."""
     clean_username = username.strip()
@@ -281,24 +282,24 @@ async def fetch_leetcode_public_submissions(
             detail="LeetCode username may contain only letters, numbers, '-' and '_'.",
         )
 
+    headers = {
+        "Content-Type": "application/json",
+        "Origin": "https://leetcode.com",
+        "Referer": "https://leetcode.com",
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+        ),
+    }
+    json_body = {
+        "query": _RECENT_SUBMISSIONS_QUERY,
+        "variables": {"username": clean_username, "limit": limit},
+    }
     try:
-        async with httpx.AsyncClient(timeout=10.0, transport=transport) as client:
-            resp = await client.post(
-                _LEETCODE_GRAPHQL_URL,
-                headers={
-                    "Content-Type": "application/json",
-                    "Origin": "https://leetcode.com",
-                    "Referer": "https://leetcode.com",
-                    "User-Agent": (
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                        "Chrome/131.0.0.0 Safari/537.36"
-                    ),
-                },
-                json={
-                    "query": _RECENT_SUBMISSIONS_QUERY,
-                    "variables": {"username": clean_username, "limit": limit},
-                },
-            )
+        if http_client is not None and transport is None:
+            resp = await http_client.post(_LEETCODE_GRAPHQL_URL, headers=headers, json=json_body)
+        else:
+            async with httpx.AsyncClient(timeout=10.0, transport=transport) as client:
+                resp = await client.post(_LEETCODE_GRAPHQL_URL, headers=headers, json=json_body)
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -380,6 +381,7 @@ async def run_provider_sync(
     payload: SyncRequest,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
     enrichment_limit: int = 0,
+    http_client: httpx.AsyncClient | None = None,
 ) -> SyncResponse:
     normalized_provider = provider.strip().lower()
     if normalized_provider in {"leetcode_cookie", "leetcode_session"}:
@@ -430,6 +432,7 @@ async def run_provider_sync(
                 username=fetched_handle,
                 limit=payload.limit,
                 transport=graphql_transport,
+                http_client=http_client,
             )
         except HTTPException as exc:
             await store.upsert_sync_state(

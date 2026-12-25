@@ -264,13 +264,7 @@ describe("RagChatWorkspace", () => {
     });
   });
 
-  it("supports creating a new chat session and offers optional legacy localStorage import", async () => {
-    window.localStorage.setItem(
-      "trackwise:mentor-chat:conversations:v2",
-      JSON.stringify([
-        { id: "old-1", title: "Old chat", messages: [{ role: "user", text: "How do heaps work?" }] },
-      ]),
-    );
+  it("supports creating a new chat session without legacy localStorage migration chrome", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(emptySessionsResponse()));
 
     render(<RagChatWorkspace accessToken="tok" concepts={CONCEPTS} problems={PROBLEMS} />);
@@ -282,11 +276,58 @@ describe("RagChatWorkspace", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/RAG Mentor/i)).toBeNull();
-    expect(await screen.findByRole("button", { name: /Import local chats/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Import local chats/i })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /New chat/i }));
     expect(
       screen.getAllByRole("button", { name: /^Rename New conversation/i }).length,
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps loading active for a newer request when an aborted request settles", async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(emptySessionsResponse())
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<RagChatWorkspace accessToken="tok" concepts={CONCEPTS} problems={PROBLEMS} />);
+
+    const input = screen.getByLabelText(/Ask a question grounded/i);
+    fireEvent.change(input, { target: { value: "First question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Mentor" }));
+    expect(screen.getByRole("button", { name: "Stop generation" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /New chat/i }));
+    fireEvent.change(input, { target: { value: "Second question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Mentor" }));
+    expect(screen.getByRole("button", { name: "Stop generation" })).toBeInTheDocument();
+
+    rejectFirst(new DOMException("Aborted", "AbortError"));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Stop generation" })).toBeInTheDocument();
+    });
+
+    resolveSecond({
+      ok: true,
+      status: 200,
+      json: async () => makeAskResponse({ answer: "Second reply arrived." }),
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Second reply arrived.")).toBeInTheDocument();
+    });
   });
 });

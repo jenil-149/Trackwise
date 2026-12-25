@@ -3,20 +3,40 @@ name: Production Smoke Checks
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/15 * * * *"
+    # Hourly lightweight curl health check; Playwright browser smoke runs once daily below.
+    - cron: "0 * * * *"
+    - cron: "15 5 * * *"
   deployment_status:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  smoke:
-    name: Health & Public Smoke Suite
+  health-ping:
+    name: Lightweight Health Ping
     if: github.event_name != 'deployment_status' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      E2E_BASE_URL: ${{ vars.PROD_FRONTEND_URL || 'https://trackwise-seven-roan.vercel.app' }}
+      E2E_API_BASE_URL: ${{ vars.PROD_BACKEND_URL || 'https://trackwise-backend-ypmt.onrender.com' }}
+    steps:
+      - name: Check frontend & backend health endpoints
+        run: |
+          curl -fsS --max-time 30 --retry 2 --retry-delay 3 "${E2E_BASE_URL}/api/health"
+          curl -fsS --max-time 60 --retry 2 --retry-delay 5 "${E2E_API_BASE_URL}/health"
+
+  smoke:
+    name: Public Playwright Smoke Suite
+    needs: health-ping
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success') ||
+      (github.event_name == 'schedule' && github.event.schedule == '15 5 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -28,11 +48,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Check frontend & backend health endpoints
-        run: |
-          curl -fsS --max-time 30 --retry 2 --retry-delay 3 "${E2E_BASE_URL}/api/health"
-          curl -fsS --max-time 60 --retry 2 --retry-delay 5 "${E2E_API_BASE_URL}/health"
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -51,10 +66,8 @@ jobs:
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b5a0449e92b4886f43607fa02 # v4.6.2
         with:
           name: production-smoke-report
-          path: |
-            frontend/playwright-report/
-            frontend/test-results/
-          retention-days: 7
+          path: frontend/playwright-report/
+          retention-days: 3

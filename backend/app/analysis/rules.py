@@ -37,12 +37,12 @@ def evaluate_cpp_rules(
                     f"starting at line {first_err.line}, column {first_err.column}."
                 ),
                 inferred_risk=(
-                    "Incomplete or malformed C++ syntax may hide control-flow structures "
-                    "from downstream checks."
+                    "Incomplete or unclosed C++ syntax prevented full inspection below line "
+                    f"{first_err.line}; code before it may still be structurally sound."
                 ),
                 uncertainty_note=(
-                    "Fix or paste complete function/class syntax to obtain higher-confidence "
-                    "structural analysis."
+                    "Check for missing braces, semicolons, or unfinished expressions near line "
+                    f"{first_err.line} and re-run analysis."
                 ),
                 confidence=round(0.90, 3),
             )
@@ -100,7 +100,82 @@ def evaluate_cpp_rules(
             )
         )
 
+    for line_start, line_end, cond_text, idents in signals.unupdated_while_loops:
+        names = ", ".join(idents)
+        findings.append(
+            AnalysisFinding(
+                finding_key=f"loop_progress_missing:L{line_start}",
+                pattern_code="loop_progress_missing",
+                severity="warning",
+                line_start=line_start,
+                line_end=line_end,
+                observed_evidence=(
+                    f"Lines {line_start}-{line_end}: while condition '{cond_text}' depends on "
+                    f"({names}), but no update to those variables was found inside the loop body."
+                ),
+                inferred_risk=(
+                    "Loop condition may never become false (infinite loop / TLE) or pointer/state "
+                    "updates may not be written yet."
+                ),
+                uncertainty_note=(
+                    "Updates inside helper calls or references are not tracked by static AST rules."
+                ),
+                confidence=round(0.75 * confidence_scale, 3),
+            )
+        )
+
     for fn in signals.functions:
+        if fn.is_empty_body:
+            findings.append(
+                AnalysisFinding(
+                    finding_key=f"incomplete_function_body:{fn.name}:L{fn.line_start}",
+                    pattern_code="incomplete_function_body",
+                    severity="info",
+                    line_start=fn.line_start,
+                    line_end=fn.line_end,
+                    observed_evidence=(
+                        f"Line {fn.line_start}: function '{fn.name}' signature is valid, "
+                        "but its body has no executable statements yet."
+                    ),
+                    inferred_risk="Implementation is unfinished; logic cannot be evaluated yet.",
+                    uncertainty_note=(
+                        "Add the core data structure or loop invariant step, then re-analyse."
+                    ),
+                    confidence=round(0.92 * confidence_scale, 3),
+                )
+            )
+            continue
+
+        is_non_void = bool(
+            fn.return_type
+            and fn.return_type != "void"
+            and fn.name != "main"
+            and not fn.name.startswith("~")
+        )
+        if is_non_void and not fn.has_return_statement and not has_parse_errors:
+            findings.append(
+                AnalysisFinding(
+                    finding_key=f"missing_return_statement:{fn.name}:L{fn.line_start}",
+                    pattern_code="missing_return_statement",
+                    severity="warning",
+                    line_start=fn.line_start,
+                    line_end=fn.line_end,
+                    observed_evidence=(
+                        f"Lines {fn.line_start}-{fn.line_end}: non-void function '{fn.name}' "
+                        f"(returns '{fn.return_type}') has no 'return' statement."
+                    ),
+                    inferred_risk=(
+                        "Missing return causes undefined behavior or compilation failure once "
+                        "all branches are completed."
+                    ),
+                    uncertainty_note=(
+                        "This is expected if you are still drafting the loop before writing "
+                        "the final return value."
+                    ),
+                    confidence=round(0.84 * confidence_scale, 3),
+                )
+            )
+
         if fn.constant_subscript_lines and not fn.has_emptiness_guard:
             first_line, expr = fn.constant_subscript_lines[0]
             findings.append(

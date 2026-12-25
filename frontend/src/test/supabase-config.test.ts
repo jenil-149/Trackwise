@@ -35,5 +35,11 @@ describe("getSupabasePublicConfig", () => {
     const response = await middleware(new NextRequest("http://localhost:3000/problems"));
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("http://localhost:3000/login?setup=missing_env");
+
+    const dashboardResp = await middleware(new NextRequest("http://localhost:3000/dashboard"));
+    expect(dashboardResp.status).toBe(307);
+    expect(dashboardResp.headers.get("location")).toBe(
+      "http://localhost:3000/login?setup=missing_env",
+    );
   });
 });

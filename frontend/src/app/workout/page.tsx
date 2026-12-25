@@ -1,24 +1,12 @@
-import { redirect } from "next/navigation";
 import { AppShell } from "@/components/ui/app-shell";
 import { PageHeader } from "@/components/ui/primitives";
 import { WorkoutPanel } from "@/components/workout-panel";
 import { apiFetch } from "@/lib/api";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type { WorkoutResponse } from "@/types/api";
 
 export default async function WorkoutPage() {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
+  const session = await requireSession();
 
   let workout: WorkoutResponse | null = null;
   let error: string | null = null;

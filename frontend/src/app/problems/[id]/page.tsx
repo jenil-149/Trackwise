@@ -1,6 +1,5 @@
 import { ArrowLeft, ArrowSquareOut } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { AppShell } from "@/components/ui/app-shell";
 import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { ManualSubmissionForm } from "@/components/manual-submission-form";
@@ -8,8 +7,7 @@ import { MentorDrawer } from "@/components/mentor-drawer";
 import { ReflectionForm } from "@/components/reflection-form";
 import { OutcomeBadge, ProblemStatusBadge } from "@/components/status-badge";
 import { apiFetch } from "@/lib/api";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type {
   PracticeEventResponse,
   ProblemDetail,
@@ -21,18 +19,8 @@ export default async function ProblemDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
+  const session = await requireSession();
   const { id } = await params;
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
 
   let problem: ProblemDetail | null = null;
   let submissions: SubmissionResponse[] = [];

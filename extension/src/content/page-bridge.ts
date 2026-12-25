@@ -106,6 +106,86 @@ export function installSubmissionObserver(targetWindow: Window = window): void {
   };
 }
 
+async function fetchRecentSubmissionsViaGraphql(
+  limit: number,
+  includeAcFallback: boolean,
+): Promise<{
+  recent: Array<Record<string, unknown>>;
+  recentAc: Array<Record<string, unknown>>;
+}> {
+  const userResp = await fetch("/graphql", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: "query globalUserStatus { userStatus { username } }",
+      variables: {},
+    }),
+  });
+  if (!userResp.ok) return { recent: [], recentAc: [] };
+  const userJson = (await userResp.json()) as {
+    data?: { userStatus?: { username?: string | null } };
+  };
+  const username = userJson?.data?.userStatus?.username?.trim();
+  if (!username) return { recent: [], recentAc: [] };
+
+  const acBlock = includeAcFallback
+    ? `recentAcSubmissionList(username: $username, limit: $limit) { id title titleSlug timestamp }`
+    : "";
+  const subResp = await fetch("/graphql", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: `
+        query extRecentSubmissions($username: String!, $limit: Int!) {
+          recentSubmissionList(username: $username, limit: $limit) {
+            id title titleSlug timestamp statusDisplay lang
+          }
+          ${acBlock}
+        }
+      `,
+      variables: { username, limit },
+    }),
+  });
+  if (!subResp.ok) return { recent: [], recentAc: [] };
+  const subJson = (await subResp.json()) as {
+    data?: {
+      recentSubmissionList?: Array<Record<string, unknown>>;
+      recentAcSubmissionList?: Array<Record<string, unknown>>;
+    };
+  };
+  return {
+    recent: subJson?.data?.recentSubmissionList ?? [],
+    recentAc: subJson?.data?.recentAcSubmissionList ?? [],
+  };
+}
+
+function rowToSubmissionEvent(
+  entry: Record<string, unknown>,
+  fallbackStatus?: string,
+): DetectedSubmissionEvent | null {
+  const rawId = entry.id;
+  const rawSlug = entry.titleSlug;
+  const slug = typeof rawSlug === "string" ? rawSlug.trim().toLowerCase() : "";
+  if (!rawId || !slug) return null;
+  const tsNum = Number(entry.timestamp ?? 0);
+  return {
+    externalSubmissionId: String(rawId),
+    problemSlug: slug,
+    problemTitle: typeof entry.title === "string" ? entry.title : undefined,
+    outcome: normalizeSubmissionOutcome(
+      typeof entry.statusDisplay === "string" ? entry.statusDisplay : fallbackStatus ?? null,
+    ),
+    language: typeof entry.lang === "string" && entry.lang ? entry.lang : "unknown",
+    submittedAt:
+      Number.isFinite(tsNum) && tsNum > 0
+        ? new Date(tsNum * 1000).toISOString()
+        : new Date().toISOString(),
+    source: "leetcode_graphql_latest",
+  };
+}
+
 async function fetchRecent30DaySubmissionsOnPage(
   days = 30,
 ): Promise<DetectedSubmissionEvent[]> {
@@ -117,33 +197,16 @@ async function fetchRecent30DaySubmissionsOnPage(
     entry: Record<string, unknown>,
     fallbackStatus?: string,
   ): number | null => {
-    const rawId = entry.id;
-    const rawSlug = entry.titleSlug;
-    const slug = typeof rawSlug === "string" ? rawSlug.trim().toLowerCase() : "";
-    if (!rawId || !slug) return null;
-    const extId = String(rawId);
     const tsNum = Number(entry.timestamp ?? 0);
     if (Number.isFinite(tsNum) && tsNum > 0 && tsNum < cutoffSec) {
       return tsNum;
     }
-    if (seenIds.has(extId)) return Number.isFinite(tsNum) ? tsNum : null;
-    seenIds.add(extId);
-    collected.push({
-      externalSubmissionId: extId,
-      problemSlug: slug,
-      problemTitle: typeof entry.title === "string" ? entry.title : undefined,
-      outcome: normalizeSubmissionOutcome(
-        typeof entry.statusDisplay === "string"
-          ? entry.statusDisplay
-          : fallbackStatus ?? null,
-      ),
-      language: typeof entry.lang === "string" && entry.lang ? entry.lang : "unknown",
-      submittedAt:
-        Number.isFinite(tsNum) && tsNum > 0
-          ? new Date(tsNum * 1000).toISOString()
-          : new Date().toISOString(),
-      source: "leetcode_graphql_latest",
-    });
+    const ev = rowToSubmissionEvent(entry, fallbackStatus);
+    if (!ev || seenIds.has(ev.externalSubmissionId)) {
+      return Number.isFinite(tsNum) ? tsNum : null;
+    }
+    seenIds.add(ev.externalSubmissionId);
+    collected.push(ev);
     return Number.isFinite(tsNum) ? tsNum : null;
   };
 
@@ -200,53 +263,9 @@ async function fetchRecent30DaySubmissionsOnPage(
 
   if (collected.length === 0) {
     try {
-      const userResp = await fetch("/graphql", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: "query globalUserStatus { userStatus { username } }",
-          variables: {},
-        }),
-      });
-      if (userResp.ok) {
-        const userJson = (await userResp.json()) as {
-          data?: { userStatus?: { username?: string | null } };
-        };
-        const username = userJson?.data?.userStatus?.username?.trim();
-        if (username) {
-          const subResp = await fetch("/graphql", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              query: `
-                query extRecentFallback($username: String!, $limit: Int!) {
-                  recentSubmissionList(username: $username, limit: $limit) {
-                    id title titleSlug timestamp statusDisplay lang
-                  }
-                  recentAcSubmissionList(username: $username, limit: $limit) {
-                    id title titleSlug timestamp
-                  }
-                }
-              `,
-              variables: { username, limit: 50 },
-            }),
-          });
-          if (subResp.ok) {
-            const subJson = (await subResp.json()) as {
-              data?: {
-                recentSubmissionList?: Array<Record<string, unknown>>;
-                recentAcSubmissionList?: Array<Record<string, unknown>>;
-              };
-            };
-            for (const row of subJson?.data?.recentSubmissionList ?? []) pushEntry(row);
-            for (const row of subJson?.data?.recentAcSubmissionList ?? []) {
-              pushEntry(row, "Accepted");
-            }
-          }
-        }
-      }
+      const { recent, recentAc } = await fetchRecentSubmissionsViaGraphql(50, true);
+      for (const row of recent) pushEntry(row);
+      for (const row of recentAc) pushEntry(row, "Accepted");
     } catch {
       // Return whatever collected cleanly
     }
@@ -265,66 +284,15 @@ async function fetchLatestSubmissionOnPage(
 
   // Try LeetCode's same-origin signed-in GraphQL session for recent submission metadata (no cookies stored).
   try {
-    const userResp = await fetch("/graphql", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query: "query globalUserStatus { userStatus { username } }",
-        variables: {},
-      }),
-    });
-    if (userResp.ok) {
-      const userJson = (await userResp.json()) as {
-        data?: { userStatus?: { username?: string | null } };
-      };
-      const username = userJson?.data?.userStatus?.username?.trim();
-      if (username) {
-        const subResp = await fetch("/graphql", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query: `
-              query recentExtSubmissions($username: String!, $limit: Int!) {
-                recentSubmissionList(username: $username, limit: $limit) {
-                  id title titleSlug timestamp statusDisplay lang
-                }
-              }
-            `,
-            variables: { username, limit: 10 },
-          }),
-        });
-        if (subResp.ok) {
-          const subJson = (await subResp.json()) as {
-            data?: { recentSubmissionList?: Array<Record<string, unknown>> };
-          };
-          const list = subJson?.data?.recentSubmissionList ?? [];
-          const match = activeSlug
-            ? list.find((item) => String(item.titleSlug ?? "").toLowerCase() === activeSlug)
-            : list[0];
-          if (match && match.id && match.titleSlug) {
-            const tsNum = Number(match.timestamp ?? 0);
-            const sub: DetectedSubmissionEvent = {
-              externalSubmissionId: String(match.id),
-              problemSlug: String(match.titleSlug).toLowerCase(),
-              problemTitle:
-                typeof match.title === "string" ? match.title : undefined,
-              outcome: normalizeSubmissionOutcome(
-                typeof match.statusDisplay === "string" ? match.statusDisplay : null,
-              ),
-              language:
-                typeof match.lang === "string" && match.lang ? match.lang : "unknown",
-              submittedAt:
-                Number.isFinite(tsNum) && tsNum > 0
-                  ? new Date(tsNum * 1000).toISOString()
-                  : new Date().toISOString(),
-              source: "leetcode_graphql_latest",
-            };
-            recentSubmissionsBySlug.set(sub.problemSlug, sub);
-            return sub;
-          }
-        }
+    const { recent } = await fetchRecentSubmissionsViaGraphql(10, false);
+    const match = activeSlug
+      ? recent.find((item) => String(item.titleSlug ?? "").toLowerCase() === activeSlug)
+      : recent[0];
+    if (match) {
+      const sub = rowToSubmissionEvent(match);
+      if (sub) {
+        recentSubmissionsBySlug.set(sub.problemSlug, sub);
+        return sub;
       }
     }
   } catch {

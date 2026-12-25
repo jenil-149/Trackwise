@@ -27,6 +27,40 @@ function toLocalDateIso(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function getDayStats(
+  dateObj: Date,
+  byDate: Map<string, AnalyticsDailyPoint>,
+  todayMidnight: Date,
+  minKnownDate: string | null,
+) {
+  const iso = toLocalDateIso(dateObj);
+  const point = byDate.get(iso);
+  const submissions = point?.submissions ?? 0;
+  const reflections = point?.reflections ?? 0;
+  const count = submissions + reflections;
+  const beforeHistory = minKnownDate !== null ? iso < minKnownDate : true;
+  const unavailable = dateObj > todayMidnight || (count === 0 && beforeHistory);
+  return { iso, submissions, reflections, count, unavailable };
+}
+
+function formatDayLabel(day: {
+  date: string;
+  count: number;
+  submissions: number;
+  reflections: number;
+  unavailable: boolean;
+}): string {
+  const humanDate = new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  if (day.count > 0) {
+    return `${humanDate}: ${day.submissions} submission(s), ${day.reflections} reflection(s)`;
+  }
+  return day.unavailable ? `${humanDate}: No historical data` : `${humanDate}: 0 learning actions`;
+}
+
 export function ActivityHeatmap({
   dailySeries,
   selectedDate,
@@ -103,14 +137,12 @@ export function ActivityHeatmap({
 
     for (let d = 1; d <= lastDay.getDate(); d++) {
       const dateObj = new Date(selectedYear, selectedMonth, d);
-      const iso = toLocalDateIso(dateObj);
-      const point = byDate.get(iso);
-      const submissions = point?.submissions ?? 0;
-      const reflections = point?.reflections ?? 0;
-      const count = submissions + reflections;
-      const inFuture = dateObj > todayMidnight;
-      const beforeHistory = minKnownDate !== null ? iso < minKnownDate : true;
-      const unavailable = inFuture || (count === 0 && beforeHistory);
+      const { iso, submissions, reflections, count, unavailable } = getDayStats(
+        dateObj,
+        byDate,
+        todayMidnight,
+        minKnownDate,
+      );
       const isToday =
         selectedYear === currentYear &&
         selectedMonth === currentMonth &&
@@ -167,15 +199,17 @@ export function ActivityHeatmap({
       const week: (typeof weeks)[number] = [];
       let monthForColumn = -1;
       for (let dow = 0; dow < 7; dow++) {
-        const iso = toLocalDateIso(cursor);
         const outsideYear = cursor.getFullYear() !== selectedYear;
-        const point = outsideYear ? undefined : byDate.get(iso);
-        const submissions = point?.submissions ?? 0;
-        const reflections = point?.reflections ?? 0;
-        const count = submissions + reflections;
-        const inFuture = cursor > todayMidnight;
-        const beforeHistory = minKnownDate !== null ? iso < minKnownDate : true;
-        const unavailable = !outsideYear && (inFuture || (count === 0 && beforeHistory));
+        const stats = outsideYear
+          ? {
+              iso: toLocalDateIso(cursor),
+              submissions: 0,
+              reflections: 0,
+              count: 0,
+              unavailable: false,
+            }
+          : getDayStats(cursor, byDate, todayMidnight, minKnownDate);
+        const { iso, submissions, reflections, count, unavailable } = stats;
 
         if (!outsideYear) {
           if (monthForColumn === -1 && cursor.getDate() <= 7) {
@@ -447,20 +481,13 @@ export function ActivityHeatmap({
                         <span key={cell.key} className="h-7 w-7 sm:h-8 sm:w-8" aria-hidden="true" />
                       );
                     }
-                    const humanDate = new Date(`${cell.date}T00:00:00`).toLocaleDateString(
-                      undefined,
-                      {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      },
-                    );
-                    const label =
-                      cell.count > 0
-                        ? `${humanDate}: ${cell.submissions} submission(s), ${cell.reflections} reflection(s)`
-                        : cell.unavailable
-                          ? `${humanDate}: No historical data`
-                          : `${humanDate}: 0 learning actions`;
+                    const label = formatDayLabel({
+                      date: cell.date,
+                      count: cell.count,
+                      submissions: cell.submissions,
+                      reflections: cell.reflections,
+                      unavailable: cell.unavailable,
+                    });
 
                     return (
                       <button
@@ -568,20 +595,7 @@ export function ActivityHeatmap({
                                 />
                               );
                             }
-                            const humanDate = new Date(`${day.date}T00:00:00`).toLocaleDateString(
-                              undefined,
-                              {
-                                month: "short",
-                                day: "numeric",
-                                year: "numeric",
-                              },
-                            );
-                            const label =
-                              day.count > 0
-                                ? `${humanDate}: ${day.submissions} submission(s), ${day.reflections} reflection(s)`
-                                : day.unavailable
-                                  ? `${humanDate}: No historical data`
-                                  : `${humanDate}: 0 learning actions`;
+                            const label = formatDayLabel(day);
 
                             return (
                               <button

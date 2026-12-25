@@ -11,7 +11,6 @@ import ipaddress
 import time
 from collections import defaultdict, deque
 from threading import Lock
-from typing import Protocol
 from uuid import UUID
 
 from fastapi import HTTPException, Request, status
@@ -48,12 +47,6 @@ class RateLimitExceededError(HTTPException):
             detail=detail,
             headers=headers,
         )
-
-
-class RateLimiterBackend(Protocol):
-    """Backend contract for single-instance or future Redis rate limiters."""
-
-    def check_and_record(self, key: RateLimitKey, *, now: float | None = None) -> None: ...
 
 
 class SlidingWindowRateLimiter:
@@ -160,15 +153,19 @@ class AsyncUserLockPool:
 
 
 def extract_client_ip(request: Request) -> str:
-    """Extract caller IP safely from X-Forwarded-For or socket client host."""
+    """Extract caller IP from rightmost X-Forwarded-For hop (proxy-appended) or socket host."""
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        candidate = forwarded.split(",")[0].strip()
-        try:
-            ipaddress.ip_address(candidate)
-            return candidate
-        except ValueError:
-            pass
+        # Clients can spoof leftmost entries; the edge proxy appends the real peer on the right.
+        for part in reversed(forwarded.split(",")):
+            candidate = part.strip()
+            if not candidate:
+                continue
+            try:
+                ipaddress.ip_address(candidate)
+                return candidate
+            except ValueError:
+                continue
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

@@ -40,6 +40,7 @@ import {
   loadHintLevel,
   loadStoredSession,
   persistHintLevel,
+  resetExtensionConfig,
   saveExtensionConfig,
   DEFAULT_PRODUCTION_API_URL,
 } from "./lib/storage";
@@ -396,6 +397,13 @@ export function App() {
     }
   }
 
+  async function handleResetConfig() {
+    setAuthError(null);
+    const defaults = await resetExtensionConfig();
+    setConfig(defaults);
+    setShowSettings(false);
+  }
+
   async function handleSignOut() {
     await signOutExtension();
     setSession(null);
@@ -697,9 +705,18 @@ export function App() {
               <p className="sp-muted sp-mono" style={{ margin: 0 }}>
                 Extension ID: {extId}
               </p>
-              <button type="submit" className="sp-btn sp-btn-primary">
-                Save configuration
-              </button>
+              <div className="sp-row">
+                <button type="submit" className="sp-btn sp-btn-primary" style={{ flex: 1 }}>
+                  Save configuration
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetConfig}
+                  className="sp-btn sp-btn-secondary"
+                >
+                  Reset
+                </button>
+              </div>
             </div>
           </details>
         </form>

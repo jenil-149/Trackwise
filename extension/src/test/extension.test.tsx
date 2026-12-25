@@ -718,4 +718,50 @@ describe("Trackwise Chrome MV3 Extension", () => {
       }),
     );
   });
+
+  it("ignores stale blank storage entries and stores only non-default overrides", async () => {
+    const storeMap: Record<string, unknown> = {
+      trackwise_ext_config: {
+        apiBaseUrl: "   ",
+        supabaseUrl: "",
+        supabasePublishableKey: "",
+      },
+    };
+    const removeMock = vi.fn(async (k: string) => {
+      delete storeMap[k];
+    });
+    const setMock = vi.fn(async (items: Record<string, unknown>) => {
+      Object.assign(storeMap, items);
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: vi.fn(async (k: string) => ({ [k]: storeMap[k] })),
+          set: setMock,
+          remove: removeMock,
+        },
+      },
+    };
+
+    const { loadExtensionConfig, resetExtensionConfig, saveExtensionConfig, getDefaultConfig } =
+      await import("../sidepanel/lib/storage");
+    const defaults = getDefaultConfig();
+
+    // Blank saved values must fall back to build defaults
+    expect(await loadExtensionConfig()).toEqual(defaults);
+
+    // Saving defaults removes CONFIG_KEY so future updates apply automatically
+    await saveExtensionConfig(defaults);
+    expect(removeMock).toHaveBeenCalledWith("trackwise_ext_config");
+    expect(storeMap.trackwise_ext_config).toBeUndefined();
+
+    // Saving an explicit override stores only that field
+    await saveExtensionConfig({ ...defaults, apiBaseUrl: "http://localhost:8000/" });
+    expect(storeMap.trackwise_ext_config).toEqual({ apiBaseUrl: "http://localhost:8000" });
+
+    // Reset clears overrides completely
+    const afterReset = await resetExtensionConfig();
+    expect(afterReset).toEqual(defaults);
+    expect(storeMap.trackwise_ext_config).toBeUndefined();
+  });
 });

@@ -26,7 +26,7 @@ test.describe("Trackwise authenticated user journey (dedicated test account)", (
       { path: "/workout", heading: /Workout/i },
       { path: "/readiness", heading: /Readiness/i },
       { path: "/mistakes", heading: /Mistake/i },
-      { path: "/mentor", heading: /Mentor/i },
+      { path: "/mentor", heading: /What should we work on\?/i },
     ];
 
     for (const ws of workspaces) {
@@ -38,7 +38,7 @@ test.describe("Trackwise authenticated user journey (dedicated test account)", (
     }
 
     // Logout flow
-    const logoutBtn = page.getByRole("button", { name: /Logout/i }).first();
+    const logoutBtn = page.getByRole("button", { name: /Sign out/i }).first();
     await logoutBtn.click();
     await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
 

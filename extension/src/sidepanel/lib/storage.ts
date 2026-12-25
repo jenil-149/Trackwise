@@ -32,23 +32,51 @@ export async function loadExtensionConfig(): Promise<ExtensionConfig> {
   }
   const res = await chrome.storage.local.get(CONFIG_KEY);
   const saved = res[CONFIG_KEY] as Partial<ExtensionConfig> | undefined;
+  const savedApi = saved?.apiBaseUrl?.trim() ?? "";
+  const savedSupabaseUrl = saved?.supabaseUrl?.trim() ?? "";
+  const savedSupabaseKey = saved?.supabasePublishableKey?.trim() ?? "";
   return {
-    apiBaseUrl: saved?.apiBaseUrl ? validateApiBaseUrl(saved.apiBaseUrl) : defaults.apiBaseUrl,
-    supabaseUrl: (saved?.supabaseUrl ?? defaults.supabaseUrl).replace(/\/$/, ""),
-    supabasePublishableKey: saved?.supabasePublishableKey ?? defaults.supabasePublishableKey,
+    apiBaseUrl: savedApi ? validateApiBaseUrl(savedApi) : defaults.apiBaseUrl,
+    supabaseUrl: (savedSupabaseUrl || defaults.supabaseUrl).replace(/\/$/, ""),
+    supabasePublishableKey: savedSupabaseKey || defaults.supabasePublishableKey,
   };
 }
 
 export async function saveExtensionConfig(config: ExtensionConfig): Promise<ExtensionConfig> {
-  const cleaned: ExtensionConfig = {
-    apiBaseUrl: validateApiBaseUrl(config.apiBaseUrl),
-    supabaseUrl: config.supabaseUrl.trim().replace(/\/$/, ""),
-    supabasePublishableKey: config.supabasePublishableKey.trim(),
-  };
-  if (hasChromeStorage()) {
-    await chrome.storage.local.set({ [CONFIG_KEY]: cleaned });
+  const defaults = getDefaultConfig();
+  const rawApi = config.apiBaseUrl.trim();
+  const apiBaseUrl = rawApi ? validateApiBaseUrl(rawApi) : defaults.apiBaseUrl;
+  const supabaseUrl = (config.supabaseUrl.trim() || defaults.supabaseUrl).replace(/\/$/, "");
+  const supabasePublishableKey =
+    config.supabasePublishableKey.trim() || defaults.supabasePublishableKey;
+
+  // Store only explicit non-default overrides so future releases update defaults cleanly.
+  const overrides: Partial<ExtensionConfig> = {};
+  if (apiBaseUrl !== defaults.apiBaseUrl) {
+    overrides.apiBaseUrl = apiBaseUrl;
   }
-  return cleaned;
+  if (supabaseUrl !== defaults.supabaseUrl) {
+    overrides.supabaseUrl = supabaseUrl;
+  }
+  if (supabasePublishableKey !== defaults.supabasePublishableKey) {
+    overrides.supabasePublishableKey = supabasePublishableKey;
+  }
+
+  if (hasChromeStorage()) {
+    if (Object.keys(overrides).length === 0) {
+      await chrome.storage.local.remove(CONFIG_KEY);
+    } else {
+      await chrome.storage.local.set({ [CONFIG_KEY]: overrides });
+    }
+  }
+  return { apiBaseUrl, supabaseUrl, supabasePublishableKey };
+}
+
+export async function resetExtensionConfig(): Promise<ExtensionConfig> {
+  if (hasChromeStorage()) {
+    await chrome.storage.local.remove(CONFIG_KEY);
+  }
+  return getDefaultConfig();
 }
 
 export async function loadStoredSession(): Promise<StoredAuthSession | null> {

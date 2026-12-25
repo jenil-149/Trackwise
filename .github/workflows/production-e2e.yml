@@ -53,7 +53,7 @@ jobs:
 
       - name: Upload Playwright report and traces
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b5a044dd6388044317560d4d2 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b5a0449e92b4886f43607fa02 # v4.6.2
         with:
           name: production-e2e-report
           path: |

@@ -25,7 +25,7 @@ test.describe("Trackwise public & API smoke suite", () => {
 
     await page.goto("/");
     await expect(
-      page.getByRole("heading", { name: /Your coding mistakes should make you better/i }),
+      page.getByRole("heading", { name: /Where should your coding practice start\?/i }),
     ).toBeVisible();
     await expect(page.getByText(/DP transition bug/i)).toBeVisible();
     await expect(page.getByRole("link", { name: /Sign in/i }).first()).toBeVisible();

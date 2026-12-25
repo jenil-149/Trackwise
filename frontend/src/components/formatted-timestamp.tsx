@@ -12,7 +12,7 @@ function useIsHydrated(): boolean {
   );
 }
 
-export function formatUtcTimestamp(iso: string, mode: "datetime" | "date" = "datetime"): string {
+function formatUtcTimestamp(iso: string, mode: "datetime" | "date" = "datetime"): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) {
     return iso;

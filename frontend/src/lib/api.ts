@@ -62,5 +62,15 @@ export async function apiFetch<T>(
     throw new ApiError(response.status, detail, errorCode);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
   return (await response.json()) as T;
+}
+
+export function deriveHandleFromCursor(cursor?: string | null): string | null {
+  if (!cursor || cursor.startsWith("cursor-")) return null;
+  const idx = cursor.indexOf(":");
+  return idx > 0 ? cursor.slice(0, idx) : null;
 }

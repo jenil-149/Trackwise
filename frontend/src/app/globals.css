@@ -6,16 +6,6 @@
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
-:root {
-  --in-oklab: ;
-}
-
-@supports (background: linear-gradient(in oklab, white, black)) {
-  :root {
-    --in-oklab: in oklab;
-  }
-}
-
 html,
 body {
   background-color: var(--bg);
@@ -104,6 +94,26 @@ pre,
       var(--glow-mid) 48%,
       transparent 76%
     );
+}
+
+/* Smooth in-page anchor positioning below sticky landing header */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 4.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* Landing atmospheric dot surface */
+.tw-canvas-grid {
+  background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, #000 18%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, #000 18%, transparent 78%);
 }
 
 /* Primary & Secondary Pills */
@@ -365,12 +375,6 @@ pre,
   padding: 0;
   border: 0;
   white-space: nowrap;
-}
-
-.table-wrapper {
-  overflow-x: auto;
-  max-inline-size: 100%;
-  container-type: inline-size;
 }
 
 dialog:modal {

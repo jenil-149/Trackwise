@@ -1,17 +1,14 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { DashboardPanel } from "@/components/dashboard-panel";
 import { AppShell } from "@/components/ui/app-shell";
 import { PageHeader } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
+import { requireSession } from "@/lib/supabase/server";
 import type {
   AnalyticsResponse,
   LearnerProfileResponse,
   ProfileResponse,
-  WorkoutResponse,
 } from "@/types/api";
 import { DashboardBodySkeleton, DashboardHeaderSkeleton } from "@/components/dashboard-skeleton";
 
@@ -38,24 +35,19 @@ async function DashboardHeader({ accessToken }: { accessToken: string }) {
 
 async function DashboardBody({ accessToken }: { accessToken: string }) {
   let profile: LearnerProfileResponse | null = null;
-  let workout: WorkoutResponse | null = null;
   let analytics: AnalyticsResponse | null = null;
   let error: string | null = null;
 
   try {
-    const [learnerRes, workoutRes, analyticsRes] = await Promise.all([
+    const [learnerRes, analyticsRes] = await Promise.all([
       apiFetch<LearnerProfileResponse>("/api/v1/learner-profile", accessToken, {
         cache: "no-store",
       }),
-      apiFetch<WorkoutResponse>("/api/v1/workout", accessToken, {
-        cache: "no-store",
-      }).catch(() => null),
       apiFetch<AnalyticsResponse>("/api/v1/analytics?window_days=365", accessToken, {
         cache: "no-store",
       }).catch(() => null),
     ]);
     profile = learnerRes;
-    workout = workoutRes;
     analytics = analyticsRes;
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load dashboard.";
@@ -80,24 +72,13 @@ async function DashboardBody({ accessToken }: { accessToken: string }) {
     <DashboardPanel
       accessToken={accessToken}
       profile={profile}
-      workout={workout}
       analytics={analytics}
     />
   );
 }
 
 export default async function DashboardPage() {
-  if (!getSupabasePublicConfig()) {
-    redirect("/login?setup=missing_env");
-  }
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (!session) {
-    redirect("/login");
-  }
+  const session = await requireSession();
 
   return (
     <AppShell>

@@ -591,18 +591,6 @@ export interface ExtensionPairingCreateResponse {
   expires_at: string;
 }
 
-export interface MentorAskHistoryTurn {
-  role: MentorMessageRole;
-  text: string;
-}
-
-export interface MentorAskRequest {
-  question: string;
-  concept_key?: string | null;
-  problem_id?: string | null;
-  history?: MentorAskHistoryTurn[];
-}
-
 export interface MentorAskResponse {
   session_id?: string | null;
   session_title?: string | null;

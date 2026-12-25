@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import type { Database } from "@/types/database";
 
@@ -27,4 +28,20 @@ export async function createClient() {
       },
     },
   });
+}
+
+export async function requireSession() {
+  if (!getSupabasePublicConfig()) {
+    redirect("/login?setup=missing_env");
+  }
+  const supabase = await createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (!session) {
+    redirect("/login");
+  }
+
+  return session;
 }

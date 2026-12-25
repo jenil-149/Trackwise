@@ -15,14 +15,8 @@ import { FormattedTimestamp } from "@/components/formatted-timestamp";
 import { OutcomeBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/ui/primitives";
 import { FilterSelect } from "@/components/ui/filter-select";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, deriveHandleFromCursor } from "@/lib/api";
 import type { ProblemSummary, SubmissionResponse, SyncStateItem } from "@/types/api";
-
-function deriveHandleFromCursor(cursor?: string | null): string | null {
-  if (!cursor || cursor.startsWith("cursor-")) return null;
-  const idx = cursor.indexOf(":");
-  return idx > 0 ? cursor.slice(0, idx) : null;
-}
 
 const SUPPORTED_ANALYSIS_LANGUAGES = new Set(["cpp", "c++", "cxx"]);
 

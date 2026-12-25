@@ -2,7 +2,16 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 
-const PROTECTED_PREFIXES = ["/problems", "/submissions", "/settings"];
+const PROTECTED_PREFIXES = [
+  "/dashboard",
+  "/workout",
+  "/readiness",
+  "/mentor",
+  "/mistakes",
+  "/problems",
+  "/submissions",
+  "/settings",
+];
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -52,7 +61,7 @@ export async function middleware(request: NextRequest) {
 
   if (pathname === "/login" && user) {
     const appUrl = request.nextUrl.clone();
-    appUrl.pathname = "/problems";
+    appUrl.pathname = "/dashboard";
     return NextResponse.redirect(appUrl);
   }
 

@@ -15,7 +15,7 @@ test.describe("Trackwise authenticated user journey (dedicated test account)", (
 
     await page.goto("/login");
     await page.getByLabel(/Email/i).fill(testEmail);
-    await page.getByLabel(/Password/i).fill(testPassword);
+    await page.getByLabel("Password", { exact: true }).fill(testPassword);
     await page.getByRole("button", { name: /^Sign in$/i }).click();
 
     await expect(page).toHaveURL(/\/(dashboard|problems)/, { timeout: 20_000 });
@@ -37,7 +37,11 @@ test.describe("Trackwise authenticated user journey (dedicated test account)", (
       });
     }
 
-    // Logout flow
+    // Logout flow (on mobile, Sign out is inside the "More" navigation sheet)
+    const moreBtn = page.getByRole("button", { name: /Open navigation menu/i });
+    if (await moreBtn.isVisible()) {
+      await moreBtn.click();
+    }
     const logoutBtn = page.getByRole("button", { name: /Sign out/i }).first();
     await logoutBtn.click();
     await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });

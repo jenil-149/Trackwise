@@ -258,3 +258,93 @@ async def test_supabase_list_problems_sanitizes_postgrest_or_filter() -> None:
     assert or_expr.count(")") == 1
     assert '"' not in or_expr
     assert "id neq" in or_expr
+
+
+async def test_supabase_status_mapping_preserves_upstream_semantics() -> None:
+    import pytest
+    from fastapi import HTTPException
+
+    cases = [
+        (400, 400),
+        (401, 401),
+        (403, 403),
+        (404, 404),
+        (409, 409),
+        (429, 429),
+        (500, 502),
+        (502, 502),
+        (503, 503),
+        (504, 503),
+    ]
+    for upstream_status, expected_status in cases:
+
+        def handler(_request: httpx.Request, code: int = upstream_status) -> httpx.Response:
+            return httpx.Response(code, json={"code": "PGRST_ERR", "message": "secret detail"})
+
+        store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+        with pytest.raises(HTTPException) as exc_info:
+            await store.list_concepts(_test_user())
+        assert exc_info.value.status_code == expected_status
+        assert "PGRST_ERR" not in str(exc_info.value.detail)
+        assert "secret detail" not in str(exc_info.value.detail)
+
+
+async def test_supabase_retries_get_once_on_stale_connection_but_not_post() -> None:
+    import pytest
+    from fastapi import HTTPException
+
+    get_attempts = 0
+
+    def get_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal get_attempts
+        get_attempts += 1
+        if get_attempts == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(200, json=[])
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(get_handler))
+    assert await store.list_concepts(_test_user()) == []
+    assert get_attempts == 2
+
+    post_attempts = 0
+
+    def post_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal post_attempts
+        post_attempts += 1
+        raise httpx.RemoteProtocolError("Connection dropped mid-POST")
+
+    post_store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(post_handler))
+    with pytest.raises(HTTPException) as post_exc:
+        await post_store.create_extension_pairing_code(
+            _test_user(),
+            code_id_hash="a" * 64,
+            encrypted_session="cipher",
+            iv="iv-12bytes",
+            expires_at=__import__("datetime").datetime.now(__import__("datetime").UTC),
+        )
+    assert post_exc.value.status_code == 503
+    assert post_attempts == 1
+
+    def timeout_handler(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    timeout_store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(timeout_handler))
+    with pytest.raises(HTTPException) as timeout_exc:
+        await timeout_store.list_concepts(_test_user())
+    assert timeout_exc.value.status_code == 503
+    assert timeout_exc.value.headers == {"Retry-After": "2"}
+
+
+async def test_supabase_load_user_mastery_inputs_fetches_concepts_once() -> None:
+    concept_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal concept_calls
+        if request.url.path == "/rest/v1/concepts":
+            concept_calls += 1
+        return httpx.Response(200, json=[])
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+    inputs = await store.load_user_mastery_inputs(_test_user())
+    assert inputs["concepts"] == []
+    assert concept_calls == 1

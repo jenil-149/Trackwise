@@ -449,6 +449,78 @@ class TrackwiseStore(Protocol):
     ) -> AccountDeleteResponse: ...
 
 
+class _ResilientSupabaseClient:
+    """Thin wrapper giving all PostgREST calls transport-error mapping and 1 safe GET retry."""
+
+    def __init__(self, inner: httpx.AsyncClient) -> None:
+        self._inner = inner
+
+    async def _call(self, method: str, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        retryable = method in {"GET", "HEAD"}
+        for attempt in (1, 2):
+            try:
+                return await getattr(self._inner, method.lower())(url, *args, **kwargs)
+            except (httpx.RemoteProtocolError, httpx.ConnectError) as exc:
+                if retryable and attempt == 1:
+                    logger.warning(
+                        "supabase_transport_retry method=%s error=%s",
+                        method,
+                        type(exc).__name__,
+                    )
+                    continue
+                logger.warning(
+                    "supabase_transport_error method=%s error=%s",
+                    method,
+                    type(exc).__name__,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Database temporarily unavailable; retry shortly.",
+                    headers={"Retry-After": "2"},
+                ) from exc
+            except httpx.TimeoutException as exc:
+                logger.warning(
+                    "supabase_timeout method=%s error=%s",
+                    method,
+                    type(exc).__name__,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Database request timed out; retry shortly.",
+                    headers={"Retry-After": "2"},
+                ) from exc
+            except httpx.TransportError as exc:
+                logger.warning(
+                    "supabase_transport_error method=%s error=%s",
+                    method,
+                    type(exc).__name__,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Database temporarily unavailable; retry shortly.",
+                    headers={"Retry-After": "2"},
+                ) from exc
+        raise AssertionError("Unreachable retry loop exit")
+
+    async def get(self, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self._call("GET", url, *args, **kwargs)
+
+    async def head(self, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self._call("HEAD", url, *args, **kwargs)
+
+    async def post(self, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self._call("POST", url, *args, **kwargs)
+
+    async def patch(self, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self._call("PATCH", url, *args, **kwargs)
+
+    async def put(self, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self._call("PUT", url, *args, **kwargs)
+
+    async def delete(self, url: str, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self._call("DELETE", url, *args, **kwargs)
+
+
 class SupabaseStore:
     """Calls Supabase PostgREST using the user's JWT so Postgres RLS applies on every query."""
 
@@ -474,12 +546,13 @@ class SupabaseStore:
         self._http_client = http_client
 
     @asynccontextmanager
-    async def _client(self) -> AsyncIterator[httpx.AsyncClient]:
+    async def _client(self, *, raw: bool = False) -> AsyncIterator[Any]:
         if self._http_client is not None and self._transport is None:
-            yield self._http_client
+            yield self._http_client if raw else _ResilientSupabaseClient(self._http_client)
             return
-        async with httpx.AsyncClient(timeout=10.0, transport=self._transport) as client:
-            yield client
+        timeout = httpx.Timeout(connect=3.0, read=10.0, write=10.0, pool=3.0)
+        async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
+            yield client if raw else _ResilientSupabaseClient(client)
 
     def _user_headers(
         self, user: AuthenticatedUser, extra: dict[str, str] | None = None
@@ -527,9 +600,50 @@ class SupabaseStore:
                 code,
                 message,
             )
+            detail = f"Database request failed ({resp.status_code})."
+            if resp.status_code == status.HTTP_401_UNAUTHORIZED:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authentication rejected by database service.",
+                )
+            if resp.status_code == status.HTTP_403_FORBIDDEN:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied by database policy.",
+                )
+            if resp.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Requested database resource was not found.",
+                )
+            if resp.status_code == status.HTTP_409_CONFLICT:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Database conflict occurred.",
+                )
+            if resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Database rate limit reached; retry shortly.",
+                    headers={"Retry-After": "2"},
+                )
+            if resp.status_code in {status.HTTP_400_BAD_REQUEST, 422}:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=detail,
+                )
+            if resp.status_code in {
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                status.HTTP_504_GATEWAY_TIMEOUT,
+            }:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Database temporarily unavailable ({resp.status_code}).",
+                    headers={"Retry-After": "2"},
+                )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Database request failed ({resp.status_code}).",
+                detail=detail,
             )
 
     async def get_or_create_profile(self, user: AuthenticatedUser) -> ProfileResponse:
@@ -1512,7 +1626,7 @@ class SupabaseStore:
                 order="created_at.asc",
             )
             mistakes = await self.list_detected_mistakes(user)
-            existing_masteries = await self.list_concept_masteries(user)
+            existing_masteries = await self._list_concept_masteries(user, concepts=concepts)
 
         return {
             "concepts": concepts,
@@ -1550,8 +1664,16 @@ class SupabaseStore:
             return data if isinstance(data, dict) else {}
 
     async def list_concept_masteries(self, user: AuthenticatedUser) -> list[ConceptMasterySummary]:
+        return await self._list_concept_masteries(user, concepts=None)
+
+    async def _list_concept_masteries(
+        self,
+        user: AuthenticatedUser,
+        *,
+        concepts: list[ConceptSummary] | None = None,
+    ) -> list[ConceptMasterySummary]:
         async with self._client() as client:
-            concepts = await self.list_concepts(user)
+            resolved_concepts = concepts if concepts is not None else await self.list_concepts(user)
             cm_rows = await self._fetch_all_user_rows(
                 client,
                 user=user,
@@ -1572,7 +1694,7 @@ class SupabaseStore:
             mapped_counts[cid_str] = mapped_counts.get(cid_str, 0) + 1
 
         summaries: list[ConceptMasterySummary] = []
-        for concept in concepts:
+        for concept in resolved_concepts:
             cid_str = str(concept.id)
             row = cm_by_cid.get(cid_str)
             ev_summary = (row.get("evidence_summary") or {}) if row else {}
@@ -2717,7 +2839,7 @@ class SupabaseStore:
         failed_steps: list[str] = []
         auth_deleted = False
 
-        async with self._client() as client:
+        async with self._client(raw=True) as client:
             for table in _USER_OWNED_DELETE_ORDER:
                 try:
                     resp = await client.delete(

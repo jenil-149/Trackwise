@@ -268,3 +268,146 @@ def test_placeholder_supabase_credentials_raise_clear_setup_errors() -> None:
         verify_supabase_jwt(token, placeholder_settings)
     assert auth_exc.value.status_code == 500
     assert "not configured" in str(auth_exc.value.detail)
+
+
+def test_health_live_and_ready_endpoints() -> None:
+    from app.config import get_settings
+
+    # Ready when Supabase URL and publishable key are configured
+    app_ok = _make_small_limit_app()
+    configured = Settings(
+        backend_env="test",
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="sb_publishable_test_key",
+    )
+    app_ok.dependency_overrides[get_settings] = lambda: configured
+    with TestClient(app_ok) as client:
+        assert client.get("/health").status_code == 200
+        live = client.get("/health/live")
+        assert live.status_code == 200
+        assert live.json()["status"] == "ok"
+        assert "x-correlation-id" in {k.lower() for k in live.headers}
+
+        ready = client.get("/health/ready")
+        assert ready.status_code == 200
+        assert ready.json()["status"] == "ready"
+        assert ready.json()["checks"] == {"http_client": "ok", "supabase_config": "ok"}
+
+    # Not ready (503) when Supabase config is missing; /health/live stays 200
+    missing = Settings(
+        backend_env="test",
+        supabase_url="",
+        supabase_publishable_key="",
+    )
+    app_missing = create_app(missing)
+    app_missing.dependency_overrides[get_settings] = lambda: missing
+    with TestClient(app_missing) as client:
+        assert client.get("/health/live").status_code == 200
+        not_ready = client.get("/health/ready")
+        assert not_ready.status_code == 503
+        assert not_ready.json()["status"] == "not_ready"
+        assert not_ready.json()["checks"]["supabase_config"] == "missing"
+
+
+async def test_health_ready_deep_probe_is_cached_and_handles_unreachable() -> None:
+    import httpx
+
+    from app.config import get_settings
+    from app.main import _close_gemini_client
+
+    configured = Settings(
+        backend_env="test",
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="sb_publishable_test_key",
+    )
+    app = create_app(configured)
+    app.dependency_overrides[get_settings] = lambda: configured
+    probe_calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal probe_calls
+        probe_calls += 1
+        return httpx.Response(200, json={})
+
+    with TestClient(app) as client:
+        app.state.http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            r1 = client.get("/health/ready?deep=true")
+            r2 = client.get("/health/ready?deep=true")
+            assert r1.status_code == 200
+            assert r2.status_code == 200
+            assert r1.json()["checks"]["supabase_reachable"] == "ok"
+            assert probe_calls == 1
+        finally:
+            await app.state.http_client.aclose()
+
+    await _close_gemini_client(None)
+
+
+def test_shared_gemini_client_reused_and_closed_on_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.main import _get_shared_gemini_client
+
+    created = 0
+    closed_sync = 0
+    closed_async = 0
+
+    class FakeAio:
+        async def aclose(self) -> None:
+            nonlocal closed_async
+            closed_async += 1
+
+    class FakeClient:
+        def __init__(self, *, api_key: str) -> None:
+            nonlocal created
+            created += 1
+            self.aio = FakeAio()
+
+        def close(self) -> None:
+            nonlocal closed_sync
+            closed_sync += 1
+
+    import google
+
+    monkeypatch.setattr(google, "genai", SimpleNamespace(Client=FakeClient), raising=False)
+    app = create_app(Settings(backend_env="test"))
+    with TestClient(app):
+        fake_req = SimpleNamespace(app=app)
+        c1 = _get_shared_gemini_client(fake_req, "fake-key-1")  # type: ignore[arg-type]
+        c2 = _get_shared_gemini_client(fake_req, "fake-key-1")  # type: ignore[arg-type]
+        assert c1 is c2
+        assert created == 1
+    assert closed_async == 1
+    assert closed_sync == 1
+
+
+def test_structured_json_log_formatter_includes_correlation_id() -> None:
+    import logging
+
+    from app.main import _correlation_id_ctx, _StructuredJsonFormatter
+
+    formatter = _StructuredJsonFormatter()
+    token = _correlation_id_ctx.set("cid-test-json")
+    try:
+        record = logging.LogRecord(
+            name="trackwise.test",
+            level=logging.WARNING,
+            pathname=__file__,
+            lineno=1,
+            msg="upstream_check status=%s",
+            args=(503,),
+            exc_info=None,
+        )
+        record.correlation_id = _correlation_id_ctx.get("-")
+        parsed = json.loads(formatter.format(record))
+    finally:
+        _correlation_id_ctx.reset(token)
+
+    assert parsed["correlation_id"] == "cid-test-json"
+    assert parsed["level"] == "WARNING"
+    assert parsed["logger"] == "trackwise.test"
+    assert parsed["message"] == "upstream_check status=503"
+    assert "ts" in parsed

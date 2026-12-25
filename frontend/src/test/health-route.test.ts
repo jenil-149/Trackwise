@@ -8,7 +8,7 @@ vi.mock("@supabase/ssr", () => ({
 }));
 
 import { GET } from "@/app/api/health/route";
-import { config as middlewareConfig, middleware } from "@/middleware";
+import { config as proxyConfig, proxy } from "@/proxy";
 
 describe("GET /api/health", () => {
   it("returns HTTP 200 JSON with no-store cache header", async () => {
@@ -23,7 +23,7 @@ describe("GET /api/health", () => {
   });
 });
 
-describe("middleware compatibility for /api/health", () => {
+describe("proxy compatibility for /api/health", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     createServerClientMock.mockReset();
@@ -34,11 +34,11 @@ describe("middleware compatibility for /api/health", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
 
     const request = new NextRequest("http://localhost:3000/api/health");
-    const response = await middleware(request);
+    const response = await proxy(request);
 
     expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
     expect(createServerClientMock).not.toHaveBeenCalled();
-    expect(middlewareConfig.matcher[0]).toContain("api/health");
+    expect(proxyConfig.matcher[0]).toContain("api/health");
   });
 });

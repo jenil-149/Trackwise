@@ -1,8 +1,12 @@
 import { ArrowLeft, Code } from "@phosphor-icons/react/dist/ssr";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { DesignSystemPreview } from "@/components/design-system-preview";
 
 export default function DesignSystemPage() {
+  if (process.env.NODE_ENV === "production") {
+    notFound();
+  }
   return (
     <div className="min-h-[100dvh] bg-[var(--canvas)] text-[var(--ink)]">
       <header className="bg-[var(--sidebar)]">

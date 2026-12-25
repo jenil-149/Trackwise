@@ -11,7 +11,8 @@ export default defineConfig({
   reporter: "html",
   use: {
     baseURL,
-    trace: "on-first-retry",
+    // Disable traces against remote/production targets so auth cookies/headers are never captured.
+    trace: process.env.E2E_BASE_URL ? "off" : "on-first-retry",
   },
   projects: [
     {

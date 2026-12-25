@@ -138,13 +138,13 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
 
-      - name: Install, lint, type-check, build
+      - name: Install, lint, type-check, test, package
         run: |
           npm ci
           npm run lint
           npx tsc --noEmit
           npm test --if-present
-          npm run build
+          npm run package
 
   database:
     name: Database Migrations

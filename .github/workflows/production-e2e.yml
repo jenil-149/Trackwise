@@ -36,6 +36,11 @@ jobs:
             exit 1
           fi
 
+      - name: Warm up frontend & backend health endpoints
+        run: |
+          curl -fsS --max-time 30 --retry 2 --retry-delay 3 "${E2E_BASE_URL}/api/health"
+          curl -fsS --max-time 60 --retry 3 --retry-delay 5 "${E2E_API_BASE_URL}/health"
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -51,12 +56,10 @@ jobs:
       - name: Run authenticated Playwright journey
         run: npx playwright test e2e/authenticated.spec.ts
 
-      - name: Upload Playwright report and traces
+      - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b5a044dd6388044317560d4d2 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b5a0449e92b4886f43607fa02 # v4.6.2
         with:
           name: production-e2e-report
-          path: |
-            frontend/playwright-report/
-            frontend/test-results/
-          retention-days: 14
+          path: frontend/playwright-report/
+          retention-days: 3

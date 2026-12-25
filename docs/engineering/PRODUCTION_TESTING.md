@@ -102,3 +102,19 @@ k6 run -e BACKEND_URL=http://localhost:8000 tests/k6/rate_limit_check.js
 
 - **Single-instance limiter:** `SlidingWindowRateLimiter` stores sliding-window counters in process memory. Counters reset on server restart/redeploy and are **not** shared across multiple horizontal backend replicas.
 - **Redis migration path:** `RateLimiterBackend` in [rate_limit.py](../../backend/app/rate_limit.py) defines a minimal `check_and_record(key, now=...)` protocol so a Redis-backed implementation can be swapped in later without changing FastAPI endpoint contracts.
+
+---
+
+## 5. Production Setup & Troubleshooting Notes (`2026-12-25`)
+
+- **Render (`trackwise-backend`):**
+  - Health Check Path must be `/health` (returns `200 OK`; `/` returns `404`).
+  - `ALLOWED_ORIGINS` must include the active Vercel production domain(s) and pinned extension origin:
+    `https://trackwise-seven-roan.vercel.app,https://trackwise-jenil14.vercel.app,chrome-extension://nddkdoadlpbjclmnamkbfbdnebeodmmd`
+  - Free-tier instances spin down after ~15 minutes idle (clean shutdown, not a crash). Cold starts can take ~15–30s; `production-smoke.yml` uses `--max-time 60 --retry 2 --retry-delay 5` on backend `/health`.
+- **Vercel (`trackwise`):**
+  - Reads `NEXT_PUBLIC_API_BASE_URL` (not `NEXT_PUBLIC_API_URL`), `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+- **GitHub Actions:**
+  - `production-smoke.yml`, `production-e2e.yml`, and `extension-release.yml` previously referenced non-existent commit SHAs for `actions/upload-artifact` and `softprops/action-gh-release`, causing runs to fail at `Prepare all required actions`. Fixed to verified SHAs for `v4.6.2` (`ea165f8d65b6e75b540449e92b4886f43607fa02`) and `v2.2.2` (`da05d552573ad5aba039eaac05058a918a7bf631`).
+  - `production-e2e.yml` requires repository secrets `E2E_TEST_EMAIL` and `E2E_TEST_PASSWORD` (dedicated test account).
+  - Repository variables `PROD_FRONTEND_URL` and `PROD_BACKEND_URL` are optional (defaults match `trackwise-seven-roan.vercel.app` and `trackwise-backend-ypmt.onrender.com`).

@@ -1087,4 +1087,46 @@ describe("Trackwise Chrome MV3 Extension", () => {
     await signOutExtension();
     expect(Object.keys(sessionMap)).toHaveLength(0);
   });
+
+  it("ignores stale blank storage entries, stores only non-default API overrides, and resets cleanly", async () => {
+    const storeMap: Record<string, unknown> = {
+      trackwise_ext_config: {
+        apiBaseUrl: "   ",
+        supabaseUrl: "",
+        supabasePublishableKey: "",
+      },
+    };
+    const removeMock = vi.fn(async (k: string) => {
+      delete storeMap[k];
+    });
+    const setMock = vi.fn(async (items: Record<string, unknown>) => {
+      Object.assign(storeMap, items);
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: vi.fn(async (k: string) => ({ [k]: storeMap[k] })),
+          set: setMock,
+          remove: removeMock,
+        },
+      },
+    };
+
+    const { loadExtensionConfig, resetExtensionConfig, saveExtensionConfig, getDefaultConfig } =
+      await import("../sidepanel/lib/storage");
+    const defaults = getDefaultConfig();
+
+    expect(await loadExtensionConfig()).toEqual(defaults);
+
+    await saveExtensionConfig(defaults);
+    expect(removeMock).toHaveBeenCalledWith("trackwise_ext_config");
+    expect(storeMap.trackwise_ext_config).toBeUndefined();
+
+    await saveExtensionConfig({ ...defaults, apiBaseUrl: "http://localhost:8000/" });
+    expect(storeMap.trackwise_ext_config).toEqual({ apiBaseUrl: "http://localhost:8000" });
+
+    const afterReset = await resetExtensionConfig();
+    expect(afterReset).toEqual(defaults);
+    expect(storeMap.trackwise_ext_config).toBeUndefined();
+  });
 });

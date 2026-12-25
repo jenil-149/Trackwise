@@ -50,10 +50,11 @@ export async function loadExtensionConfig(): Promise<ExtensionConfig> {
   }
   const res = await chrome.storage.local.get(CONFIG_KEY);
   const saved = res[CONFIG_KEY] as Partial<ExtensionConfig> | undefined;
+  const savedApi = saved?.apiBaseUrl?.trim() ?? "";
   let apiBaseUrl = defaults.apiBaseUrl;
-  if (saved?.apiBaseUrl) {
+  if (savedApi) {
     try {
-      apiBaseUrl = validateApiBaseUrl(saved.apiBaseUrl);
+      apiBaseUrl = validateApiBaseUrl(savedApi);
     } catch {
       apiBaseUrl = defaults.apiBaseUrl;
     }
@@ -69,15 +70,28 @@ export async function loadExtensionConfig(): Promise<ExtensionConfig> {
 export async function saveExtensionConfig(config: ExtensionConfig): Promise<ExtensionConfig> {
   const defaults = getDefaultConfig();
   const safeSupabaseUrl = defaults.supabaseUrl ? validateApiBaseUrl(defaults.supabaseUrl) : "";
-  const cleanedApiUrl = validateApiBaseUrl(config.apiBaseUrl);
+  const rawApi = config.apiBaseUrl.trim();
+  const cleanedApiUrl = rawApi ? validateApiBaseUrl(rawApi) : defaults.apiBaseUrl;
   if (hasChromeStorage()) {
-    await chrome.storage.local.set({ [CONFIG_KEY]: { apiBaseUrl: cleanedApiUrl } });
+    // Store only explicit non-default API override so future releases update defaults cleanly.
+    if (cleanedApiUrl === defaults.apiBaseUrl) {
+      await chrome.storage.local.remove(CONFIG_KEY);
+    } else {
+      await chrome.storage.local.set({ [CONFIG_KEY]: { apiBaseUrl: cleanedApiUrl } });
+    }
   }
   return {
     apiBaseUrl: cleanedApiUrl,
     supabaseUrl: safeSupabaseUrl,
     supabasePublishableKey: defaults.supabasePublishableKey,
   };
+}
+
+export async function resetExtensionConfig(): Promise<ExtensionConfig> {
+  if (hasChromeStorage()) {
+    await chrome.storage.local.remove(CONFIG_KEY);
+  }
+  return getDefaultConfig();
 }
 
 export async function loadStoredSession(): Promise<StoredAuthSession | null> {

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import { middleware } from "@/middleware";
+import { proxy } from "@/proxy";
 
 describe("getSupabasePublicConfig", () => {
   afterEach(() => {
@@ -22,7 +22,7 @@ describe("getSupabasePublicConfig", () => {
     expect(getSupabasePublicConfig()).toBeNull();
   });
 
-  it("returns config for Cloud or local Supabase URLs and triggers setup redirect in middleware", async () => {
+  it("returns config for Cloud or local Supabase URLs and triggers setup redirect in proxy", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:54321");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_local_example");
     expect(getSupabasePublicConfig()).toEqual({
@@ -32,11 +32,11 @@ describe("getSupabasePublicConfig", () => {
 
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://your-project-ref.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_replace_me");
-    const response = await middleware(new NextRequest("http://localhost:3000/problems"));
+    const response = await proxy(new NextRequest("http://localhost:3000/problems"));
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("http://localhost:3000/login?setup=missing_env");
 
-    const dashboardResp = await middleware(new NextRequest("http://localhost:3000/dashboard"));
+    const dashboardResp = await proxy(new NextRequest("http://localhost:3000/dashboard"));
     expect(dashboardResp.status).toBe(307);
     expect(dashboardResp.headers.get("location")).toBe(
       "http://localhost:3000/login?setup=missing_env",

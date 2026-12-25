@@ -588,3 +588,42 @@ def test_format_concise_hint_enforces_scannable_bullets_and_budgets() -> None:
     assert len(l4_hint) <= 900
     assert 1 <= len(l4_lines) <= 4
     assert all(ln.startswith("- ") for ln in l4_lines)
+
+
+def test_explicit_user_request_takes_priority_in_prompt_and_fallback() -> None:
+    sys_inst = build_mentor_system_instruction(hint_level=1)
+    assert "user request priority" in sys_inst.lower()
+    assert "one clear direction" in sys_inst.lower()
+    assert "do not repeat" in sys_inst.lower()
+
+    store = InMemoryStore()
+    service = MentorService(
+        store,
+        settings=Settings(backend_env="test"),
+        mentor_provider=None,  # exercises deterministic fallback
+    )
+    user = AuthenticatedUser(user_id=USER_A_ID, email="a@example.com", access_token="jwt")
+
+    res_edge = asyncio.run(
+        service.request_hint(
+            user,
+            problem_id=TWO_SUM_ID,
+            question="Give me a hint about duplicate values and edge cases",
+        )
+    )
+    assert "duplicate" in res_edge.hint.lower() or "empty" in res_edge.hint.lower()
+    assert res_edge.solution_revealed is False
+
+    res_comp = asyncio.run(
+        service.request_hint(
+            user,
+            problem_id=TWO_SUM_ID,
+            question="How can I improve time complexity?",
+            advance_level=False,
+        )
+    )
+    assert (
+        "nested" in res_comp.hint.lower()
+        or "complexity" in res_comp.hint.lower()
+        or ("runtime" in res_comp.next_step_question.lower())
+    )

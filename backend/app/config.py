@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     read_rate_limit_per_day: int = 2000
     analysis_rate_limit_per_minute: int = 20
     analysis_rate_limit_per_day: int = 100
-    pairing_code_ttl_seconds: int = 120
+    pairing_code_ttl_seconds: int = 300
     pairing_rate_limit_per_minute: int = 5
     pairing_rate_limit_per_day: int = 10
     pairing_claim_rate_limit_per_minute: int = 10

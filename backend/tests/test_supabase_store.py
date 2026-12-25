@@ -229,3 +229,32 @@ async def test_supabase_upsert_sync_state_accepts_iso_string_timestamp() -> None
         last_synced_at="2026-12-18T12:00:00+00:00",
     )
     assert res["last_synced_at"] == "2026-12-18T12:00:00+00:00"
+
+
+async def test_supabase_list_problems_sanitizes_postgrest_or_filter() -> None:
+    captured_or: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/v1/problems":
+            if "or" in request.url.params:
+                captured_or.append(request.url.params["or"])
+            return httpx.Response(200, json=[], headers={"content-range": "0-0/0"})
+        if request.url.path == "/rest/v1/user_problem_status":
+            return httpx.Response(200, json=[])
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+    await store.list_problems(
+        _test_user(),
+        query='two*),id.neq.00000000,title.ilike.(*sum"',
+        difficulty=None,
+        concept_key=None,
+        limit=10,
+        offset=0,
+    )
+    assert len(captured_or) == 1
+    or_expr = captured_or[0]
+    assert or_expr.count("(") == 1
+    assert or_expr.count(")") == 1
+    assert '"' not in or_expr
+    assert "id neq" in or_expr

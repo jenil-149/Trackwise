@@ -163,7 +163,12 @@ class RequestGuardMiddleware:
         response = JSONResponse(
             status_code=status_code,
             content={"detail": detail},
-            headers={"X-Correlation-ID": correlation_id},
+            headers={
+                "X-Correlation-ID": correlation_id,
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "strict-origin-when-cross-origin",
+            },
         )
         await response({"type": "http"}, _empty_receive, send)
 
@@ -262,6 +267,9 @@ class RequestGuardMiddleware:
             if message["type"] == "http.response.start":
                 resp_headers = MutableHeaders(scope=message)
                 resp_headers["X-Correlation-ID"] = correlation_id
+                resp_headers["X-Content-Type-Options"] = "nosniff"
+                resp_headers["X-Frame-Options"] = "DENY"
+                resp_headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
             await send(message)
 
         token = _correlation_id_ctx.set(correlation_id)
@@ -609,11 +617,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def sync_provider(
         provider: str,
         payload: SyncRequest,
+        request: Request,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> SyncResponse:
         return await run_provider_sync(
-            store, user, provider=provider, payload=payload, enrichment_limit=enrichment_limit
+            store,
+            user,
+            provider=provider,
+            payload=payload,
+            enrichment_limit=enrichment_limit,
+            http_client=getattr(request.app.state, "http_client", None),
         )
 
     @app.post(
@@ -760,129 +774,122 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Referenced analysis_id does not belong to this submission.",
             )
 
-        code_buffer: bytearray | None = None
-        try:
-            encoded = canonicalize_source_code(payload.source_code)
-            if not encoded.strip():
-                raise HTTPException(status_code=422, detail="Source code must not be empty.")
-            if len(encoded) > settings.analysis_max_code_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Source code exceeds maximum transient analysis size.",
-                )
-            computed_sha256 = hashlib.sha256(encoded).hexdigest()
-            if computed_sha256 != analysis.code_sha256:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={
-                        "message": (
-                            "Current editor code differs from the referenced local analysis. "
-                            "Re-run deterministic analysis before requesting Gemini feedback."
-                        ),
-                        "error_code": "code_sha256_mismatch",
-                        "expected_code_sha256": analysis.code_sha256,
-                        "actual_code_sha256": computed_sha256,
-                    },
-                )
+        encoded = canonicalize_source_code(payload.source_code)
+        if not encoded.strip():
+            raise HTTPException(status_code=422, detail="Source code must not be empty.")
+        if len(encoded) > settings.analysis_max_code_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Source code exceeds maximum transient analysis size.",
+            )
+        computed_sha256 = hashlib.sha256(encoded).hexdigest()
+        if computed_sha256 != analysis.code_sha256:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": (
+                        "Current editor code differs from the referenced local analysis. "
+                        "Re-run deterministic analysis before requesting Gemini feedback."
+                    ),
+                    "error_code": "code_sha256_mismatch",
+                    "expected_code_sha256": analysis.code_sha256,
+                    "actual_code_sha256": computed_sha256,
+                },
+            )
 
-            async with ai_user_locks.get_lock(user.user_id):
-                if not payload.force_refresh:
-                    cached = await store.find_cached_llm_feedback(
-                        user,
-                        analysis_id=analysis.id,
-                        code_sha256=computed_sha256,
-                        prompt_version=provider.prompt_version,
-                        llm_model_version=provider.model_version,
-                    )
-                    if cached is not None:
-                        return cached
-
-                now_utc = datetime.now(UTC)
-                day_start = datetime.combine(now_utc.date(), time.min, tzinfo=UTC)
-                next_day = day_start + timedelta(days=1)
-                day_retry_after = max(1, int((next_day - now_utc).total_seconds()))
-                day_reset_at = int(next_day.timestamp())
-
-                llm_limiter.check_and_record(user.user_id)
-                daily_count, mentor_count = await asyncio.gather(
-                    store.count_user_llm_calls_since(user, day_start),
-                    store.count_user_mentor_calls_since(user, day_start),
-                )
-                if daily_count >= settings.llm_daily_quota_per_user:
-                    raise RateLimitExceededError(
-                        limit=settings.llm_daily_quota_per_user,
-                        remaining=0,
-                        retry_after=day_retry_after,
-                        reset_at=day_reset_at,
-                        detail=(
-                            f"Daily Gemini qualitative feedback quota "
-                            f"({settings.llm_daily_quota_per_user}/day) reached."
-                        ),
-                    )
-                if (daily_count + mentor_count) >= settings.combined_ai_daily_quota_per_user:
-                    raise RateLimitExceededError(
-                        limit=settings.combined_ai_daily_quota_per_user,
-                        remaining=0,
-                        retry_after=day_retry_after,
-                        reset_at=day_reset_at,
-                        detail=(
-                            f"Combined daily AI quota "
-                            f"({settings.combined_ai_daily_quota_per_user}/day) reached."
-                        ),
-                    )
-
-                problem = await store.get_problem(user, submission.problem_id)
-                from app.prompts import format_deterministic_findings_json
-
-                det_summary = format_deterministic_findings_json(analysis)
-                concept_keys = tuple(c.key for c in problem.concepts)
-                code_buffer = bytearray(encoded)
-                canonical_text = bytes(code_buffer).decode("utf-8", errors="replace")
-                result = await provider.generate_feedback(
-                    problem_title=problem.title,
-                    problem_difficulty=problem.difficulty.value,
-                    language=analysis.language,
-                    submission_outcome=submission.outcome.value,
-                    deterministic_summary=det_summary,
-                    source_code=canonical_text,
-                    line_count=analysis.line_count,
-                    concept_keys=concept_keys,
-                    use_few_shot=True,
-                )
-                saved = await store.create_llm_feedback(
+        async with ai_user_locks.get_lock(user.user_id):
+            if not payload.force_refresh:
+                cached = await store.find_cached_llm_feedback(
                     user,
-                    submission_id=submission.id,
                     analysis_id=analysis.id,
                     code_sha256=computed_sha256,
-                    llm_provider=provider.provider_name,
-                    llm_model_version=provider.model_version,
                     prompt_version=provider.prompt_version,
-                    status_value=result.status_value,
-                    feedback=result.feedback,
-                    error_code=result.error_code,
-                    input_tokens=result.input_tokens,
-                    output_tokens=result.output_tokens,
-                    latency_ms=result.latency_ms,
-                    payload_bytes=len(encoded),
-                    correlation_id=_correlation_id_ctx.get(None),
+                    llm_model_version=provider.model_version,
                 )
-                if result.status_value != "succeeded":
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail={
-                            "message": (
-                                "Gemini qualitative feedback could not be completed. "
-                                "Deterministic local analysis remains intact."
-                            ),
-                            "error_code": result.error_code or result.status_value,
-                            "llm_feedback_id": str(saved.id),
-                        },
-                    )
-                return saved
-        finally:
-            if code_buffer is not None:
-                code_buffer[:] = b"\x00" * len(code_buffer)
-                code_buffer.clear()
+                if cached is not None:
+                    return cached
+
+            now_utc = datetime.now(UTC)
+            day_start = datetime.combine(now_utc.date(), time.min, tzinfo=UTC)
+            next_day = day_start + timedelta(days=1)
+            day_retry_after = max(1, int((next_day - now_utc).total_seconds()))
+            day_reset_at = int(next_day.timestamp())
+
+            llm_limiter.check_and_record(user.user_id)
+            daily_count, mentor_count = await asyncio.gather(
+                store.count_user_llm_calls_since(user, day_start),
+                store.count_user_mentor_calls_since(user, day_start),
+            )
+            if daily_count >= settings.llm_daily_quota_per_user:
+                raise RateLimitExceededError(
+                    limit=settings.llm_daily_quota_per_user,
+                    remaining=0,
+                    retry_after=day_retry_after,
+                    reset_at=day_reset_at,
+                    detail=(
+                        f"Daily Gemini qualitative feedback quota "
+                        f"({settings.llm_daily_quota_per_user}/day) reached."
+                    ),
+                )
+            if (daily_count + mentor_count) >= settings.combined_ai_daily_quota_per_user:
+                raise RateLimitExceededError(
+                    limit=settings.combined_ai_daily_quota_per_user,
+                    remaining=0,
+                    retry_after=day_retry_after,
+                    reset_at=day_reset_at,
+                    detail=(
+                        f"Combined daily AI quota "
+                        f"({settings.combined_ai_daily_quota_per_user}/day) reached."
+                    ),
+                )
+
+            problem = await store.get_problem(user, submission.problem_id)
+            from app.prompts import format_deterministic_findings_json
+
+            det_summary = format_deterministic_findings_json(analysis)
+            concept_keys = tuple(c.key for c in problem.concepts)
+            canonical_text = encoded.decode("utf-8", errors="replace")
+            result = await provider.generate_feedback(
+                problem_title=problem.title,
+                problem_difficulty=problem.difficulty.value,
+                language=analysis.language,
+                submission_outcome=submission.outcome.value,
+                deterministic_summary=det_summary,
+                source_code=canonical_text,
+                line_count=analysis.line_count,
+                concept_keys=concept_keys,
+                use_few_shot=True,
+            )
+            saved = await store.create_llm_feedback(
+                user,
+                submission_id=submission.id,
+                analysis_id=analysis.id,
+                code_sha256=computed_sha256,
+                llm_provider=provider.provider_name,
+                llm_model_version=provider.model_version,
+                prompt_version=provider.prompt_version,
+                status_value=result.status_value,
+                feedback=result.feedback,
+                error_code=result.error_code,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                latency_ms=result.latency_ms,
+                payload_bytes=len(encoded),
+                correlation_id=_correlation_id_ctx.get(None),
+            )
+            if result.status_value != "succeeded":
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail={
+                        "message": (
+                            "Gemini qualitative feedback could not be completed. "
+                            "Deterministic local analysis remains intact."
+                        ),
+                        "error_code": result.error_code or result.status_value,
+                        "llm_feedback_id": str(saved.id),
+                    },
+                )
+            return saved
 
     @app.get(
         "/api/v1/submissions/{submission_id}/analysis",

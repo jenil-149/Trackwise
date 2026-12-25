@@ -106,6 +106,87 @@ def _validate_line_bounds(
     return True, feedback
 
 
+async def call_gemini_json(
+    *,
+    client: Any,
+    model_version: str,
+    system_instruction: str,
+    contents: str,
+    schema_cls: Any,
+    timeout_seconds: float,
+    max_output_tokens: int,
+    logger_obj: logging.Logger,
+    error_prefix: str = "",
+) -> tuple[str, Any | None, str | None, int | None, int | None, int]:
+    """Shared lazy google-genai JSON call with timeout, token usage, and schema validation."""
+    started = time.monotonic()
+    try:
+        config: Any
+        try:
+            from google.genai import types
+
+            config = types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                response_schema=schema_cls,
+                temperature=0.2,
+                max_output_tokens=max_output_tokens,
+            )
+        except (ImportError, ModuleNotFoundError):
+            config = {
+                "system_instruction": system_instruction,
+                "response_mime_type": "application/json",
+                "temperature": 0.2,
+                "max_output_tokens": max_output_tokens,
+            }
+
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=model_version,
+                contents=contents,
+                config=config,
+            ),
+            timeout=timeout_seconds,
+        )
+    except (ImportError, ModuleNotFoundError):
+        latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        logger_obj.warning("google-genai SDK is unavailable")
+        return ("failed", None, f"{error_prefix}sdk_unavailable", None, None, latency_ms)
+    except TimeoutError:
+        latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        logger_obj.warning("Gemini request timed out after %sms", latency_ms)
+        return ("timeout", None, f"{error_prefix}timeout", None, None, latency_ms)
+    except Exception as exc:
+        latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        logger_obj.warning("Gemini request failed type=%s", type(exc).__name__)
+        return (
+            "failed",
+            None,
+            f"{error_prefix}provider_error:{type(exc).__name__}",
+            None,
+            None,
+            latency_ms,
+        )
+
+    latency_ms = max(0, int((time.monotonic() - started) * 1000))
+    usage = getattr(response, "usage_metadata", None)
+    input_tokens = getattr(usage, "prompt_token_count", None) if usage else None
+    output_tokens = getattr(usage, "candidates_token_count", None) if usage else None
+    raw_text = getattr(response, "text", None) or ""
+    try:
+        parsed = schema_cls.model_validate_json(raw_text)
+    except ValidationError:
+        return (
+            "validation_failed",
+            None,
+            f"{error_prefix}schema_validation_failed",
+            input_tokens,
+            output_tokens,
+            latency_ms,
+        )
+    return ("succeeded", parsed, None, input_tokens, output_tokens, latency_ms)
+
+
 class GeminiLlmProvider:
     """Official google-genai SDK adapter returning validated structured qualitative feedback."""
 
@@ -147,7 +228,6 @@ class GeminiLlmProvider:
         concept_keys: tuple[str, ...] = (),
         use_few_shot: bool = True,
     ) -> LlmProviderResult:
-        started = time.monotonic()
         max_line = max(1, line_count)
         prompt = build_submission_analysis_prompt(
             problem_title=problem_title,
@@ -162,76 +242,38 @@ class GeminiLlmProvider:
         )
         try:
             client = self._get_client()
-            config: Any
-            try:
-                from google.genai import types
-
-                config = types.GenerateContentConfig(
-                    system_instruction=_SYSTEM_INSTRUCTION,
-                    response_mime_type="application/json",
-                    response_schema=LlmStructuredFeedback,
-                    temperature=0.2,
-                    max_output_tokens=self._max_output_tokens,
-                )
-            except (ImportError, ModuleNotFoundError):
-                if self._client is None:
-                    raise
-                config = {
-                    "system_instruction": _SYSTEM_INSTRUCTION,
-                    "response_mime_type": "application/json",
-                    "temperature": 0.2,
-                    "max_output_tokens": self._max_output_tokens,
-                }
-
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=self.model_version,
-                    contents=prompt,
-                    config=config,
-                ),
-                timeout=self._timeout_seconds,
-            )
         except (ImportError, ModuleNotFoundError):
-            latency_ms = int((time.monotonic() - started) * 1000)
             logger.warning("google-genai SDK is unavailable for Gemini feedback request")
             return LlmProviderResult(
                 status_value="failed",
                 feedback=None,
                 error_code="llm_sdk_unavailable",
-                latency_ms=latency_ms,
-            )
-        except TimeoutError:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            logger.warning("Gemini request timed out after %sms", latency_ms)
-            return LlmProviderResult(
-                status_value="timeout",
-                feedback=None,
-                error_code="llm_timeout",
-                latency_ms=latency_ms,
-            )
-        except Exception as exc:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            logger.warning("Gemini request failed type=%s", type(exc).__name__)
-            return LlmProviderResult(
-                status_value="failed",
-                feedback=None,
-                error_code=f"provider_error:{type(exc).__name__}",
-                latency_ms=latency_ms,
+                latency_ms=0,
             )
 
-        latency_ms = int((time.monotonic() - started) * 1000)
-        usage = getattr(response, "usage_metadata", None)
-        input_tokens = getattr(usage, "prompt_token_count", None) if usage else None
-        output_tokens = getattr(usage, "candidates_token_count", None) if usage else None
-
-        raw_text = getattr(response, "text", None) or ""
-        try:
-            parsed = LlmStructuredFeedback.model_validate_json(raw_text)
-        except ValidationError:
+        (
+            status_val,
+            parsed,
+            err_code,
+            input_tokens,
+            output_tokens,
+            latency_ms,
+        ) = await call_gemini_json(
+            client=client,
+            model_version=self.model_version,
+            system_instruction=_SYSTEM_INSTRUCTION,
+            contents=prompt,
+            schema_cls=LlmStructuredFeedback,
+            timeout_seconds=self._timeout_seconds,
+            max_output_tokens=self._max_output_tokens,
+            logger_obj=logger,
+            error_prefix="llm_",
+        )
+        if status_val != "succeeded" or parsed is None:
             return LlmProviderResult(
-                status_value="validation_failed",
+                status_value=status_val,
                 feedback=None,
-                error_code="schema_validation_failed",
+                error_code=err_code,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 latency_ms=latency_ms,

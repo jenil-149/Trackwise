@@ -67,6 +67,7 @@ from app.schemas import (
 )
 
 logger = logging.getLogger("trackwise.storage")
+_POSTGREST_RESERVED_RE = re.compile(r"[(),.\"*\\]+")
 
 
 class TrackwiseStore(Protocol):
@@ -253,9 +254,6 @@ class TrackwiseStore(Protocol):
         notes: str | None = None,
         pull_date: date | None = None,
     ) -> RecommendationResponse: ...
-    async def list_recommendation_outcomes(
-        self, user: AuthenticatedUser, *, since: datetime | None = None
-    ) -> list[dict[str, Any]]: ...
     async def get_analytics(
         self, user: AuthenticatedUser, *, window_days: int
     ) -> AnalyticsResponse: ...
@@ -408,7 +406,6 @@ class TrackwiseStore(Protocol):
     async def count_user_mentor_calls_since(
         self, user: AuthenticatedUser, since: datetime
     ) -> int: ...
-    async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int: ...
     async def list_readiness_assessments(
         self,
         user: AuthenticatedUser,
@@ -561,10 +558,10 @@ class SupabaseStore:
     async def update_profile(
         self, user: AuthenticatedUser, patch: ProfileUpdate
     ) -> ProfileResponse:
-        await self.get_or_create_profile(user)
+        profile = await self.get_or_create_profile(user)
         update_data = patch.model_dump(exclude_none=True, mode="json")
         if not update_data:
-            return await self.get_or_create_profile(user)
+            return profile
         async with self._client() as client:
             resp = await client.patch(
                 f"{self._rest_url}/profiles",
@@ -599,8 +596,12 @@ class SupabaseStore:
             problem_select = (
                 f"{problem_select},filter_pc:problem_concepts!inner(concepts!inner(key))"
             )
-        fetch_limit = 500 if status_filter is not None else limit
-        fetch_offset = 0 if status_filter is not None else offset
+        if status_filter is not None:
+            fetch_limit = 1000
+            fetch_offset = 0
+        else:
+            fetch_limit = limit
+            fetch_offset = offset
         params: dict[str, str] = {
             "select": problem_select,
             "order": "title.asc",
@@ -614,18 +615,37 @@ class SupabaseStore:
         if slug:
             params["slug"] = f"eq.{slug.strip().lower()}"
         if query:
-            safe_q = query.replace(",", " ").strip()
+            safe_q = _POSTGREST_RESERVED_RE.sub(" ", query).strip()
+            safe_q = " ".join(safe_q.split())
             if safe_q:
                 params["or"] = f"(title.ilike.*{safe_q}*,slug.ilike.*{safe_q}*)"
 
         async with self._client() as client:
-            resp = await client.get(
-                f"{self._rest_url}/problems",
-                headers=self._user_headers(user, {"Prefer": "count=exact"}),
-                params=params,
-            )
-            self._raise_for_supabase(resp)
-            rows = resp.json()
+            if status_filter is not None:
+                rows: list[dict[str, Any]] = []
+                page_offset = 0
+                while True:
+                    page_params = {**params, "limit": str(fetch_limit), "offset": str(page_offset)}
+                    page_resp = await client.get(
+                        f"{self._rest_url}/problems",
+                        headers=self._user_headers(user),
+                        params=page_params,
+                    )
+                    self._raise_for_supabase(page_resp)
+                    batch = page_resp.json()
+                    rows.extend(batch)
+                    if len(batch) < fetch_limit:
+                        break
+                    page_offset += fetch_limit
+                resp = page_resp
+            else:
+                resp = await client.get(
+                    f"{self._rest_url}/problems",
+                    headers=self._user_headers(user, {"Prefer": "count=exact"}),
+                    params=params,
+                )
+                self._raise_for_supabase(resp)
+                rows = resp.json()
 
             status_resp = await client.get(
                 f"{self._rest_url}/user_problem_status",
@@ -1792,22 +1812,6 @@ class SupabaseStore:
                 self._raise_for_supabase(resp)
         return await self.get_recommendation(user, recommendation_id)
 
-    async def list_recommendation_outcomes(
-        self, user: AuthenticatedUser, *, since: datetime | None = None
-    ) -> list[dict[str, Any]]:
-        params: dict[str, str] = {"user_id": f"eq.{user.user_id}"}
-        if since is not None:
-            params["recorded_at"] = f"gte.{since.astimezone(UTC).isoformat()}"
-        async with self._client() as client:
-            return await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="recommendation_outcomes",
-                select="*",
-                params=params,
-                order="recorded_at.desc",
-            )
-
     async def get_analytics(
         self, user: AuthenticatedUser, *, window_days: int
     ) -> AnalyticsResponse:
@@ -2456,11 +2460,6 @@ class SupabaseStore:
                     pass
             return len(resp.json())
 
-    async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
-        llm_calls = await self.count_user_llm_calls_since(user, since)
-        mentor_calls = await self.count_user_mentor_calls_since(user, since)
-        return llm_calls + mentor_calls
-
     async def list_readiness_assessments(
         self,
         user: AuthenticatedUser,
@@ -2577,55 +2576,92 @@ class SupabaseStore:
                 expires_at=_as_datetime(row["expires_at"]),
             )
 
-    async def _get_user_rows(
-        self,
-        client: httpx.AsyncClient,
-        user: AuthenticatedUser,
-        table: str,
-        *,
-        order: str | None = None,
-    ) -> list[dict[str, Any]]:
-        params: dict[str, str] = {"user_id": f"eq.{user.user_id}", "select": "*"}
-        if order:
-            params["order"] = order
-        resp = await client.get(
-            f"{self._rest_url}/{table}",
-            headers=self._user_headers(user),
-            params=params,
-        )
-        self._raise_for_supabase(resp)
-        rows = resp.json()
-        return rows if isinstance(rows, list) else []
-
     async def export_user_learning_history(self, user: AuthenticatedUser) -> AccountExportResponse:
         profile = await self.get_or_create_profile(user)
-        submissions, _ = await self.list_submissions(user, problem_id=None, limit=1000, offset=0)
         mistakes = await self.list_detected_mistakes(user)
-        practice_events, _ = await self.list_practice_events(
-            user, problem_id=None, limit=1000, offset=0
-        )
         concept_mastery = await self.list_concept_masteries(user)
         recommendations = await self.list_recommendations(user)
         sync_states = await self.list_sync_states(user)
-        mentor_sessions, _ = await self.list_mentor_sessions(user, limit=100)
-        readiness_assessments = await self.list_readiness_assessments(user, limit=100)
 
         async with self._client() as client:
-            prob_status_rows = await self._get_user_rows(client, user, "user_problem_status")
-            analysis_rows = await self._get_user_rows(
-                client, user, "submission_analyses", order="created_at.desc"
+            submission_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="submissions",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="submitted_at.desc",
             )
-            history_rows = await self._get_user_rows(
-                client, user, "concept_mastery_history", order="recorded_at.desc"
+            practice_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="practice_events",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.desc",
             )
-            outcome_rows = await self._get_user_rows(
-                client, user, "recommendation_outcomes", order="recorded_at.desc"
+            session_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="mentor_sessions",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="updated_at.desc,id.desc",
             )
-            mentor_msg_rows = await self._get_user_rows(
-                client, user, "mentor_messages", order="created_at.asc"
+            readiness_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="readiness_assessments",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.desc",
             )
-            feedback_rows = await self._get_user_rows(
-                client, user, "feedback_labels", order="created_at.desc"
+            prob_status_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="user_problem_status",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+            )
+            analysis_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="submission_analyses",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.desc",
+            )
+            history_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="concept_mastery_history",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="recorded_at.desc",
+            )
+            outcome_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="recommendation_outcomes",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="recorded_at.desc",
+            )
+            mentor_msg_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="mentor_messages",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.asc",
+            )
+            feedback_rows = await self._fetch_all_user_rows(
+                client,
+                user=user,
+                table="feedback_labels",
+                select="*",
+                params={"user_id": f"eq.{user.user_id}"},
+                order="created_at.desc",
             )
 
         return AccountExportResponse(
@@ -2633,10 +2669,10 @@ class SupabaseStore:
             user_id=user.user_id,
             profile=profile,
             problem_statuses=prob_status_rows,
-            submissions=submissions,
+            submissions=[SubmissionResponse(**r) for r in submission_rows],
             submission_analyses=[_row_to_analysis(r) for r in analysis_rows],
             detected_mistakes=mistakes,
-            practice_events=practice_events,
+            practice_events=[PracticeEventResponse(**r) for r in practice_rows],
             concept_mastery=concept_mastery,
             concept_mastery_history=[
                 ConceptMasteryHistoryEntry(
@@ -2658,9 +2694,9 @@ class SupabaseStore:
             ],
             recommendations=recommendations,
             recommendation_outcomes=outcome_rows,
-            mentor_sessions=mentor_sessions,
+            mentor_sessions=[_row_to_mentor_session(r) for r in session_rows],
             mentor_messages=[_row_to_mentor_message(r) for r in mentor_msg_rows],
-            readiness_assessments=readiness_assessments,
+            readiness_assessments=[_row_to_readiness_assessment(r) for r in readiness_rows],
             feedback_labels=[FeedbackResponse(**r) for r in feedback_rows],
             sync_states=sync_states,
         )
@@ -4846,11 +4882,6 @@ class InMemoryStore:
             and m.created_at >= since
             and m.model_version != "deterministic-fallback"
         )
-
-    async def count_user_ai_calls_since(self, user: AuthenticatedUser, since: datetime) -> int:
-        llm_calls = await self.count_user_llm_calls_since(user, since)
-        mentor_calls = await self.count_user_mentor_calls_since(user, since)
-        return llm_calls + mentor_calls
 
     async def list_readiness_assessments(
         self,

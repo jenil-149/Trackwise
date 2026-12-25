@@ -168,6 +168,9 @@ def _format_bounded_prompt(
         "recurring):\n" + ("\n".join(mistakes_lines) if mistakes_lines else "- none"),
     ]
 
+    if transient_language:
+        lines.append(f"Language: {transient_language}")
+
     if ctx.transient_ast_summary:
         lines.append(
             f"Current Deterministic AST Evidence ({transient_language or 'code'}): "
@@ -214,7 +217,9 @@ def _format_bounded_prompt(
 
     if question and question.strip():
         lines.append(
-            wrap_untrusted_block(
+            "PRIORITY: Address the learner's explicit question below directly without repeating "
+            "prior hints (still obey the hint-level anti-spoil ceiling).\n"
+            + wrap_untrusted_block(
                 "USER_QUESTION",
                 question,
                 nonce=nonce,
@@ -250,39 +255,80 @@ def _extract_safe_chunk_guidance(chunk: HybridRetrievedChunk, *, target_level: i
     return raw
 
 
+def _match_question_focus_hint(question: str | None) -> tuple[str, str] | None:
+    """Return a concise topic-matched fallback (hint, next_question) for explicit requests."""
+    if not question:
+        return None
+    q = question.lower()
+    if any(k in q for k in ("edge case", "duplicate", "empty", "boundary", "corner")):
+        return (
+            "Check empty input, single-element input, and duplicate values against your current "
+            "loop/branch conditions.",
+            "Which of those boundary inputs breaks your current condition first?",
+        )
+    if any(k in q for k in ("complex", "time", "space", "big o", "tle", "slow")):
+        return (
+            "Count nested iterations and linear lookups inside loops; check whether auxiliary "
+            "space (hash map/set or sorting) lowers time.",
+            "Which inner operation currently runs per element and dominates runtime?",
+        )
+    if any(k in q for k in ("pointer", "window", "left", "right", "infinite", "stuck")):
+        return (
+            "Verify every branch inside the loop strictly shrinks the search space or advances "
+            "at least one pointer.",
+            "In which branch can your pointer or window stay unchanged?",
+        )
+    if any(k in q for k in ("recurs", "base case", "stack", "overflow")):
+        return (
+            "Verify the base case runs before any recursive call and that each recursive step "
+            "strictly moves toward it.",
+            "Which smallest input stops recursion immediately?",
+        )
+    return None
+
+
 def _build_deterministic_fallback_draft(
     *,
     ctx: _BoundedLearnerContext,
     retrieval: HybridRetrievalResult,
     target_level: int,
     reason_note: str,
+    question: str | None = None,
 ) -> tuple[MentorModelDraft, bool]:
     """Construct a guardrail-verified fallback draft strictly from retrieved/observed evidence."""
     level_spec = LEVEL_SPECS[target_level]
     cited_ids: list[str] = []
     hint_parts: list[str] = []
 
+    focused = _match_question_focus_hint(question)
+    if focused is not None:
+        hint_parts.append(focused[0])
+
     if ctx.transient_ast_summary:
         hint_parts.append(f"Static AST inspection observed: {ctx.transient_ast_summary}")
 
-    if retrieval.chunks:
+    if retrieval.chunks and focused is None:
         top_chunks = retrieval.chunks[:2]
         for chunk in top_chunks:
             cited_ids.append(str(chunk.chunk_id))
             hint_parts.append(_extract_safe_chunk_guidance(chunk, target_level=target_level))
-    elif ctx.active_mistakes:
+    elif retrieval.chunks and len(hint_parts) < 2:
+        chunk = retrieval.chunks[0]
+        cited_ids.append(str(chunk.chunk_id))
+        hint_parts.append(_extract_safe_chunk_guidance(chunk, target_level=target_level))
+    elif ctx.active_mistakes and focused is None:
         top_m = ctx.active_mistakes[0]
         hint_parts.append(
             f"Watch for your recurring '{top_m.pattern_code.replace('_', ' ')}' pattern "
             f"({top_m.status}, {top_m.occurrence_count} observation(s))."
         )
-    elif ctx.concept_names:
+    elif ctx.concept_names and focused is None:
         hint_parts.append(
             f"Break '{ctx.problem.title}' down around {', '.join(ctx.concept_names[:3])} "
             "before writing implementation details."
         )
 
-    if target_level >= 3 and ctx.concept_names:
+    if target_level >= 3 and ctx.concept_names and focused is None:
         hint_parts.append(
             f"At Level {target_level} ({level_spec.name}), state the invariant and check empty, "
             "single-element, and upper-bound cases before committing to loops."
@@ -299,18 +345,25 @@ def _build_deterministic_fallback_draft(
         reason_note,
         "Deterministic curated guidance was used; verify runtime behavior against edge cases.",
     ]
+    next_q = (
+        focused[1]
+        if focused is not None
+        else f"Which edge case or invariant for {ctx.problem.title} can you test next by hand?"
+    )
     return (
         MentorModelDraft(
             summary=(
-                f"Level {target_level} ({level_spec.name}) deterministic guidance "
-                f"for {ctx.problem.title}."
+                f"Focused deterministic hint for {ctx.problem.title}."
+                if focused is not None
+                else (
+                    f"Level {target_level} ({level_spec.name}) deterministic guidance "
+                    f"for {ctx.problem.title}."
+                )
             )[:480],
             hint=hint_text[:2800],
             cited_chunk_ids=cited_ids,
             uncertainties=uncertainties,
-            next_step_question=(
-                f"Which edge case or invariant for {ctx.problem.title} can you test next by hand?"
-            )[:480],
+            next_step_question=next_q[:480],
             solution_revealed=False,
         ),
         True,
@@ -695,6 +748,7 @@ class MentorService:
                     retrieval=retrieval,
                     target_level=target_level,
                     reason_note=reason,
+                    question=clean_question,
                 )
                 used_model_version = "deterministic-fallback"
                 guardrail_flags = guardrail_flags.model_copy(
@@ -865,82 +919,75 @@ class MentorService:
                     detail="Referenced submission_id does not belong to problem_id.",
                 )
 
-        code_buffer: bytearray | None = None
-        try:
-            encoded = source_code.replace("\r\n", "\n").encode("utf-8", errors="replace")
-            if not encoded.strip():
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Source code must not be empty.",
-                )
-            if len(encoded) > self._settings.analysis_max_code_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Source code exceeds maximum transient review size.",
-                )
-            code_buffer = bytearray(encoded)
-            canonical_bytes = bytes(code_buffer)
-            norm_lang = normalize_language(language)
-            line_count = len(canonical_bytes.decode("utf-8", errors="replace").splitlines() or [""])
+        encoded = source_code.replace("\r\n", "\n").encode("utf-8", errors="replace")
+        if not encoded.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Source code must not be empty.",
+            )
+        if len(encoded) > self._settings.analysis_max_code_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Source code exceeds maximum transient review size.",
+            )
+        norm_lang = normalize_language(language)
+        transient_text = encoded.decode("utf-8", errors="replace")
+        line_count = len(transient_text.splitlines() or [""])
 
-            artifact: AnalysisArtifact | None = None
-            if norm_lang == "cpp":
-                artifact = self._cpp_adapter.analyse(canonical_bytes)
+        artifact: AnalysisArtifact | None = None
+        if norm_lang == "cpp":
+            artifact = self._cpp_adapter.analyse(encoded)
 
-            if attached_submission is None:
-                now = utc_now()
-                resolved_outcome = outcome or SubmissionOutcome.UNKNOWN
-                attached_submission = await self._store.insert_submission_idempotent(
-                    user,
-                    problem_id=problem_id,
-                    provider="mentor_review",
-                    external_submission_id=str(idempotency_key) if idempotency_key else None,
-                    language=norm_lang,
-                    outcome=resolved_outcome,
-                    submitted_at=now,
-                    ingestion_status="recorded",
-                    metadata={"source": "mentor_review", "line_count": line_count},
-                )
-                if not attached_submission.deduplicated:
-                    await self._store.update_problem_status_from_submission(
-                        user,
-                        problem_id=problem_id,
-                        outcome=resolved_outcome,
-                        submitted_at=now,
-                    )
-
-            if artifact is not None and not attached_submission.deduplicated:
-                await persist_transient_analysis_and_mistakes(
-                    self._store,
-                    user,
-                    analysis_id=uuid.uuid4(),
-                    submission=attached_submission,
-                    problem=problem,
-                    artifact=artifact,
-                    settings=self._settings,
-                    embedding_provider=self._embedding_provider,
-                    background_tasks=background_tasks,
-                    trigger_source_type="mentor_review",
-                )
-
-            transient_text = canonical_bytes.decode("utf-8", errors="replace")
-            return await self._run_turn(
+        if attached_submission is None:
+            now = utc_now()
+            resolved_outcome = outcome or SubmissionOutcome.UNKNOWN
+            attached_submission = await self._store.insert_submission_idempotent(
                 user,
                 problem_id=problem_id,
-                submission_id=attached_submission.id,
-                session_id=session_id,
-                question=question,
-                advance_level=advance_level,
-                start_new_session=start_new_session,
-                idempotency_key=idempotency_key,
-                transient_code=transient_text,
-                transient_language=norm_lang,
-                transient_artifact=artifact,
-                transient_lines=line_count,
+                provider="mentor_review",
+                external_submission_id=str(idempotency_key) if idempotency_key else None,
+                language=norm_lang,
+                outcome=resolved_outcome,
+                submitted_at=now,
+                ingestion_status="recorded",
+                metadata={"source": "mentor_review", "line_count": line_count},
             )
-        finally:
-            if code_buffer is not None:
-                code_buffer[:] = b"\x00" * len(code_buffer)
+            if not attached_submission.deduplicated:
+                await self._store.update_problem_status_from_submission(
+                    user,
+                    problem_id=problem_id,
+                    outcome=resolved_outcome,
+                    submitted_at=now,
+                )
+
+        if artifact is not None and not attached_submission.deduplicated:
+            await persist_transient_analysis_and_mistakes(
+                self._store,
+                user,
+                analysis_id=uuid.uuid4(),
+                submission=attached_submission,
+                problem=problem,
+                artifact=artifact,
+                settings=self._settings,
+                embedding_provider=self._embedding_provider,
+                background_tasks=background_tasks,
+                trigger_source_type="mentor_review",
+            )
+
+        return await self._run_turn(
+            user,
+            problem_id=problem_id,
+            submission_id=attached_submission.id,
+            session_id=session_id,
+            question=question,
+            advance_level=advance_level,
+            start_new_session=start_new_session,
+            idempotency_key=idempotency_key,
+            transient_code=transient_text,
+            transient_language=norm_lang,
+            transient_artifact=artifact,
+            transient_lines=line_count,
+        )
 
     async def answer_rag_question(
         self,

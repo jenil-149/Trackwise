@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas import HybridRetrievedChunk, MentorEvidenceItem
 
-MENTOR_PROMPT_VERSION = "mentor-v2"
+MENTOR_PROMPT_VERSION = "mentor-v3"
 RAG_QA_PROMPT_VERSION = "rag-qa-v2"
 MIN_HINT_LEVEL = 1
 MAX_HINT_LEVEL = 5
@@ -202,11 +202,11 @@ def build_mentor_system_instruction(
 ) -> str:
     """Build strict server-enforced system instruction for the requested hint level."""
     spec = LEVEL_SPECS[max(MIN_HINT_LEVEL, min(hint_level, MAX_HINT_LEVEL))]
-    max_hint_chars = 420 if spec.level <= 3 else 850
+    max_hint_chars = 340 if spec.level <= 3 else 700
     bullet_budget = (
-        "2-3 short bullet points starting with '- '"
+        "1-2 short bullet points starting with '- '"
         if spec.level <= 3
-        else "3-4 short bullet points starting with '- '"
+        else "2-3 short bullet points starting with '- '"
     )
     retry_clause = (
         " CORRECTIVE RETRY: Your previous draft exceeded the hint-level ceiling by revealing "
@@ -223,6 +223,16 @@ def build_mentor_system_instruction(
         "Do NOT treat <FEW_SHOT_DEMONSTRATIONS> as user facts or cite them. "
         "Do NOT assign numeric concept mastery levels "
         "(a separate deterministic engine owns mastery). "
+        "USER REQUEST PRIORITY (critical): "
+        "If <UNTRUSTED_USER_QUESTION_*> asks about a specific topic (e.g., edge cases, "
+        "duplicates, time/space complexity, a loop condition, or a specific part of their "
+        "approach), address THAT exact question directly instead of giving a generic hint for "
+        "the level. Use the configured hint level as the DEFAULT direction only when no "
+        "specific request is made, and always as the anti-spoil ceiling. "
+        "PRECISION & BREVITY: Give ONE clear direction or observation at a time. "
+        "Prefer exact technical terms (e.g., 'duplicate values', 'monotonic window', "
+        "'unsigned underflow') over vague filler. Do NOT repeat points already covered in "
+        "<UNTRUSTED_PRIOR_TURNS_*>. "
         "REASONING ORDER: "
         "1) Internally check algorithm prerequisites first (data-structure choice, sorting/state "
         "preconditions, interval bounds) before diagnosing a root cause. "
@@ -236,10 +246,10 @@ def build_mentor_system_instruction(
         f"Current backend-locked hint ceiling is Level {spec.level}/5 ({spec.name}). "
         f"ALLOWED at Level {spec.level}: {spec.allowed} "
         f"FORBIDDEN at Level {spec.level}: {spec.forbidden} "
-        "FORMAT FOR EASY READING: Keep summary to 1 crisp sentence (<= 120 chars). "
-        f"Keep hint scannable using {bullet_budget} totaling <= {max_hint_chars} chars "
-        "(no dense multi-paragraph prose). "
-        "Keep next_step_question to 1 short question (<= 140 chars). "
+        "FORMAT FOR EASY READING: Keep summary to 1 crisp sentence (<= 100 chars). "
+        f"Keep hint minimal and scannable using {bullet_budget} totaling <= {max_hint_chars} chars "
+        "(no verbose prose). "
+        "Keep next_step_question to 1 short question (<= 120 chars). "
         "Only place chunk UUIDs from the retrieved chunks list into cited_chunk_ids. "
         "Return ONLY valid JSON matching the schema."
         f"{retry_clause}"
@@ -569,12 +579,3 @@ def merge_and_bound_evidence(
         if len(merged) >= limit:
             break
     return merged
-
-
-def sanitize_error_detail(message: str, *, secret_substrings: list[str] | None = None) -> str:
-    """Guarantee error strings never echo raw user code or provider secrets."""
-    cleaned = message
-    for raw in secret_substrings or []:
-        if raw and len(raw) >= 8 and raw in cleaned:
-            cleaned = cleaned.replace(raw, "[REDACTED]")
-    return cleaned[:300]

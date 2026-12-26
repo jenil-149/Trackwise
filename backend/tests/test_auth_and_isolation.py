@@ -97,3 +97,62 @@ def test_client_cannot_supply_user_id_or_raw_code(client: TestClient) -> None:
         },
     )
     assert code_resp.status_code == 422
+
+
+def test_auth_failure_logs_safe_reason_codes_without_token(client: TestClient, caplog) -> None:
+    import logging
+
+    import jwt
+
+    malformed = "invalid.jwt.token"
+    expired = make_token(USER_A_ID, expired=True)
+    wrong_sig = jwt.encode(
+        {"sub": str(USER_A_ID), "aud": "authenticated", "exp": 9999999999},
+        "wrong-secret-key-that-is-32-bytes-long",
+        algorithm="HS256",
+    )
+    wrong_alg = jwt.encode(
+        {"sub": str(USER_A_ID), "aud": "authenticated"},
+        "",
+        algorithm="none",
+    )
+
+    with caplog.at_level(logging.WARNING, logger="trackwise.auth"):
+        assert client.get("/api/v1/problems").status_code == 401
+        assert (
+            client.get(
+                "/api/v1/problems", headers={"Authorization": f"Bearer {malformed}"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client.get(
+                "/api/v1/problems", headers={"Authorization": f"Bearer {expired}"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client.get(
+                "/api/v1/problems", headers={"Authorization": f"Bearer {wrong_sig}"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client.get(
+                "/api/v1/problems", headers={"Authorization": f"Bearer {wrong_alg}"}
+            ).status_code
+            == 401
+        )
+
+    messages = "\n".join(rec.getMessage() for rec in caplog.records)
+    for reason in (
+        "reason=missing_header",
+        "reason=malformed_header",
+        "reason=expired_token",
+        "reason=invalid_signature",
+        "reason=unsupported_alg",
+    ):
+        assert reason in messages, f"Missing {reason} in: {messages}"
+
+    for secret in (malformed, expired, wrong_sig, wrong_alg, str(USER_A_ID)):
+        assert secret not in messages, "Sensitive auth value leaked into logs!"

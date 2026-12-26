@@ -49,3 +49,4 @@ frontend/playwright-report/
 frontend/test-results/
 frontend/perf-results/
 k6-summary.json
+k6-*-summary.json

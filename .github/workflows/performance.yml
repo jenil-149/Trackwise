@@ -23,14 +23,17 @@ concurrency:
 
 jobs:
   k6-smoke:
-    name: Lightweight k6 Health & Read Benchmark
+    name: k6 Health, Reliability & Controlled Read Load
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       BACKEND_URL: ${{ vars.PROD_BACKEND_URL || 'https://trackwise-backend-ypmt.onrender.com' }}
       FRONTEND_URL: ${{ vars.PROD_FRONTEND_URL || 'https://trackwise-seven-roan.vercel.app' }}
-      ACCESS_TOKEN: ${{ secrets.K6_TEST_ACCESS_TOKEN }}
-      K6_SUMMARY_PATH: k6-summary.json
+      SUPABASE_URL: ${{ vars.PROD_SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.PROD_SUPABASE_PUBLISHABLE_KEY }}
+      TEST_EMAIL: ${{ secrets.E2E_TEST_EMAIL }}
+      TEST_PASSWORD: ${{ secrets.E2E_TEST_PASSWORD }}
+      TEST_ACCOUNTS_JSON: ${{ secrets.K6_TEST_ACCOUNTS_JSON }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -43,15 +46,24 @@ jobs:
       - name: Setup k6
         uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
 
-      - name: Run lightweight health and read API benchmark (5 VUs, 30s)
-        run: k6 run tests/k6/health_and_read.js
+      - name: Run authenticated reliability check (1 VU, 30s, paced under 60 req/min)
+        env:
+          K6_SUMMARY_PATH: k6-reliability-summary.json
+        run: k6 run tests/k6/auth_reliability.js
 
-      - name: Upload sanitized k6 JSON summary
+      - name: Run controlled concurrent read load (5 VUs, 30s, respecting 60 req/min/user)
+        env:
+          K6_SUMMARY_PATH: k6-load-summary.json
+          K6_VUS: "5"
+          K6_DURATION: "30s"
+        run: k6 run tests/k6/auth_load.js
+
+      - name: Upload sanitized k6 JSON summaries
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: k6-performance-summary
-          path: k6-summary.json
+          path: k6-*-summary.json
           retention-days: 7
 
       - name: Optional isolated rate-limit 429 verification

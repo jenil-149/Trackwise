@@ -24,7 +24,7 @@ export function createMetrics() {
 }
 
 export function recordResponse(res, metrics, endpointKey) {
-  if (!res || res.status === 0 || (res.error_code && res.error_code !== 0)) {
+  if (!res || res.status === 0) {
     metrics.networkErrors.add(1);
   } else if (res.status >= 200 && res.status < 300) {
     metrics.status2xx.add(1);

@@ -12,8 +12,8 @@ import {
 
 const BACKEND_URL = (__ENV.BACKEND_URL || "https://trackwise-backend-ypmt.onrender.com").replace(/\/+$/, "");
 const SUMMARY_PATH = __ENV.K6_SUMMARY_PATH || "k6-load-summary.json";
-const TARGET_VUS = Number(__ENV.K6_VUS || "5");
-const DURATION = __ENV.K6_DURATION || "30s";
+const TARGET_VUS = Number(__ENV.TARGET_VUS || "5");
+const DURATION = __ENV.TARGET_DURATION || "30s";
 let detectedAccounts = Number(__ENV.K6_ACCOUNT_COUNT || "0");
 if (detectedAccounts <= 0 && __ENV.TEST_ACCOUNTS_JSON) {
   try {
@@ -43,11 +43,11 @@ export const options = {
   scenarios: {
     controlled_read_load: {
       executor: "constant-arrival-rate",
-      rate: Number(__ENV.K6_RATE_PER_MIN || String(ITERATIONS_PER_MIN)),
+      rate: Number(__ENV.TARGET_RATE_PER_MIN || String(ITERATIONS_PER_MIN)),
       timeUnit: "1m",
       duration: DURATION,
       preAllocatedVUs: TARGET_VUS,
-      maxVUs: Math.max(TARGET_VUS, Number(__ENV.K6_MAX_VUS || String(TARGET_VUS))),
+      maxVUs: Math.max(TARGET_VUS, Number(__ENV.TARGET_MAX_VUS || String(TARGET_VUS))),
     },
   },
   summaryTrendStats: SUMMARY_TREND_STATS,
@@ -87,7 +87,7 @@ export function handleSummary(data) {
     suite: "auth_load",
     vus: TARGET_VUS,
     duration: DURATION,
-    ratePerMin: Number(__ENV.K6_RATE_PER_MIN || String(ITERATIONS_PER_MIN)),
+    ratePerMin: Number(__ENV.TARGET_RATE_PER_MIN || String(ITERATIONS_PER_MIN)),
     accountCount: ACCOUNT_COUNT,
   });
   return {

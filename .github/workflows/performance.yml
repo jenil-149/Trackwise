@@ -51,11 +51,15 @@ jobs:
           K6_SUMMARY_PATH: k6-reliability-summary.json
         run: k6 run tests/k6/auth_reliability.js
 
+      - name: Cooldown shared test account rate-limit window (single-account mode)
+        if: ${{ env.TEST_ACCOUNTS_JSON == '' }}
+        run: sleep 65
+
       - name: Run controlled concurrent read load (5 VUs, 30s, respecting 60 req/min/user)
         env:
           K6_SUMMARY_PATH: k6-load-summary.json
-          K6_VUS: "5"
-          K6_DURATION: "30s"
+          TARGET_VUS: "5"
+          TARGET_DURATION: "30s"
         run: k6 run tests/k6/auth_load.js
 
       - name: Upload sanitized k6 JSON summaries

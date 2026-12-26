@@ -257,7 +257,9 @@ class TrackwiseStore(Protocol):
         difficulty: Difficulty | None,
         topic_tag_slugs: list[str],
     ) -> bool: ...
-    async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]: ...
+    async def load_user_mastery_inputs(
+        self, user: AuthenticatedUser, *, include_analyses: bool = True
+    ) -> dict[str, Any]: ...
     async def commit_mastery_recalculation(
         self,
         user: AuthenticatedUser,
@@ -1933,7 +1935,9 @@ class SupabaseStore:
             self._raise_for_supabase(p_resp)
             return True
 
-    async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]:
+    async def load_user_mastery_inputs(
+        self, user: AuthenticatedUser, *, include_analyses: bool = True
+    ) -> dict[str, Any]:
         async with self._client() as client:
             (
                 concepts,
@@ -1987,7 +1991,9 @@ class SupabaseStore:
                     select="*",
                     params={"user_id": f"eq.{user.user_id}"},
                     order="created_at.asc",
-                ),
+                )
+                if include_analyses
+                else asyncio.sleep(0, result=[]),
                 self.list_detected_mistakes(user),
                 self._fetch_all_user_rows(
                     client,
@@ -4364,7 +4370,9 @@ class InMemoryStore:
         )
         return True
 
-    async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]:
+    async def load_user_mastery_inputs(
+        self, user: AuthenticatedUser, *, include_analyses: bool = True
+    ) -> dict[str, Any]:
         concepts = sorted(self.concepts.values(), key=lambda c: c.name)
         problems_by_id: dict[UUID, ProblemSummary] = {}
         existing_statuses: dict[UUID, dict[str, Any]] = {}
@@ -4385,7 +4393,9 @@ class InMemoryStore:
             )
         subs = [s for s in self.submissions if s.user_id == user.user_id]
         events = [e for e in self.practice_events if e.user_id == user.user_id]
-        analyses = [a for a in self.analyses if a.user_id == user.user_id]
+        analyses = (
+            [a for a in self.analyses if a.user_id == user.user_id] if include_analyses else []
+        )
         mistakes = await self.list_detected_mistakes(user)
         existing_masteries = {
             cid: summary

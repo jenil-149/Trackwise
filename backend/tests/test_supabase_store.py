@@ -464,3 +464,16 @@ async def test_apply_problem_enrichment_invalidates_cache_on_patch_failure(monke
     finally:
         clear_catalog_caches()
         await mock_client.aclose()
+
+
+async def test_supabase_load_user_mastery_inputs_skips_analyses_when_requested() -> None:
+    requested_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        return httpx.Response(200, json=[])
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+    inputs = await store.load_user_mastery_inputs(_test_user(), include_analyses=False)
+    assert inputs["analyses"] == []
+    assert not any(p.endswith("/submission_analyses") for p in requested_paths)

@@ -55,7 +55,7 @@ async def _sync_and_load_workout_state(
 ) -> tuple[Any, list[RecommendationResponse], WorkoutResponse]:
     profile, inputs, existing_recs = await asyncio.gather(
         store.get_or_create_profile(user),
-        store.load_user_mastery_inputs(user),
+        store.load_user_mastery_inputs(user, include_analyses=False),
         store.list_recommendations(user),
     )
     mastery_map = inputs["existing_concept_masteries"]

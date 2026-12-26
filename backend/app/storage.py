@@ -84,6 +84,25 @@ def clear_catalog_caches() -> None:
     _problem_concept_counts_cache.clear()
 
 
+_BULK_CHUNK_SIZE = 50
+
+
+def _chunked(seq: list[Any], size: int = _BULK_CHUNK_SIZE) -> list[list[Any]]:
+    return [seq[i : i + size] for i in range(0, len(seq), size)]
+
+
+def _postgrest_in_list(values: list[str]) -> str:
+    formatted: list[str] = []
+    reserved = {",", "(", ")", '"', chr(92), " ", chr(9), chr(10)}
+    for val in values:
+        if any(ch in reserved for ch in val):
+            escaped = val.replace(chr(92), chr(92) * 2).replace('"', chr(92) + '"')
+            formatted.append(f'"{escaped}"')
+        else:
+            formatted.append(val)
+    return f"({','.join(formatted)})"
+
+
 class TrackwiseStore(Protocol):
     async def get_or_create_profile(self, user: AuthenticatedUser) -> ProfileResponse: ...
     async def update_profile(
@@ -139,6 +158,24 @@ class TrackwiseStore(Protocol):
         problem_id: UUID,
         outcome: SubmissionOutcome,
         submitted_at: datetime,
+    ) -> None: ...
+    async def bulk_resolve_or_create_problems(
+        self,
+        user: AuthenticatedUser,
+        *,
+        specs: list[dict[str, Any]],
+    ) -> dict[str, ProblemSummary]: ...
+    async def bulk_insert_submissions_idempotent(
+        self,
+        user: AuthenticatedUser,
+        *,
+        rows: list[dict[str, Any]],
+    ) -> list[SubmissionResponse]: ...
+    async def bulk_update_problem_statuses(
+        self,
+        user: AuthenticatedUser,
+        *,
+        updates: list[tuple[UUID, SubmissionOutcome, datetime]],
     ) -> None: ...
     async def create_practice_event(
         self, user: AuthenticatedUser, payload: PracticeEventCreate
@@ -1106,6 +1143,299 @@ class SupabaseStore:
                 },
             )
             self._raise_for_supabase(upsert_resp)
+
+    async def bulk_resolve_or_create_problems(
+        self,
+        user: AuthenticatedUser,
+        *,
+        specs: list[dict[str, Any]],
+    ) -> dict[str, ProblemSummary]:
+        unique_specs: dict[str, dict[str, Any]] = {}
+        for spec in specs:
+            slug = str(spec["problem_slug"]).strip().lower()
+            if slug and slug not in unique_specs:
+                unique_specs[slug] = {**spec, "problem_slug": slug}
+        if not unique_specs:
+            return {}
+
+        summary_select = (
+            "id,provider,external_id,slug,title,difficulty,external_url,"
+            "problem_concepts(concepts(id,key,name,description))"
+        )
+        resolved: dict[str, ProblemSummary] = {}
+        all_slugs = list(unique_specs.keys())
+
+        async with self._client() as client:
+            for slug_chunk in _chunked(all_slugs):
+                resp = await client.get(
+                    f"{self._rest_url}/problems",
+                    headers=self._user_headers(user),
+                    params={
+                        "slug": f"in.{_postgrest_in_list(slug_chunk)}",
+                        "select": summary_select,
+                    },
+                )
+                self._raise_for_supabase(resp)
+                for row in resp.json():
+                    concepts = [
+                        ConceptSummary(**pc["concepts"])
+                        for pc in row.get("problem_concepts", [])
+                        if pc.get("concepts")
+                    ]
+                    slug = str(row["slug"]).strip().lower()
+                    if slug not in resolved:
+                        resolved[slug] = ProblemSummary(
+                            id=UUID(row["id"]),
+                            provider=row["provider"],
+                            external_id=row["external_id"],
+                            slug=slug,
+                            title=row["title"],
+                            difficulty=Difficulty(row["difficulty"]),
+                            external_url=row.get("external_url"),
+                            concepts=concepts,
+                            user_status=ProblemStatus.NEW,
+                        )
+
+            missing_slugs = [slug for slug in all_slugs if slug not in resolved]
+            for slug_chunk in _chunked(missing_slugs):
+                payload: list[dict[str, Any]] = []
+                for slug in slug_chunk:
+                    spec = unique_specs[slug]
+                    provider = str(spec["provider"])
+                    difficulty = spec["difficulty"]
+                    clean_title = spec.get("title") or slug.replace("-", " ").title()
+                    external_url = (
+                        f"https://leetcode.com/problems/{slug}/"
+                        if provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+                        else None
+                    )
+                    payload.append(
+                        {
+                            "provider": provider,
+                            "external_id": slug,
+                            "slug": slug,
+                            "title": clean_title,
+                            "difficulty": difficulty.value
+                            if isinstance(difficulty, Difficulty)
+                            else str(difficulty),
+                            "external_url": external_url,
+                            "metadata": {"source": "import_resolved"},
+                        }
+                    )
+                upsert_resp = await client.post(
+                    f"{self._rest_url}/problems",
+                    headers=self._service_headers(
+                        {"Prefer": "return=representation,resolution=merge-duplicates"}
+                    ),
+                    params={"on_conflict": "provider,external_id"},
+                    json=payload,
+                )
+                self._raise_for_supabase(upsert_resp)
+                for row in upsert_resp.json():
+                    slug = str(row["slug"]).strip().lower()
+                    resolved[slug] = ProblemSummary(
+                        **row, concepts=[], user_status=ProblemStatus.NEW
+                    )
+
+        return resolved
+
+    async def bulk_insert_submissions_idempotent(
+        self,
+        user: AuthenticatedUser,
+        *,
+        rows: list[dict[str, Any]],
+    ) -> list[SubmissionResponse]:
+        if not rows:
+            return []
+
+        results: list[SubmissionResponse | None] = [None] * len(rows)
+        existing_by_key: dict[tuple[str, str], SubmissionResponse] = {}
+        ext_ids_by_provider: dict[str, list[str]] = {}
+        for row in rows:
+            ext_id = row.get("external_submission_id")
+            if ext_id:
+                provider = str(row["provider"])
+                ext_ids_by_provider.setdefault(provider, [])
+                if ext_id not in ext_ids_by_provider[provider]:
+                    ext_ids_by_provider[provider].append(str(ext_id))
+
+        async with self._client() as client:
+            for provider, ext_ids in ext_ids_by_provider.items():
+                for id_chunk in _chunked(ext_ids):
+                    existing = await client.get(
+                        f"{self._rest_url}/submissions",
+                        headers=self._user_headers(user),
+                        params={
+                            "user_id": f"eq.{user.user_id}",
+                            "provider": f"eq.{provider}",
+                            "external_submission_id": f"in.{_postgrest_in_list(id_chunk)}",
+                            "select": "*",
+                        },
+                    )
+                    self._raise_for_supabase(existing)
+                    for item in existing.json():
+                        key = (str(item["provider"]), str(item["external_submission_id"]))
+                        existing_by_key[key] = SubmissionResponse(**item, deduplicated=True)
+
+            # Determine which rows need INSERT vs immediate dedup (existing DB or earlier in batch).
+            to_insert: list[tuple[int, dict[str, Any], tuple[str, str] | None]] = []
+            duplicate_of: list[tuple[int, tuple[str, str]]] = []
+            seen_new_keys: set[tuple[str, str]] = set()
+            for idx, row in enumerate(rows):
+                ext_id = row.get("external_submission_id")
+                provider = str(row["provider"])
+                if ext_id:
+                    key = (provider, str(ext_id))
+                    if key in existing_by_key:
+                        results[idx] = existing_by_key[key]
+                        continue
+                    if key in seen_new_keys:
+                        duplicate_of.append((idx, key))
+                        continue
+                    seen_new_keys.add(key)
+                    to_insert.append((idx, row, key))
+                else:
+                    # Null external_submission_id rows are never deduplicated.
+                    to_insert.append((idx, row, None))
+
+            created_by_key: dict[tuple[str, str], SubmissionResponse] = {}
+            for chunk in _chunked(to_insert):
+                payload = [
+                    {
+                        "user_id": str(user.user_id),
+                        "problem_id": str(row["problem_id"]),
+                        "provider": str(row["provider"]),
+                        "external_submission_id": row.get("external_submission_id"),
+                        "language": str(row["language"]),
+                        "outcome": row["outcome"].value
+                        if isinstance(row["outcome"], SubmissionOutcome)
+                        else str(row["outcome"]),
+                        "submitted_at": row["submitted_at"].astimezone(UTC).isoformat(),
+                        "ingestion_status": str(row["ingestion_status"]),
+                        "metadata": row["metadata"],
+                    }
+                    for _idx, row, _key in chunk
+                ]
+                resp = await client.post(
+                    f"{self._rest_url}/submissions",
+                    headers=self._user_headers(user, {"Prefer": "return=representation"}),
+                    json=payload,
+                )
+                if resp.status_code == 409:
+                    # Concurrent insert race on at least one item: retry chunk per-row idempotently.
+                    for idx, row, key in chunk:
+                        sub = await self.insert_submission_idempotent(
+                            user,
+                            problem_id=row["problem_id"],
+                            provider=str(row["provider"]),
+                            external_submission_id=row.get("external_submission_id"),
+                            language=str(row["language"]),
+                            outcome=row["outcome"],
+                            submitted_at=row["submitted_at"],
+                            ingestion_status=str(row["ingestion_status"]),
+                            metadata=row["metadata"],
+                        )
+                        results[idx] = sub
+                        if key is not None and key not in created_by_key:
+                            created_by_key[key] = sub
+                    continue
+
+                self._raise_for_supabase(resp)
+                returned_rows = resp.json()
+                if len(returned_rows) != len(chunk):
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Bulk submission insert returned unexpected row count.",
+                    )
+                # Map non-null external IDs deterministically; null-ID rows match in order.
+                returned_by_key: dict[tuple[str, str], SubmissionResponse] = {}
+                returned_null_rows: list[SubmissionResponse] = []
+                for ret in returned_rows:
+                    sub = SubmissionResponse(**ret, deduplicated=False)
+                    if sub.external_submission_id:
+                        returned_by_key[(sub.provider, sub.external_submission_id)] = sub
+                    else:
+                        returned_null_rows.append(sub)
+                null_cursor = 0
+                for idx, _row, key in chunk:
+                    if key is not None:
+                        sub = returned_by_key[key]
+                        results[idx] = sub
+                        created_by_key[key] = sub
+                    else:
+                        results[idx] = returned_null_rows[null_cursor]
+                        null_cursor += 1
+
+        for idx, key in duplicate_of:
+            results[idx] = created_by_key[key].model_copy(update={"deduplicated": True})
+
+        return [r for r in results if r is not None]
+
+    async def bulk_update_problem_statuses(
+        self,
+        user: AuthenticatedUser,
+        *,
+        updates: list[tuple[UUID, SubmissionOutcome, datetime]],
+    ) -> None:
+        if not updates:
+            return
+
+        grouped: dict[UUID, list[tuple[SubmissionOutcome, datetime]]] = {}
+        for problem_id, outcome, submitted_at in updates:
+            grouped.setdefault(problem_id, []).append((outcome, submitted_at))
+        for items in grouped.values():
+            items.sort(key=lambda pair: pair[1])
+
+        problem_ids = list(grouped.keys())
+        current_by_pid: dict[UUID, dict[str, Any]] = {}
+        async with self._client() as client:
+            for pid_chunk in _chunked(problem_ids):
+                resp = await client.get(
+                    f"{self._rest_url}/user_problem_status",
+                    headers=self._user_headers(user),
+                    params={
+                        "user_id": f"eq.{user.user_id}",
+                        "problem_id": f"in.{_postgrest_in_list([str(p) for p in pid_chunk])}",
+                        "select": "*",
+                    },
+                )
+                self._raise_for_supabase(resp)
+                for row in resp.json():
+                    current_by_pid[UUID(str(row["problem_id"]))] = row
+
+            upsert_rows: list[dict[str, Any]] = []
+            for pid, pid_updates in grouped.items():
+                current = current_by_pid.get(pid)
+                next_status = ProblemStatus(current["status"]) if current else ProblemStatus.NEW
+                for outcome, _submitted_at in pid_updates:
+                    next_status = _derive_problem_status(
+                        current_status=next_status,
+                        outcome=outcome,
+                    )
+                first_at = (
+                    current["first_attempted_at"]
+                    if current and current.get("first_attempted_at")
+                    else pid_updates[0][1].astimezone(UTC).isoformat()
+                )
+                last_at = pid_updates[-1][1].astimezone(UTC).isoformat()
+                upsert_rows.append(
+                    {
+                        "user_id": str(user.user_id),
+                        "problem_id": str(pid),
+                        "status": next_status.value,
+                        "first_attempted_at": first_at,
+                        "last_attempted_at": last_at,
+                    }
+                )
+
+            for row_chunk in _chunked(upsert_rows):
+                upsert_resp = await client.post(
+                    f"{self._rest_url}/user_problem_status",
+                    headers=self._user_headers(user, {"Prefer": "resolution=merge-duplicates"}),
+                    params={"on_conflict": "user_id,problem_id"},
+                    json=row_chunk,
+                )
+                self._raise_for_supabase(upsert_resp)
 
     async def create_practice_event(
         self, user: AuthenticatedUser, payload: PracticeEventCreate
@@ -3676,6 +4006,69 @@ class InMemoryStore:
             "last_attempted_at": submitted_at,
             "mastered_at": existing.get("mastered_at") if existing else None,
         }
+
+    async def bulk_resolve_or_create_problems(
+        self,
+        user: AuthenticatedUser,
+        *,
+        specs: list[dict[str, Any]],
+    ) -> dict[str, ProblemSummary]:
+        resolved: dict[str, ProblemSummary] = {}
+        for spec in specs:
+            slug = str(spec["problem_slug"]).strip().lower()
+            if not slug or slug in resolved:
+                continue
+            resolved[slug] = await self.resolve_or_create_problem(
+                user,
+                problem_id=None,
+                problem_slug=slug,
+                title=spec.get("title"),
+                difficulty=spec["difficulty"],
+                provider=str(spec["provider"]),
+            )
+        return resolved
+
+    async def bulk_insert_submissions_idempotent(
+        self,
+        user: AuthenticatedUser,
+        *,
+        rows: list[dict[str, Any]],
+    ) -> list[SubmissionResponse]:
+        results: list[SubmissionResponse] = []
+        for row in rows:
+            results.append(
+                await self.insert_submission_idempotent(
+                    user,
+                    problem_id=row["problem_id"],
+                    provider=str(row["provider"]),
+                    external_submission_id=row.get("external_submission_id"),
+                    language=str(row["language"]),
+                    outcome=row["outcome"],
+                    submitted_at=row["submitted_at"],
+                    ingestion_status=str(row["ingestion_status"]),
+                    metadata=row["metadata"],
+                )
+            )
+        return results
+
+    async def bulk_update_problem_statuses(
+        self,
+        user: AuthenticatedUser,
+        *,
+        updates: list[tuple[UUID, SubmissionOutcome, datetime]],
+    ) -> None:
+        grouped: dict[UUID, list[tuple[SubmissionOutcome, datetime]]] = {}
+        for problem_id, outcome, submitted_at in updates:
+            grouped.setdefault(problem_id, []).append((outcome, submitted_at))
+        for problem_id, items in grouped.items():
+            items.sort(key=lambda pair: pair[1])
+            for outcome, submitted_at in items:
+                await self.update_problem_status_from_submission(
+                    user,
+                    problem_id=problem_id,
+                    outcome=outcome,
+                    submitted_at=submitted_at,
+                )
 
     async def create_practice_event(
         self, user: AuthenticatedUser, payload: PracticeEventCreate

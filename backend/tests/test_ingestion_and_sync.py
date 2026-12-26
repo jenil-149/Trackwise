@@ -677,3 +677,65 @@ def test_migration_0013_analytics_rpc_and_fk_indexes_invariants() -> None:
     assert "idx_llm_feedback_analysis_user_sha" in sql
     assert "idx_readiness_assessments_problem_id" in sql
     assert "idx_readiness_assessments_submission_id" in sql
+async def test_leetcode_extension_provider_normalizes_to_canonical_leetcode(store) -> None:
+    from datetime import UTC, datetime
+
+    from app.auth import AuthenticatedUser
+    from app.ingestion import ingest_manual_submission, run_provider_sync
+    from app.schemas import (
+        JsonImportItem,
+        SubmissionCreate,
+        SubmissionOutcome,
+        SyncRequest,
+    )
+
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token="tok")
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+
+    # Single-submission path (extension direct POST /api/v1/submissions with problem_slug)
+    sub = await ingest_manual_submission(
+        store,
+        user,
+        SubmissionCreate(
+            problem_slug="Merge-Intervals",
+            provider="leetcode_extension",
+            external_submission_id="ext-norm-1",
+            language="cpp",
+            outcome=SubmissionOutcome.ACCEPTED,
+            submitted_at=now,
+        ),
+    )
+    prob = await store.get_problem(user, sub.problem_id)
+    assert prob.provider == "leetcode"
+    assert prob.slug == "merge-intervals"
+    assert sub.provider == "leetcode_extension"
+
+    # Batched retry sync path (/api/v1/sync/leetcode_extension) shares dedup key & canonical problem
+    sync_res = await run_provider_sync(
+        store,
+        user,
+        provider="leetcode_extension",
+        payload=SyncRequest(
+            items=[
+                JsonImportItem(
+                    problem_slug="merge-intervals",
+                    external_submission_id="ext-norm-1",
+                    language="cpp",
+                    outcome="Accepted",
+                    submitted_at=now,
+                ),
+                JsonImportItem(
+                    problem_slug="merge-intervals",
+                    external_submission_id="ext-norm-2",
+                    language="cpp",
+                    outcome="Wrong Answer",
+                    submitted_at=now,
+                ),
+            ]
+        ),
+    )
+    assert sync_res.duplicate_count == 1
+    assert sync_res.imported_count == 1
+    matching_probs = [p for p in store.problems.values() if p.slug == "merge-intervals"]
+    assert len(matching_probs) == 1
+    assert matching_probs[0].provider == "leetcode"

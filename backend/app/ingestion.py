@@ -76,14 +76,21 @@ async def ingest_manual_submission(
     *,
     enrichment_limit: int = 0,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> SubmissionResponse:
+    problem_provider = (
+        "leetcode"
+        if payload.provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+        else payload.provider
+    )
+    problem_slug = payload.problem_slug.strip().lower() if payload.problem_slug else None
     problem = await store.resolve_or_create_problem(
         user,
         problem_id=payload.problem_id,
-        problem_slug=payload.problem_slug,
+        problem_slug=problem_slug,
         title=None,
         difficulty=Difficulty.UNKNOWN,
-        provider=payload.provider,
+        provider=problem_provider,
     )
     missing: list[str] = []
     language, lang_missing = normalize_language(payload.language)
@@ -118,6 +125,7 @@ async def ingest_manual_submission(
                 problems=[problem],
                 max_requests=enrichment_limit,
                 transport=graphql_transport,
+                http_client=http_client,
             )
         await recalculate_and_persist_mastery(
             store,
@@ -135,6 +143,7 @@ async def ingest_json_batch(
     *,
     enrichment_limit: int = 0,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> JsonImportResponse:
     return await _ingest_items(
         store,
@@ -143,6 +152,7 @@ async def ingest_json_batch(
         items=payload.items,
         enrichment_limit=enrichment_limit,
         graphql_transport=graphql_transport,
+        http_client=http_client,
     )
 
 
@@ -154,6 +164,7 @@ async def _ingest_items(
     items: list[JsonImportItem],
     enrichment_limit: int = 0,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> JsonImportResponse:
     imported = 0
     duplicates = 0
@@ -293,6 +304,7 @@ async def _ingest_items(
             problems=untagged_problems,
             max_requests=enrichment_limit,
             transport=graphql_transport,
+            http_client=http_client,
         )
     if imported > 0:
         await recalculate_and_persist_mastery(
@@ -311,7 +323,7 @@ async def _ingest_items(
     )
 
 
-ALLOWED_SYNC_PROVIDERS = {"leetcode_public", "json_import"}
+ALLOWED_SYNC_PROVIDERS = {"leetcode_public", "json_import", "leetcode_extension"}
 _LEETCODE_GRAPHQL_URL = "https://leetcode.com/graphql"
 _LEETCODE_USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _RECENT_SUBMISSIONS_QUERY = """
@@ -522,6 +534,7 @@ async def run_provider_sync(
         items=sync_items,
         enrichment_limit=enrichment_limit,
         graphql_transport=graphql_transport,
+        http_client=http_client,
     )
     default_cursor = (
         f"{fetched_handle}:{datetime.now(UTC).isoformat()}"

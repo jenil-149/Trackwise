@@ -112,3 +112,80 @@ async def test_bounded_enrichment_handles_unmapped_and_network_errors_without_bl
         store, user, problems=[], max_requests=5, transport=transport
     )
     assert extra == 0
+
+
+async def test_enrichment_reuses_http_client_and_bounds_concurrency_to_three() -> None:
+    import asyncio
+    import json
+    from uuid import uuid4
+
+    from app.schemas import ProblemSummary
+
+    in_flight = 0
+    max_in_flight = 0
+    seen_slugs: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            payload = json.loads(request.content.decode("utf-8"))
+            slug = payload["variables"]["titleSlug"]
+            seen_slugs.append(slug)
+            await asyncio.sleep(0.03)
+            if slug == "rate-limited":
+                return httpx.Response(429, json={"errors": ["too many requests"]})
+            if slug == "boom-slug":
+                raise httpx.ReadTimeout("timeout")
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "question": {
+                            "questionId": "1",
+                            "difficulty": "Easy",
+                            "topicTags": [{"name": "Hash Table", "slug": "hash-table"}],
+                        }
+                    }
+                },
+            )
+        finally:
+            in_flight -= 1
+
+    store = InMemoryStore()
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token="t")
+    probs = []
+    for slug in [
+        "slug-1",
+        "slug-2",
+        "slug-3",
+        "rate-limited",
+        "boom-slug",
+        "slug-4",
+        "slug-5",
+        "slug-6",
+    ]:
+        p = await store.resolve_or_create_problem(
+            user,
+            problem_id=None,
+            problem_slug=slug,
+            title=slug,
+            difficulty=Difficulty.UNKNOWN,
+            provider="leetcode",
+        )
+        probs.append(p)
+    assert isinstance(probs[0], ProblemSummary) and uuid4()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as shared_client:
+        enriched = await enrich_problems_with_curated_tags(
+            store,
+            user,
+            problems=probs,
+            max_requests=8,
+            http_client=shared_client,
+        )
+
+    assert len(seen_slugs) == 8
+    assert max_in_flight == 3  # Strictly bounded by asyncio.Semaphore(3)
+    assert enriched == 6  # 429 and ReadTimeout failed open without blocking the other 6

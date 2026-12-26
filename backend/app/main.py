@@ -1037,18 +1037,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
 
-        async with ai_user_locks.get_lock(user.user_id):
-            if not payload.force_refresh:
-                cached = await store.find_cached_llm_feedback(
-                    user,
-                    analysis_id=analysis.id,
-                    code_sha256=computed_sha256,
-                    prompt_version=provider.prompt_version,
-                    llm_model_version=provider.model_version,
-                )
-                if cached is not None:
-                    return cached
+        if not payload.force_refresh:
+            cached = await store.find_cached_llm_feedback(
+                user,
+                analysis_id=analysis.id,
+                code_sha256=computed_sha256,
+                prompt_version=provider.prompt_version,
+                llm_model_version=provider.model_version,
+            )
+            if cached is not None:
+                return cached
 
+        async def _check_llm_quota(llm_in_flight: int, mentor_in_flight: int) -> None:
             now_utc = datetime.now(UTC)
             day_start = datetime.combine(now_utc.date(), time.min, tzinfo=UTC)
             next_day = day_start + timedelta(days=1)
@@ -1060,7 +1060,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 store.count_user_llm_calls_since(user, day_start),
                 store.count_user_mentor_calls_since(user, day_start),
             )
-            if daily_count >= settings.llm_daily_quota_per_user:
+            if (daily_count + llm_in_flight) >= settings.llm_daily_quota_per_user:
                 raise RateLimitExceededError(
                     limit=settings.llm_daily_quota_per_user,
                     remaining=0,
@@ -1071,7 +1071,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         f"({settings.llm_daily_quota_per_user}/day) reached."
                     ),
                 )
-            if (daily_count + mentor_count) >= settings.combined_ai_daily_quota_per_user:
+            if (
+                daily_count + mentor_count + llm_in_flight + mentor_in_flight
+            ) >= settings.combined_ai_daily_quota_per_user:
                 raise RateLimitExceededError(
                     limit=settings.combined_ai_daily_quota_per_user,
                     remaining=0,
@@ -1083,6 +1085,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                 )
 
+        async with ai_user_locks.reserve_ai_slot(
+            user.user_id, kind="llm", check_fn=_check_llm_quota
+        ):
             problem = await store.get_problem(user, submission.problem_id)
             from app.prompts import format_deterministic_findings_json
 

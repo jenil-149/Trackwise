@@ -9,6 +9,7 @@ import logging
 import secrets
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from datetime import time as dt_time
@@ -542,7 +543,13 @@ class MentorService:
             transient_ast_lines=transient_lines,
         )
 
-    async def _enforce_daily_quotas(self, user: AuthenticatedUser) -> None:
+    async def _enforce_daily_quotas(
+        self,
+        user: AuthenticatedUser,
+        *,
+        llm_in_flight: int = 0,
+        mentor_in_flight: int = 0,
+    ) -> None:
         now_utc = datetime.now(UTC)
         day_start = datetime.combine(now_utc.date(), dt_time.min, tzinfo=UTC)
         next_day = day_start + timedelta(days=1)
@@ -552,7 +559,7 @@ class MentorService:
             self._store.count_user_mentor_calls_since(user, day_start),
             self._store.count_user_llm_calls_since(user, day_start),
         )
-        if mentor_calls >= self._settings.mentor_daily_quota_per_user:
+        if (mentor_calls + mentor_in_flight) >= self._settings.mentor_daily_quota_per_user:
             raise RateLimitExceededError(
                 limit=self._settings.mentor_daily_quota_per_user,
                 remaining=0,
@@ -563,7 +570,9 @@ class MentorService:
                     f"({self._settings.mentor_daily_quota_per_user}/day) reached."
                 ),
             )
-        if (mentor_calls + llm_calls) >= self._settings.combined_ai_daily_quota_per_user:
+        if (
+            mentor_calls + llm_calls + mentor_in_flight + llm_in_flight
+        ) >= self._settings.combined_ai_daily_quota_per_user:
             raise RateLimitExceededError(
                 limit=self._settings.combined_ai_daily_quota_per_user,
                 remaining=0,
@@ -669,9 +678,22 @@ class MentorService:
         used_prompt_version = MENTOR_PROMPT_VERSION
         used_fallback = False
 
-        async with self._ai_user_locks.get_lock(user.user_id):
+        async def _check_turn_quota(llm_in_flight: int, mentor_in_flight: int) -> None:
+            await self._enforce_daily_quotas(
+                user,
+                llm_in_flight=llm_in_flight,
+                mentor_in_flight=mentor_in_flight,
+            )
+
+        slot_ctx = (
+            self._ai_user_locks.reserve_ai_slot(
+                user.user_id, kind="mentor", check_fn=_check_turn_quota
+            )
+            if self._mentor_provider is not None
+            else nullcontext()
+        )
+        async with slot_ctx:
             if self._mentor_provider is not None:
-                await self._enforce_daily_quotas(user)
                 prompt_payload = _format_bounded_prompt(
                     ctx=ctx,
                     retrieval=retrieval,
@@ -1136,9 +1158,22 @@ class MentorService:
         used_prompt_version = RAG_QA_PROMPT_VERSION
         ask_fn = getattr(self._mentor_provider, "generate_rag_answer", None)
 
-        async with self._ai_user_locks.get_lock(user.user_id):
+        async def _check_ask_quota(llm_in_flight: int, mentor_in_flight: int) -> None:
+            await self._enforce_daily_quotas(
+                user,
+                llm_in_flight=llm_in_flight,
+                mentor_in_flight=mentor_in_flight,
+            )
+
+        ask_slot_ctx = (
+            self._ai_user_locks.reserve_ai_slot(
+                user.user_id, kind="mentor", check_fn=_check_ask_quota
+            )
+            if self._mentor_provider is not None and callable(ask_fn)
+            else nullcontext()
+        )
+        async with ask_slot_ctx:
             if self._mentor_provider is not None and callable(ask_fn):
-                await self._enforce_daily_quotas(user)
                 nonce = secrets.token_hex(4)
                 prompt_lines = [
                     f"Scoped Concept: {clean_concept or 'all'}",

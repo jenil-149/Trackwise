@@ -457,3 +457,84 @@ def test_migration_0007_declares_pgvector_fts_hnsw_and_rls() -> None:
         / "0008_fix_vector_search_path.sql"
     ).read_text(encoding="utf-8")
     assert "SET search_path = public, extensions;" in hotfix_sql
+
+
+async def test_gemini_embedding_provider_uses_native_aio_retries_and_cancels_on_timeout(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    import app.rag.embeddings as emb_mod
+
+    to_thread_called = False
+    orig_to_thread = asyncio.to_thread
+
+    async def spy_to_thread(*args, **kwargs):
+        nonlocal to_thread_called
+        to_thread_called = True
+        return await orig_to_thread(*args, **kwargs)
+
+    monkeypatch.setattr(emb_mod.asyncio, "to_thread", spy_to_thread)
+
+    # 1. Native aio path with transient 429 then 768d success
+    attempts = 0
+
+    class FakeAioModels:
+        async def embed_content(self, *, model, contents, config):
+            nonlocal attempts
+            attempts += 1
+            assert config.output_dimensionality == 768
+            if attempts == 1:
+                err = RuntimeError("429 resource_exhausted")
+                err.status_code = 429  # type: ignore[attr-defined]
+                raise err
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=_UNIT_768) for _ in contents])
+
+    fake_aio_client = SimpleNamespace(aio=SimpleNamespace(models=FakeAioModels()))
+    provider = GeminiEmbeddingProvider(
+        api_key="fake",
+        base_backoff_seconds=0.001,
+        max_retries=2,
+        client=fake_aio_client,
+    )
+    vecs = await provider.embed_texts(["hello"])
+    assert len(vecs) == 1 and len(vecs[0]) == 768
+    assert attempts == 2
+    assert to_thread_called is False  # Never pinned a threadpool worker
+
+    # 2. Timeout cancels underlying async embed coroutine cleanly
+    cancelled = False
+
+    class HangingAioModels:
+        async def embed_content(self, *, model, contents, config):
+            nonlocal cancelled
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+
+    hanging_client = SimpleNamespace(aio=SimpleNamespace(models=HangingAioModels()))
+    timeout_provider = GeminiEmbeddingProvider(
+        api_key="fake",
+        timeout_seconds=0.03,
+        max_retries=1,
+        base_backoff_seconds=0.001,
+        client=hanging_client,
+    )
+    with pytest.raises(EmbeddingError) as exc_info:
+        await timeout_provider.embed_texts(["slow"])
+    assert exc_info.value.code == "embedding_provider_error"
+    assert "TimeoutError" in str(exc_info.value)
+    assert cancelled is True
+
+    # 3. Sync-only fake client falls back cleanly to asyncio.to_thread
+    class SyncOnlyModels:
+        def embed_content(self, *, model, contents, config):
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=_UNIT_768) for _ in contents])
+
+    sync_client = SimpleNamespace(models=SyncOnlyModels())
+    sync_provider = GeminiEmbeddingProvider(api_key="fake", client=sync_client)
+    fallback_vecs = await sync_provider.embed_texts(["fallback"])
+    assert len(fallback_vecs) == 1 and len(fallback_vecs[0]) == 768
+    assert to_thread_called is True

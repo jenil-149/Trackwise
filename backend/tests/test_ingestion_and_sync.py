@@ -677,6 +677,8 @@ def test_migration_0013_analytics_rpc_and_fk_indexes_invariants() -> None:
     assert "idx_llm_feedback_analysis_user_sha" in sql
     assert "idx_readiness_assessments_problem_id" in sql
     assert "idx_readiness_assessments_submission_id" in sql
+
+
 async def test_leetcode_extension_provider_normalizes_to_canonical_leetcode(store) -> None:
     from datetime import UTC, datetime
 

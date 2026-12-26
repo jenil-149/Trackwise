@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -130,6 +131,9 @@ def map_topic_tags_to_concepts(
     return matched
 
 
+_ENRICH_CONCURRENCY = 3
+
+
 async def enrich_problems_with_curated_tags(
     store: TrackwiseStore,
     user: AuthenticatedUser,
@@ -137,6 +141,7 @@ async def enrich_problems_with_curated_tags(
     problems: list[ProblemSummary],
     max_requests: int = 10,
     transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> int:
     """Enrich up to `max_requests` untagged problems using curated topic_tag_mappings."""
     if max_requests <= 0 or not problems:
@@ -160,10 +165,38 @@ async def enrich_problems_with_curated_tags(
     if not mappings:
         return 0
 
+    sem = asyncio.Semaphore(_ENRICH_CONCURRENCY)
+
+    async def _fetch_one(
+        prob: ProblemSummary, shared_client: httpx.AsyncClient | None
+    ) -> LeetCodeQuestionMetadata | None:
+        async with sem:
+            return await fetch_leetcode_problem_metadata(
+                slug=prob.slug,
+                transport=transport,
+                http_client=shared_client,
+            )
+
+    if http_client is not None and transport is None:
+        fetched = await asyncio.gather(
+            *(_fetch_one(prob, http_client) for prob in candidates),
+            return_exceptions=True,
+        )
+    elif transport is None and len(candidates) > 1:
+        async with httpx.AsyncClient(timeout=4.0) as local_client:
+            fetched = await asyncio.gather(
+                *(_fetch_one(prob, local_client) for prob in candidates),
+                return_exceptions=True,
+            )
+    else:
+        fetched = await asyncio.gather(
+            *(_fetch_one(prob, None) for prob in candidates),
+            return_exceptions=True,
+        )
+
     enriched_count = 0
-    for prob in candidates:
-        meta = await fetch_leetcode_problem_metadata(slug=prob.slug, transport=transport)
-        if meta is None:
+    for prob, meta in zip(candidates, fetched, strict=True):
+        if isinstance(meta, BaseException) or meta is None:
             continue
         matched = map_topic_tags_to_concepts(topic_tags=meta.topic_tags, mappings=mappings)
         concept_ids = [m.concept_id for m in matched if m.concept_id is not None]

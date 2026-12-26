@@ -315,37 +315,6 @@ export async function syncDetectedSubmission(
   });
 
   try {
-    const resolveResp = await fetchImpl(`${config.apiBaseUrl}/api/v1/problems/resolve`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        provider: "leetcode",
-        problem_slug: submission.problemSlug,
-        title: submission.problemTitle ?? undefined,
-      }),
-    });
-
-    if (resolveResp.status === 401) {
-      const pendingCount = await enqueuePendingSubmission(submission);
-      const authState: SubmissionSyncState = {
-        status: "auth_required",
-        lastSynced: currentState.lastSynced ?? null,
-        pendingCount,
-        error: "Authentication expired. Reconnect your account and retry sync.",
-      };
-      await storageSet({ [SYNC_STATE_KEY]: authState });
-      broadcastSubmissionSyncState(authState);
-      return authState;
-    }
-
-    if (!resolveResp.ok) {
-      throw new Error(`Failed to resolve problem (${resolveResp.status})`);
-    }
-    const problem = (await resolveResp.json()) as { id: string };
-
     const metadata: Record<string, unknown> = { source: submission.source };
     if (submission.runtimeDisplay) metadata.runtime_display = submission.runtimeDisplay;
     if (submission.memoryDisplay) metadata.memory_display = submission.memoryDisplay;
@@ -357,7 +326,7 @@ export async function syncDetectedSubmission(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        problem_id: problem.id,
+        problem_slug: submission.problemSlug,
         provider: "leetcode_extension",
         external_submission_id: submission.externalSubmissionId,
         language: submission.language,
@@ -444,6 +413,39 @@ export async function syncDetectedSubmission(
   }
 }
 
+async function recordSyncedIdsBatch(externalSubmissionIds: string[]): Promise<void> {
+  if (externalSubmissionIds.length === 0) return;
+  return withStorageLock(async () => {
+    const data = await storageGet(SYNCED_IDS_KEY);
+    const existing = Array.isArray(data[SYNCED_IDS_KEY])
+      ? (data[SYNCED_IDS_KEY] as string[])
+      : [];
+    const seen = new Set(externalSubmissionIds);
+    const nextIds = [...externalSubmissionIds, ...existing.filter((id) => !seen.has(id))].slice(
+      0,
+      200,
+    );
+    await storageSet({ [SYNCED_IDS_KEY]: nextIds });
+  });
+}
+
+async function dequeuePendingSubmissionsBatch(externalSubmissionIds: string[]): Promise<number> {
+  if (externalSubmissionIds.length === 0) {
+    const data = await storageGet(PENDING_QUEUE_KEY);
+    return Array.isArray(data[PENDING_QUEUE_KEY]) ? data[PENDING_QUEUE_KEY].length : 0;
+  }
+  return withStorageLock(async () => {
+    const removeSet = new Set(externalSubmissionIds);
+    const data = await storageGet(PENDING_QUEUE_KEY);
+    const existing = Array.isArray(data[PENDING_QUEUE_KEY])
+      ? (data[PENDING_QUEUE_KEY] as DetectedSubmissionEvent[])
+      : [];
+    const updated = existing.filter((item) => !removeSet.has(item.externalSubmissionId));
+    await storageSet({ [PENDING_QUEUE_KEY]: updated });
+    return updated.length;
+  });
+}
+
 export async function retryQueuedSubmissions(
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<SubmissionSyncState> {
@@ -454,14 +456,123 @@ export async function retryQueuedSubmissions(
   if (queue.length === 0) {
     return getSubmissionSyncState();
   }
-  let latest = await getSubmissionSyncState();
-  for (const item of [...queue].reverse()) {
-    latest = await syncDetectedSubmission(item, fetchImpl);
-    if (latest.status === "auth_required" || latest.status === "queued") {
-      break;
-    }
+
+  const syncedData = await storageGet(SYNCED_IDS_KEY);
+  const syncedSet = new Set(
+    Array.isArray(syncedData[SYNCED_IDS_KEY]) ? (syncedData[SYNCED_IDS_KEY] as string[]) : [],
+  );
+  const ordered = [...queue].reverse();
+  const alreadySyncedIds = ordered
+    .filter((item) => syncedSet.has(item.externalSubmissionId))
+    .map((item) => item.externalSubmissionId);
+  if (alreadySyncedIds.length > 0) {
+    await dequeuePendingSubmissionsBatch(alreadySyncedIds);
   }
-  return latest;
+  const unsynced = ordered.filter((item) => !syncedSet.has(item.externalSubmissionId));
+  if (unsynced.length === 0) {
+    const state = await getSubmissionSyncState();
+    const dupState: SubmissionSyncState = { ...state, status: "duplicate", error: null };
+    await storageSet({ [SYNC_STATE_KEY]: dupState });
+    broadcastSubmissionSyncState(dupState);
+    return dupState;
+  }
+  if (unsynced.length === 1) {
+    return syncDetectedSubmission(unsynced[0], fetchImpl);
+  }
+
+  const config = await loadExtensionConfig();
+  const token = await getValidAccessToken(config);
+  const currentState = await getSubmissionSyncState();
+  if (!token) {
+    const authState: SubmissionSyncState = {
+      status: "auth_required",
+      lastSynced: currentState.lastSynced ?? null,
+      pendingCount: unsynced.length,
+      error: "Connect or sign in to Trackwise to sync queued submissions.",
+    };
+    await storageSet({ [SYNC_STATE_KEY]: authState });
+    broadcastSubmissionSyncState(authState);
+    return authState;
+  }
+
+  broadcastSubmissionSyncState({ ...currentState, status: "syncing", error: null });
+  const batchItems = unsynced.map((ev) => {
+    const metadata: Record<string, unknown> = { source: ev.source };
+    if (ev.runtimeDisplay) metadata.runtime_display = ev.runtimeDisplay;
+    if (ev.memoryDisplay) metadata.memory_display = ev.memoryDisplay;
+    return {
+      problem_slug: ev.problemSlug,
+      problem_title: ev.problemTitle ?? undefined,
+      external_submission_id: ev.externalSubmissionId,
+      language: ev.language,
+      outcome: ev.outcome,
+      submitted_at: ev.submittedAt,
+      metadata,
+    };
+  });
+
+  try {
+    const resp = await fetchImpl(`${config.apiBaseUrl}/api/v1/sync/leetcode_extension`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ items: batchItems }),
+    });
+    if (resp.status === 401) {
+      const authState: SubmissionSyncState = {
+        status: "auth_required",
+        lastSynced: currentState.lastSynced ?? null,
+        pendingCount: currentState.pendingCount,
+        error: "Authentication expired. Reconnect your account and retry sync.",
+      };
+      await storageSet({ [SYNC_STATE_KEY]: authState });
+      broadcastSubmissionSyncState(authState);
+      return authState;
+    }
+    if (!resp.ok) {
+      throw new Error(`Batch retry failed (${resp.status})`);
+    }
+    const summary = (await resp.json()) as {
+      imported_count: number;
+      duplicate_count: number;
+    };
+    const syncedIds = unsynced.map((ev) => ev.externalSubmissionId);
+    await recordSyncedIdsBatch(syncedIds);
+    const pendingCount = await dequeuePendingSubmissionsBatch(syncedIds);
+    const latestEv = unsynced[unsynced.length - 1];
+    const finalState: SubmissionSyncState = {
+      status: summary.imported_count > 0 ? "saved" : "duplicate",
+      lastSynced: {
+        externalSubmissionId: latestEv.externalSubmissionId,
+        problemSlug: latestEv.problemSlug,
+        outcome: latestEv.outcome,
+        language: latestEv.language,
+        submittedAt: latestEv.submittedAt,
+        deduplicated: summary.imported_count === 0,
+        syncedAt: new Date().toISOString(),
+      },
+      pendingCount,
+      error: null,
+    };
+    await storageSet({ [SYNC_STATE_KEY]: finalState });
+    broadcastSubmissionSyncState(finalState);
+    return finalState;
+  } catch (err) {
+    const errState: SubmissionSyncState = {
+      status: "queued",
+      lastSynced: currentState.lastSynced ?? null,
+      pendingCount: currentState.pendingCount,
+      error:
+        err instanceof Error
+          ? `${err.message}. Queued safely for retry.`
+          : "Network error syncing queued submissions. Queued safely for retry.",
+    };
+    await storageSet({ [SYNC_STATE_KEY]: errState });
+    broadcastSubmissionSyncState(errState);
+    return errState;
+  }
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {

@@ -621,8 +621,7 @@ describe("Trackwise Chrome MV3 Extension", () => {
 
     const fetchMock = vi
       .fn()
-      // Accepted submission: resolve problem + create submission
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "prob-1" }) })
+      // Accepted submission: single POST /api/v1/submissions (no redundant resolve hop)
       .mockResolvedValueOnce({
         ok: true,
         status: 201,
@@ -635,7 +634,6 @@ describe("Trackwise Chrome MV3 Extension", () => {
         }),
       })
       // Second submission on same problem (Wrong Answer): distinct externalSubmissionId
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "prob-1" }) })
       .mockResolvedValueOnce({
         ok: true,
         status: 201,
@@ -651,8 +649,7 @@ describe("Trackwise Chrome MV3 Extension", () => {
       .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
       // Retry CE hits network failure -> remains queued
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      // Final retry succeeds cleanly
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "prob-1" }) })
+      // Final retry succeeds cleanly in 1 request
       .mockResolvedValueOnce({
         ok: true,
         status: 201,
@@ -668,17 +665,24 @@ describe("Trackwise Chrome MV3 Extension", () => {
     const resAccepted = await syncDetectedSubmission(accepted!, fetchMock as unknown as typeof fetch);
     expect(resAccepted.status).toBe("saved");
     expect(resAccepted.lastSynced?.submissionId).toBe("sub-1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/v1\/submissions$/);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({
+      problem_slug: "two-sum",
+      provider: "leetcode_extension",
+      external_submission_id: accepted!.externalSubmissionId,
+    });
 
     // Same externalSubmissionId is deduplicated locally without extra API traffic
     const resDup = await syncDetectedSubmission(accepted!, fetchMock as unknown as typeof fetch);
     expect(resDup.status).toBe("duplicate");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Second submission for the same problem is saved independently
+    // Second submission for the same problem is saved independently in 1 call
     const resWa = await syncDetectedSubmission(wa!, fetchMock as unknown as typeof fetch);
     expect(resWa.status).toBe("saved");
     expect(resWa.lastSynced?.outcome).toBe("Wrong Answer");
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     // Auth expired (401) preserves event in retry queue
     const res401 = await syncDetectedSubmission(ce!, fetchMock as unknown as typeof fetch);
@@ -1185,5 +1189,90 @@ describe("Trackwise Chrome MV3 Extension", () => {
     const afterReset = await resetExtensionConfig();
     expect(afterReset).toEqual(defaults);
     expect(storeMap.trackwise_ext_config).toBeUndefined();
+  });
+
+  it("batches queued submission retries into one POST /api/v1/sync/leetcode_extension and preserves queue on errors", async () => {
+    const storeMap: Record<string, unknown> = {
+      [SESSION_KEY]: {
+        accessToken: "valid-jwt",
+        refreshToken: "ref-tok",
+        email: "dev@example.com",
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      },
+      [SYNCED_IDS_KEY]: ["already-synced-1"],
+      [PENDING_QUEUE_KEY]: [
+        {
+          externalSubmissionId: "already-synced-1",
+          problemSlug: "two-sum",
+          outcome: "Accepted",
+          language: "cpp",
+          submittedAt: "2026-12-20T10:00:00.000Z",
+          source: "leetcode_submit_check",
+        },
+        ...Array.from({ length: 25 }, (_, i) => ({
+          externalSubmissionId: `queued-${i}`,
+          problemSlug: `prob-${i % 5}`,
+          outcome: "Wrong Answer" as const,
+          language: "cpp",
+          submittedAt: `2026-12-20T10:${String(i).padStart(2, "0")}:00.000Z`,
+          source: "leetcode_submit_check" as const,
+        })),
+      ],
+    };
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: storeMap[key] }),
+          set: async (items: Record<string, unknown>) => {
+            Object.assign(storeMap, items);
+          },
+        },
+      },
+      runtime: { sendMessage: vi.fn().mockResolvedValue(undefined) },
+    };
+
+    // 1. 401 keeps all unsynced items in queue
+    const fetch401 = vi.fn().mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
+    const res401 = await retryQueuedSubmissions(fetch401 as unknown as typeof fetch);
+    expect(res401.status).toBe("auth_required");
+    expect(fetch401).toHaveBeenCalledTimes(1);
+    expect((storeMap[PENDING_QUEUE_KEY] as unknown[]).length).toBe(25);
+
+    // 2. Network error keeps all unsynced items in queue
+    const fetchErr = vi.fn().mockRejectedValueOnce(new TypeError("offline"));
+    const resErr = await retryQueuedSubmissions(fetchErr as unknown as typeof fetch);
+    expect(resErr.status).toBe("queued");
+    expect(fetchErr).toHaveBeenCalledTimes(1);
+    expect((storeMap[PENDING_QUEUE_KEY] as unknown[]).length).toBe(25);
+
+    // 3. Success sends all 25 unsynced items in 1 batched request and preserves newly enqueued item
+    const fetchOk = vi.fn().mockImplementationOnce(async (url: string, init: RequestInit) => {
+      expect(url).toMatch(/\/api\/v1\/sync\/leetcode_extension$/);
+      const body = JSON.parse(init.body as string) as { items: unknown[] };
+      expect(body.items).toHaveLength(25);
+      // Simulate a brand-new event arriving while batch retry is in flight
+      (storeMap[PENDING_QUEUE_KEY] as unknown[]).unshift({
+        externalSubmissionId: "new-in-flight",
+        problemSlug: "coin-change",
+        outcome: "Accepted",
+        language: "cpp",
+        submittedAt: "2026-12-20T12:00:00.000Z",
+        source: "leetcode_submit_check",
+      });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ imported_count: 25, duplicate_count: 0 }),
+      };
+    });
+    const resOk = await retryQueuedSubmissions(fetchOk as unknown as typeof fetch);
+    expect(resOk.status).toBe("saved");
+    expect(resOk.pendingCount).toBe(1);
+    expect(fetchOk).toHaveBeenCalledTimes(1);
+    expect((storeMap[PENDING_QUEUE_KEY] as Array<{ externalSubmissionId: string }>)[0].externalSubmissionId).toBe(
+      "new-in-flight",
+    );
+    expect((storeMap[SYNCED_IDS_KEY] as string[])).toContain("queued-0");
+    expect((storeMap[SYNCED_IDS_KEY] as string[])).toContain("queued-24");
   });
 });

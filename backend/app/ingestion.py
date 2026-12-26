@@ -4,6 +4,7 @@ Enforces Option C (never persists raw source code), idempotent duplicate handlin
 partial-field tracking without fabrication, and explicit deferral of session-cookie sync.
 """
 
+import contextlib
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -75,14 +76,21 @@ async def ingest_manual_submission(
     *,
     enrichment_limit: int = 0,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> SubmissionResponse:
+    problem_provider = (
+        "leetcode"
+        if payload.provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+        else payload.provider
+    )
+    problem_slug = payload.problem_slug.strip().lower() if payload.problem_slug else None
     problem = await store.resolve_or_create_problem(
         user,
         problem_id=payload.problem_id,
-        problem_slug=payload.problem_slug,
+        problem_slug=problem_slug,
         title=None,
         difficulty=Difficulty.UNKNOWN,
-        provider=payload.provider,
+        provider=problem_provider,
     )
     missing: list[str] = []
     language, lang_missing = normalize_language(payload.language)
@@ -117,6 +125,7 @@ async def ingest_manual_submission(
                 problems=[problem],
                 max_requests=enrichment_limit,
                 transport=graphql_transport,
+                http_client=http_client,
             )
         await recalculate_and_persist_mastery(
             store,
@@ -134,6 +143,7 @@ async def ingest_json_batch(
     *,
     enrichment_limit: int = 0,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> JsonImportResponse:
     return await _ingest_items(
         store,
@@ -142,6 +152,7 @@ async def ingest_json_batch(
         items=payload.items,
         enrichment_limit=enrichment_limit,
         graphql_transport=graphql_transport,
+        http_client=http_client,
     )
 
 
@@ -153,6 +164,7 @@ async def _ingest_items(
     items: list[JsonImportItem],
     enrichment_limit: int = 0,
     graphql_transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> JsonImportResponse:
     imported = 0
     duplicates = 0
@@ -162,59 +174,128 @@ async def _ingest_items(
     untagged_problems: list[ProblemSummary] = []
     last_new_sub_id = None
 
+    problem_provider = (
+        "leetcode"
+        if provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+        else provider
+    )
+    prepared: list[tuple[int, str, dict[str, Any]]] = []
+    specs: list[dict[str, Any]] = []
     for idx, item in enumerate(items):
-        try:
-            problem = await store.resolve_or_create_problem(
-                user,
-                problem_id=None,
-                problem_slug=item.problem_slug.strip().lower(),
-                title=item.problem_title,
-                difficulty=item.difficulty,
-                provider=(
-                    "leetcode"
-                    if provider in {"leetcode", "leetcode_public", "leetcode_extension"}
-                    else provider
-                ),
+        slug = item.problem_slug.strip().lower()
+        missing: list[str] = []
+        language, lang_missing = normalize_language(item.language)
+        if lang_missing:
+            missing.append("language")
+        outcome, outcome_missing = normalize_outcome(item.outcome)
+        if outcome_missing:
+            missing.append("outcome")
+        if item.submitted_at is None:
+            missing.append("submitted_at")
+        submitted_at = item.submitted_at or datetime.now(UTC)
+        specs.append(
+            {
+                "problem_slug": slug,
+                "title": item.problem_title,
+                "difficulty": item.difficulty,
+                "provider": problem_provider,
+            }
+        )
+        prepared.append(
+            (
+                idx,
+                slug,
+                {
+                    "provider": provider,
+                    "external_submission_id": item.external_submission_id,
+                    "language": language,
+                    "outcome": outcome,
+                    "submitted_at": submitted_at,
+                    "ingestion_status": "partial" if missing else "recorded",
+                    "metadata": _sanitize_metadata(item.metadata, missing),
+                },
             )
-            missing: list[str] = []
-            language, lang_missing = normalize_language(item.language)
-            if lang_missing:
-                missing.append("language")
-            outcome, outcome_missing = normalize_outcome(item.outcome)
-            if outcome_missing:
-                missing.append("outcome")
-            if item.submitted_at is None:
-                missing.append("submitted_at")
-            submitted_at = item.submitted_at or datetime.now(UTC)
+        )
 
-            sub = await store.insert_submission_idempotent(
-                user,
-                problem_id=problem.id,
-                provider=provider,
-                external_submission_id=item.external_submission_id,
-                language=language,
-                outcome=outcome,
-                submitted_at=submitted_at,
-                ingestion_status="partial" if missing else "recorded",
-                metadata=_sanitize_metadata(item.metadata, missing),
-            )
-            if sub.deduplicated:
-                duplicates += 1
-            else:
-                imported += 1
-                last_new_sub_id = sub.id
-                if not problem.concepts:
-                    untagged_problems.append(problem)
-                await store.update_problem_status_from_submission(
-                    user,
-                    problem_id=problem.id,
-                    outcome=sub.outcome,
-                    submitted_at=sub.submitted_at,
-                )
-            results.append(sub)
+    resolved_problems: dict[str, ProblemSummary] = {}
+    if specs:
+        try:
+            resolved_problems = await store.bulk_resolve_or_create_problems(user, specs=specs)
         except HTTPException as exc:
+            if exc.status_code not in {400, 422}:
+                raise
+            # Isolate bad problem spec without failing the entire batch.
+            seen_slugs: set[str] = set()
+            for spec in specs:
+                slug = spec["problem_slug"]
+                if slug in seen_slugs:
+                    continue
+                seen_slugs.add(slug)
+                with contextlib.suppress(HTTPException):
+                    resolved_problems[slug] = await store.resolve_or_create_problem(
+                        user,
+                        problem_id=None,
+                        problem_slug=slug,
+                        title=spec["title"],
+                        difficulty=spec["difficulty"],
+                        provider=spec["provider"],
+                    )
+
+    ready_entries: list[tuple[int, ProblemSummary, dict[str, Any]]] = []
+    for idx, slug, row_data in prepared:
+        problem = resolved_problems.get(slug)
+        if problem is None:
             failed += 1
-            errors.append(f"Item {idx}: {exc.detail}")
+            errors.append(f"Item {idx}: Failed to resolve problem '{slug}'.")
+            continue
+        ready_entries.append((idx, problem, {**row_data, "problem_id": problem.id}))
+
+    status_updates: list[tuple[Any, SubmissionOutcome, datetime]] = []
+    if ready_entries:
+        chunk_size = 50
+        for start in range(0, len(ready_entries), chunk_size):
+            chunk = ready_entries[start : start + chunk_size]
+            chunk_rows = [row for _idx, _prob, row in chunk]
+            try:
+                saved_subs = await store.bulk_insert_submissions_idempotent(user, rows=chunk_rows)
+                pairs = [
+                    (prob, sub) for (_idx, prob, _row), sub in zip(chunk, saved_subs, strict=True)
+                ]
+            except HTTPException as exc:
+                if exc.status_code not in {400, 409, 422}:
+                    raise
+                pairs = []
+                for idx, prob, row in chunk:
+                    try:
+                        sub = await store.insert_submission_idempotent(
+                            user,
+                            problem_id=row["problem_id"],
+                            provider=row["provider"],
+                            external_submission_id=row["external_submission_id"],
+                            language=row["language"],
+                            outcome=row["outcome"],
+                            submitted_at=row["submitted_at"],
+                            ingestion_status=row["ingestion_status"],
+                            metadata=row["metadata"],
+                        )
+                        pairs.append((prob, sub))
+                    except HTTPException as row_exc:
+                        failed += 1
+                        errors.append(f"Item {idx}: {row_exc.detail}")
+
+            for prob, sub in pairs:
+                if sub.deduplicated:
+                    duplicates += 1
+                else:
+                    imported += 1
+                    last_new_sub_id = sub.id
+                    if not prob.concepts:
+                        untagged_problems.append(prob)
+                    status_updates.append((prob.id, sub.outcome, sub.submitted_at))
+                results.append(sub)
+
+    if status_updates:
+        await store.bulk_update_problem_statuses(user, updates=status_updates)
 
     if untagged_problems and enrichment_limit > 0:
         await enrich_problems_with_curated_tags(
@@ -223,6 +304,7 @@ async def _ingest_items(
             problems=untagged_problems,
             max_requests=enrichment_limit,
             transport=graphql_transport,
+            http_client=http_client,
         )
     if imported > 0:
         await recalculate_and_persist_mastery(
@@ -241,7 +323,7 @@ async def _ingest_items(
     )
 
 
-ALLOWED_SYNC_PROVIDERS = {"leetcode_public", "json_import"}
+ALLOWED_SYNC_PROVIDERS = {"leetcode_public", "json_import", "leetcode_extension"}
 _LEETCODE_GRAPHQL_URL = "https://leetcode.com/graphql"
 _LEETCODE_USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _RECENT_SUBMISSIONS_QUERY = """
@@ -452,6 +534,7 @@ async def run_provider_sync(
         items=sync_items,
         enrichment_limit=enrichment_limit,
         graphql_transport=graphql_transport,
+        http_client=http_client,
     )
     default_cursor = (
         f"{fetched_handle}:{datetime.now(UTC).isoformat()}"

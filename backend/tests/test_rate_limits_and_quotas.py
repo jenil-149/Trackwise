@@ -287,3 +287,141 @@ async def test_concurrent_requests_cannot_bypass_combined_ai_quota_and_invalid_d
     failures = [r for r in (r1, r2) if isinstance(r, RateLimitExceededError)]
     assert len(successes) == 1
     assert len(failures) == 1
+
+
+async def test_ai_quota_reservation_allows_parallel_requests_and_blocks_bypass() -> None:
+    import time
+
+    from app.rate_limit import AsyncUserLockPool
+
+    pool = AsyncUserLockPool()
+    in_flight = 0
+    max_in_flight = 0
+
+    async def noop_check(_llm: int, _mentor: int) -> None:
+        return None
+
+    async def work() -> None:
+        nonlocal in_flight, max_in_flight
+        async with pool.reserve_ai_slot(USER_A_ID, kind="mentor", check_fn=noop_check):
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            try:
+                await asyncio.sleep(0.10)
+            finally:
+                in_flight -= 1
+
+    # 1. Two allowed calls execute in parallel (~100ms, not ~200ms) and release reservations.
+    t0 = time.perf_counter()
+    await asyncio.gather(work(), work())
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert max_in_flight == 2
+    assert elapsed_ms < 180.0
+    assert pool.get_in_flight(USER_A_ID) == (0, 0)
+
+    # 2. Strict quota enforcement: with combined cap=2, 5 concurrent requests -> 2 ok, 3 x 429.
+    db_persisted = 0
+
+    async def quota_check(llm_in_flight: int, mentor_in_flight: int) -> None:
+        await asyncio.sleep(0.005)
+        if (db_persisted + llm_in_flight + mentor_in_flight) >= 2:
+            raise RateLimitExceededError(limit=2, remaining=0, retry_after=60, reset_at=9999999999)
+
+    async def gated_call(kind: str) -> str:
+        nonlocal db_persisted
+        try:
+            async with pool.reserve_ai_slot(USER_A_ID, kind=kind, check_fn=quota_check):
+                await asyncio.sleep(0.04)
+                db_persisted += 1
+                return "ok"
+        except RateLimitExceededError:
+            return "429"
+
+    outcomes = await asyncio.gather(
+        gated_call("llm"),
+        gated_call("mentor"),
+        gated_call("llm"),
+        gated_call("mentor"),
+        gated_call("mentor"),
+    )
+    assert outcomes.count("ok") == 2
+    assert outcomes.count("429") == 3
+    assert db_persisted == 2
+    assert pool.get_in_flight(USER_A_ID) == (0, 0)
+
+    # 3. Reservation released cleanly on exception and task cancellation.
+    async def failing_work() -> None:
+        async with pool.reserve_ai_slot(USER_A_ID, kind="llm", check_fn=noop_check):
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        await failing_work()
+    assert pool.get_in_flight(USER_A_ID) == (0, 0)
+
+    started = asyncio.Event()
+
+    async def cancelled_work() -> None:
+        async with pool.reserve_ai_slot(USER_A_ID, kind="mentor", check_fn=noop_check):
+            started.set()
+            await asyncio.sleep(5.0)
+
+    task = asyncio.create_task(cancelled_work())
+    await started.wait()
+    assert pool.get_in_flight(USER_A_ID) == (0, 1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert pool.get_in_flight(USER_A_ID) == (0, 0)
+
+
+async def test_mentor_service_parallel_turns_and_quota_enforced() -> None:
+    import time
+
+    from app.rate_limit import AsyncUserLockPool
+
+    store = InMemoryStore()
+    settings = Settings(
+        backend_env="test",
+        mentor_daily_quota_per_user=2,
+        combined_ai_daily_quota_per_user=2,
+    )
+    pool = AsyncUserLockPool()
+    call_overlap = 0
+    max_overlap = 0
+
+    class DelayedMentorProvider(_SlowFakeMentorProvider):
+        async def generate_rag_answer(self, *, prompt_payload: str, corrective_retry: bool):
+            nonlocal call_overlap, max_overlap
+            call_overlap += 1
+            max_overlap = max(max_overlap, call_overlap)
+            try:
+                await asyncio.sleep(0.12)
+                return await super().generate_rag_answer(
+                    prompt_payload=prompt_payload, corrective_retry=corrective_retry
+                )
+            finally:
+                call_overlap -= 1
+
+    svc = MentorService(
+        store=store,
+        settings=settings,
+        mentor_provider=DelayedMentorProvider(),
+        ai_user_locks=pool,
+    )
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token="tok")
+
+    t0 = time.perf_counter()
+    results = await asyncio.gather(
+        svc.answer_rag_question(user, question="Explain hash map lookup invariants"),
+        svc.answer_rag_question(user, question="Explain two pointer boundary invariants"),
+        svc.answer_rag_question(user, question="Third call must hit quota"),
+        return_exceptions=True,
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    errors = [r for r in results if isinstance(r, RateLimitExceededError)]
+    successes = [r for r in results if not isinstance(r, Exception)]
+    assert len(successes) == 2
+    assert len(errors) == 1
+    assert max_overlap == 2
+    assert elapsed_ms < 250.0  # Parallel (~140ms), not serialized (~280ms+)
+    assert pool.get_in_flight(USER_A_ID) == (0, 0)

@@ -10,6 +10,8 @@ import asyncio
 import ipaddress
 import time
 from collections import defaultdict, deque
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from threading import Lock
 from uuid import UUID
 
@@ -134,22 +136,56 @@ class SlidingWindowRateLimiter:
 
 
 class AsyncUserLockPool:
-    """Per-user asyncio locks to prevent concurrent requests racing past AI quotas."""
+    """Per-user asyncio locks with in-flight AI quota reservation (no lock held over LLM I/O)."""
 
     def __init__(self, *, max_entries: int = 2048) -> None:
         self._locks: dict[UUID, asyncio.Lock] = {}
+        self._in_flight: dict[UUID, dict[str, int]] = {}
         self._max_entries = max_entries
 
     def get_lock(self, user_id: UUID) -> asyncio.Lock:
         lock = self._locks.get(user_id)
         if lock is None:
             if len(self._locks) >= self._max_entries:
-                idle_keys = [k for k, v in self._locks.items() if not v.locked()]
+                idle_keys = [
+                    k for k, v in self._locks.items() if not v.locked() and k not in self._in_flight
+                ]
                 for k in idle_keys[: max(1, len(idle_keys) // 2)]:
                     del self._locks[k]
             lock = asyncio.Lock()
             self._locks[user_id] = lock
         return lock
+
+    def get_in_flight(self, user_id: UUID) -> tuple[int, int]:
+        counts = self._in_flight.get(user_id)
+        if not counts:
+            return 0, 0
+        return counts.get("llm", 0), counts.get("mentor", 0)
+
+    @asynccontextmanager
+    async def reserve_ai_slot(
+        self,
+        user_id: UUID,
+        *,
+        kind: str,
+        check_fn: Callable[[int, int], Awaitable[None]],
+    ) -> AsyncIterator[None]:
+        if kind not in {"llm", "mentor"}:
+            raise ValueError(f"Unsupported AI reservation kind: {kind}")
+        async with self.get_lock(user_id):
+            llm_in_flight, mentor_in_flight = self.get_in_flight(user_id)
+            await check_fn(llm_in_flight, mentor_in_flight)
+            counts = self._in_flight.setdefault(user_id, {"llm": 0, "mentor": 0})
+            counts[kind] += 1
+        try:
+            yield
+        finally:
+            # Synchronous decrement inside asyncio loop guarantees release even on cancellation.
+            counts = self._in_flight.get(user_id)
+            if counts is not None:
+                counts[kind] = max(0, counts[kind] - 1)
+                if counts["llm"] == 0 and counts["mentor"] == 0:
+                    self._in_flight.pop(user_id, None)
 
 
 def extract_client_ip(request: Request) -> str:

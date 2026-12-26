@@ -150,6 +150,21 @@ class GeminiEmbeddingProvider:
             config=types.EmbedContentConfig(output_dimensionality=self.dimension),
         )
 
+    async def _call_embed_provider(self, texts: list[str]) -> Any:
+        client = self._get_client()
+        aio_models = getattr(getattr(client, "aio", None), "models", None)
+        aio_embed = getattr(aio_models, "embed_content", None)
+        if callable(aio_embed):
+            from google.genai import types
+
+            return await aio_embed(
+                model=self.model_version,
+                contents=texts,
+                config=types.EmbedContentConfig(output_dimensionality=self.dimension),
+            )
+        # Compatibility fallback for synchronous fake clients used in unit tests.
+        return await asyncio.to_thread(self._embed_sync, texts)
+
     def _extract_vectors(self, response: Any, expected_count: int) -> list[list[float]]:
         raw_embeddings = getattr(response, "embeddings", None)
         if raw_embeddings is None and isinstance(response, dict):
@@ -184,7 +199,7 @@ class GeminiEmbeddingProvider:
         for attempt in range(1, self._max_retries + 1):
             try:
                 response = await asyncio.wait_for(
-                    asyncio.to_thread(self._embed_sync, texts),
+                    self._call_embed_provider(texts),
                     timeout=self._timeout_seconds,
                 )
                 return self._extract_vectors(response, len(texts))

@@ -743,17 +743,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def resolve_problem(
         payload: ProblemResolveRequest,
+        request: Request,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> ProblemDetail:
         clean_slug = payload.problem_slug.strip().lower()
+        raw_provider = payload.provider.strip().lower() or "leetcode"
+        canonical_provider = (
+            "leetcode"
+            if raw_provider in {"leetcode", "leetcode_public", "leetcode_extension"}
+            else raw_provider
+        )
         summary = await store.resolve_or_create_problem(
             user,
             problem_id=None,
             problem_slug=clean_slug,
             title=payload.title,
             difficulty=payload.difficulty,
-            provider=payload.provider.strip().lower() or "leetcode",
+            provider=canonical_provider,
         )
         if not summary.concepts and enrichment_limit > 0 and summary.provider == "leetcode":
             await enrich_problems_with_curated_tags(
@@ -761,6 +768,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 user,
                 problems=[summary],
                 max_requests=1,
+                http_client=getattr(request.app.state, "http_client", None),
             )
         return await store.get_problem(user, summary.id)
 
@@ -804,11 +812,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def create_submission(
         payload: SubmissionCreate,
+        request: Request,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> SubmissionResponse:
         return await ingest_manual_submission(
-            store, user, payload, enrichment_limit=enrichment_limit
+            store,
+            user,
+            payload,
+            enrichment_limit=enrichment_limit,
+            http_client=getattr(request.app.state, "http_client", None),
         )
 
     @app.post(
@@ -819,10 +832,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def import_submissions_json(
         payload: JsonImportRequest,
+        request: Request,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> JsonImportResponse:
-        return await ingest_json_batch(store, user, payload, enrichment_limit=enrichment_limit)
+        return await ingest_json_batch(
+            store,
+            user,
+            payload,
+            enrichment_limit=enrichment_limit,
+            http_client=getattr(request.app.state, "http_client", None),
+        )
 
     @app.post(
         "/api/v1/sync/{provider}",
@@ -1017,18 +1037,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
 
-        async with ai_user_locks.get_lock(user.user_id):
-            if not payload.force_refresh:
-                cached = await store.find_cached_llm_feedback(
-                    user,
-                    analysis_id=analysis.id,
-                    code_sha256=computed_sha256,
-                    prompt_version=provider.prompt_version,
-                    llm_model_version=provider.model_version,
-                )
-                if cached is not None:
-                    return cached
+        if not payload.force_refresh:
+            cached = await store.find_cached_llm_feedback(
+                user,
+                analysis_id=analysis.id,
+                code_sha256=computed_sha256,
+                prompt_version=provider.prompt_version,
+                llm_model_version=provider.model_version,
+            )
+            if cached is not None:
+                return cached
 
+        async def _check_llm_quota(llm_in_flight: int, mentor_in_flight: int) -> None:
             now_utc = datetime.now(UTC)
             day_start = datetime.combine(now_utc.date(), time.min, tzinfo=UTC)
             next_day = day_start + timedelta(days=1)
@@ -1040,7 +1060,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 store.count_user_llm_calls_since(user, day_start),
                 store.count_user_mentor_calls_since(user, day_start),
             )
-            if daily_count >= settings.llm_daily_quota_per_user:
+            if (daily_count + llm_in_flight) >= settings.llm_daily_quota_per_user:
                 raise RateLimitExceededError(
                     limit=settings.llm_daily_quota_per_user,
                     remaining=0,
@@ -1051,7 +1071,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         f"({settings.llm_daily_quota_per_user}/day) reached."
                     ),
                 )
-            if (daily_count + mentor_count) >= settings.combined_ai_daily_quota_per_user:
+            if (
+                daily_count + mentor_count + llm_in_flight + mentor_in_flight
+            ) >= settings.combined_ai_daily_quota_per_user:
                 raise RateLimitExceededError(
                     limit=settings.combined_ai_daily_quota_per_user,
                     remaining=0,
@@ -1063,6 +1085,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                 )
 
+        async with ai_user_locks.reserve_ai_slot(
+            user.user_id, kind="llm", check_fn=_check_llm_quota
+        ):
             problem = await store.get_problem(user, submission.problem_id)
             from app.prompts import format_deterministic_findings_json
 

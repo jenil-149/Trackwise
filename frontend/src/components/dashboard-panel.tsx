@@ -7,7 +7,7 @@ import {
   WarningOctagon,
 } from "@phosphor-icons/react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
 import {
   ConceptMasteryBadge,
@@ -87,10 +87,32 @@ export function DashboardPanel({
   const [windowDays, setWindowDays] = useState<number>(initialAnalytics?.window_days ?? 365);
   const [windowBusy, setWindowBusy] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const windowCacheRef = useRef<Map<number, AnalyticsResponse>>(
+    new Map(initialAnalytics ? [[initialAnalytics.window_days, initialAnalytics]] : []),
+  );
+  const lastTokenRef = useRef<string | undefined>(accessToken);
+
+  useEffect(() => {
+    if (lastTokenRef.current !== accessToken) {
+      windowCacheRef.current.clear();
+      lastTokenRef.current = accessToken;
+    }
+    if (initialAnalytics) {
+      windowCacheRef.current.set(initialAnalytics.window_days, initialAnalytics);
+    }
+  }, [accessToken, initialAnalytics]);
 
   async function selectWindow(days: number) {
-    setWindowDays(days);
-    if (!accessToken) return;
+    const cached = windowCacheRef.current.get(days);
+    if (cached) {
+      setWindowDays(days);
+      setAnalytics(cached);
+      return;
+    }
+    if (!accessToken) {
+      setWindowDays(days);
+      return;
+    }
     setWindowBusy(true);
     try {
       const next = await apiFetch<AnalyticsResponse>(
@@ -98,9 +120,11 @@ export function DashboardPanel({
         accessToken,
         { cache: "no-store" },
       );
+      windowCacheRef.current.set(days, next);
+      setWindowDays(days);
       setAnalytics(next);
     } catch {
-      // Keep previous snapshot cleanly if window refresh fails.
+      // Keep previous snapshot and active window button cleanly if window refresh fails.
     } finally {
       setWindowBusy(false);
     }

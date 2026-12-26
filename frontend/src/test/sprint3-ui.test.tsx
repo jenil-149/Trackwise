@@ -266,6 +266,21 @@ describe("Sprint 3 Frontend UI", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
     });
+    // Switching back to cached 1Y and 7d windows must not trigger extra network fetches.
+    fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+    expect(screen.getByRole("button", { name: "1Y" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "7d" }));
+    expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+
+    // Failed window fetch keeps previous active window honest.
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(new Error("network down"));
+    fireEvent.click(screen.getByRole("button", { name: "30d" }));
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "30d" })).toHaveAttribute("aria-pressed", "false");
     vi.unstubAllGlobals();
   });
 

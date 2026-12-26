@@ -95,7 +95,6 @@ export default function LoginPage() {
         });
         if (signInErr) throw signInErr;
         router.push(getPostLoginPath());
-        router.refresh();
       } else if (mode === "signup") {
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email,
@@ -107,7 +106,6 @@ export default function LoginPage() {
         if (signUpErr) throw signUpErr;
         if (data.session) {
           router.push(getPostLoginPath());
-          router.refresh();
         } else if (data.user && (!data.user.identities || data.user.identities.length === 0)) {
           setError("An account with this email already exists. Switch to Sign in or reset your password.");
         } else {

@@ -2,7 +2,7 @@
 @import "./tokens.css";
 
 @theme inline {
-  --font-sans: "Google Sans Flex", var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -10,7 +10,7 @@ html,
 body {
   background-color: var(--bg);
   color: var(--text);
-  font-family: "Google Sans Flex", var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
   font-size: var(--text-body);
   line-height: var(--leading-base);
   font-synthesis-weight: none;

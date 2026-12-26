@@ -18,7 +18,6 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 
 interface NavItem {
   href: string;
@@ -81,6 +80,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   async function handleSignOut() {
+    const { createClient } = await import("@/lib/supabase/client");
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/login");

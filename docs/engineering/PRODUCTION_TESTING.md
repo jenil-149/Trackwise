@@ -92,7 +92,7 @@ k6 run -e BACKEND_URL=http://localhost:8000 tests/k6/rate_limit_check.js
 
 | Workflow | Schedule / Trigger | Purpose | Required Secrets / Vars |
 |---|---|---|---|
-| [production-smoke.yml](../../.github/workflows/production-smoke.yml) | Every 15 min, `deployment_status`, manual | Frontend & backend health + `smoke.spec.ts` | Optional vars `PROD_FRONTEND_URL`, `PROD_BACKEND_URL` |
+| [production-smoke.yml](../../.github/workflows/production-smoke.yml) | Hourly curl ping (`0 * * * *`), daily Playwright (`15 5 * * *` UTC), `deployment_status`, manual | Frontend & backend health + `smoke.spec.ts` | Optional vars `PROD_FRONTEND_URL`, `PROD_BACKEND_URL` |
 | [production-e2e.yml](../../.github/workflows/production-e2e.yml) | Daily (`04:00 UTC`), manual | Authenticated user journey (`authenticated.spec.ts`) | `E2E_TEST_EMAIL`, `E2E_TEST_PASSWORD` |
 | [performance.yml](../../.github/workflows/performance.yml) | Manual (`workflow_dispatch`) | Lightweight k6 check (+ optional 429 probe) | Optional `K6_TEST_ACCESS_TOKEN` |
 
@@ -108,10 +108,10 @@ k6 run -e BACKEND_URL=http://localhost:8000 tests/k6/rate_limit_check.js
 ## 5. Production Setup & Troubleshooting Notes (`2026-12-25`)
 
 - **Render (`trackwise-backend`):**
-  - Health Check Path must be `/health` (returns `200 OK`; `/` returns `404`).
+  - Health Check Path must be `/health` or `/health/live` (both alias `health_live()`, accept `GET` only, and return `200 OK`; `/` returns `404`). Note: UptimeRobot Free standard HTTP monitors send `HEAD` by default (which returns `405 Method Not Allowed`), so an external keep-alive monitor should use a `GET`-based check (e.g., UptimeRobot Keyword monitor matching `"status":"ok"`).
   - `ALLOWED_ORIGINS` must include the active Vercel production domain(s) and pinned extension origin:
     `https://trackwise-seven-roan.vercel.app,https://trackwise-jenil14.vercel.app,chrome-extension://nddkdoadlpbjclmnamkbfbdnebeodmmd`
-  - Free-tier instances spin down after ~15 minutes idle (clean shutdown, not a crash). Cold starts can take ~15–30s; `production-smoke.yml` uses `--max-time 60 --retry 2 --retry-delay 5` on backend `/health`.
+  - Free-tier instances spin down after ~15 minutes idle (clean shutdown, not a crash). Cold starts take ~17–60s; both `production-smoke.yml` and `production-e2e.yml` use `--max-time 30 --retry 12 --retry-delay 10 --retry-max-time 120 --retry-connrefused` on backend `/health`.
 - **Vercel (`trackwise`):**
   - Reads `NEXT_PUBLIC_API_BASE_URL` (not `NEXT_PUBLIC_API_URL`), `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 - **GitHub Actions:**

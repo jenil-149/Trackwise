@@ -411,3 +411,73 @@ def test_structured_json_log_formatter_includes_correlation_id() -> None:
     assert parsed["logger"] == "trackwise.test"
     assert parsed["message"] == "upstream_check status=503"
     assert "ts" in parsed
+
+
+def test_server_timing_header_and_cors_max_age_and_request_log(caplog) -> None:
+    import logging
+
+    settings = Settings(
+        backend_env="test",
+        supabase_jwt_secret=TEST_JWT_SECRET,
+        supabase_url="https://example.supabase.co",
+        cors_origins=["https://trackwise.example"],
+    )
+    app = create_app(settings)
+    store = InMemoryStore()
+    app.dependency_overrides[get_store] = lambda: store
+    from app.config import get_settings
+
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    with TestClient(app) as client, caplog.at_level(logging.INFO, logger="trackwise.api"):
+        preflight = client.options(
+            "/api/v1/problems",
+            headers={
+                "Origin": "https://trackwise.example",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert preflight.headers.get("access-control-max-age") == "7200"
+
+        token = make_token(USER_A_ID)
+        resp = client.get(
+            "/api/v1/problems?q=secret-query",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+        server_timing = resp.headers.get("server-timing", "")
+        assert server_timing.startswith("app;dur=")
+        dur_ms = float(server_timing.split("=", 1)[1])
+        assert dur_ms >= 0.0
+
+    req_logs = [rec.getMessage() for rec in caplog.records if "http_request" in rec.getMessage()]
+    assert req_logs
+    assert "path=/api/v1/problems" in req_logs[-1]
+    assert "secret-query" not in req_logs[-1]
+
+
+async def test_request_log_sanitizes_control_chars_and_logs_non_exact_health_prefix(caplog) -> None:
+    import logging
+
+    app = _make_small_limit_app(max_bytes=512)
+    with caplog.at_level(logging.INFO, logger="trackwise.api"):
+        await _call_asgi(
+            app,
+            method="GET",
+            path="/healthcheck\r\nFAKE_LOG",
+            headers=[],
+            chunks=[],
+        )
+        await _call_asgi(
+            app,
+            method="GET",
+            path="/health/live",
+            headers=[],
+            chunks=[],
+        )
+
+    req_logs = [rec.getMessage() for rec in caplog.records if "http_request" in rec.getMessage()]
+    assert len(req_logs) == 1
+    assert "path=/healthcheck??FAKE_LOG" in req_logs[0]
+    assert "\r" not in req_logs[0]
+    assert "\n" not in req_logs[0]

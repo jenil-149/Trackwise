@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from app.auth import AuthenticatedUser
@@ -46,20 +47,19 @@ async def recalculate_and_persist_mastery(
     return result
 
 
-async def sync_and_build_workout(
+async def _sync_and_load_workout_state(
     store: TrackwiseStore,
     user: AuthenticatedUser,
     *,
-    now: datetime | None = None,
-) -> WorkoutResponse:
-    """Reconcile adaptive workout recommendations against latest mastery and build today's view."""
-    current_time = now or datetime.now(UTC)
-    profile, inputs, masteries, existing_recs = await asyncio.gather(
+    now: datetime,
+) -> tuple[Any, list[RecommendationResponse], WorkoutResponse]:
+    profile, inputs, existing_recs = await asyncio.gather(
         store.get_or_create_profile(user),
         store.load_user_mastery_inputs(user),
-        store.list_concept_masteries(user),
         store.list_recommendations(user),
     )
+    mastery_map = inputs["existing_concept_masteries"]
+    masteries = [mastery_map[c.id] for c in inputs["concepts"] if c.id in mastery_map]
 
     sync_plan = plan_recommendation_updates(
         concepts=masteries,
@@ -70,7 +70,7 @@ async def sync_and_build_workout(
         mistakes=inputs["mistakes"],
         existing_recommendations=existing_recs,
         timezone_name=profile.timezone,
-        now=current_time,
+        now=now,
     )
     if sync_plan.supersede_ids or sync_plan.upsert_rows:
         await store.sync_recommendations(
@@ -81,12 +81,25 @@ async def sync_and_build_workout(
         refreshed_recs = await store.list_recommendations(user)
     else:
         refreshed_recs = existing_recs
-    return build_workout_view(
+    workout = build_workout_view(
         recommendations=refreshed_recs,
         daily_workload_limit=profile.daily_workload_limit,
         timezone_name=profile.timezone,
-        now=current_time,
+        now=now,
     )
+    return profile, refreshed_recs, workout
+
+
+async def sync_and_build_workout(
+    store: TrackwiseStore,
+    user: AuthenticatedUser,
+    *,
+    now: datetime | None = None,
+) -> WorkoutResponse:
+    """Reconcile adaptive workout recommendations against latest mastery and build today's view."""
+    current_time = now or datetime.now(UTC)
+    _profile, _recs, workout = await _sync_and_load_workout_state(store, user, now=current_time)
+    return workout
 
 
 async def pull_additional_workout_tasks(
@@ -98,8 +111,7 @@ async def pull_additional_workout_tasks(
 ) -> tuple[list[RecommendationResponse], WorkoutResponse]:
     """Manually pull up to `count` top backlog/upcoming tasks into today's active workout."""
     current_time = now or datetime.now(UTC)
-    workout = await sync_and_build_workout(store, user, now=current_time)
-    all_recs = await store.list_recommendations(user)
+    profile, all_recs, workout = await _sync_and_load_workout_state(store, user, now=current_time)
 
     candidates: list[RecommendationResponse] = list(workout.overdue_backlog)
     if len(candidates) < count:
@@ -113,7 +125,6 @@ async def pull_additional_workout_tasks(
     pulled: list[RecommendationResponse] = []
     from app.learning.recommendations import _resolve_tz
 
-    profile = await store.get_or_create_profile(user)
     tz, _ = _resolve_tz(profile.timezone)
     local_today = current_time.astimezone(tz).date()
 

@@ -241,3 +241,22 @@ def test_workout_fallback_and_autosupersede_on_problem_mastered(
     )
     w_after = client.get("/api/v1/workout", headers={"Authorization": f"Bearer {token_a}"}).json()
     assert all(t["problem_id"] != str(TWO_SUM_ID) for t in w_after["due_today"])
+
+
+async def test_sync_and_build_workout_reuses_mastery_inputs_without_duplicate_read() -> None:
+    from app.auth import AuthenticatedUser
+    from app.learning.orchestrator import sync_and_build_workout
+
+    store = InMemoryStore()
+    mastery_calls = 0
+    orig_list_masteries = store.list_concept_masteries
+
+    async def spy_list_masteries(user):
+        nonlocal mastery_calls
+        mastery_calls += 1
+        return await orig_list_masteries(user)
+
+    store.list_concept_masteries = spy_list_masteries  # type: ignore[method-assign]
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token="tok", email="a@example.com")
+    await sync_and_build_workout(store, user)
+    assert mastery_calls == 0

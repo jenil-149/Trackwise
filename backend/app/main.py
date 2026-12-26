@@ -346,19 +346,40 @@ class RequestGuardMiddleware:
                 return
             app_receive = self._replay_receive(buffered_body, receive)
 
-        async def send_with_correlation(message: Message) -> None:
+        req_start = monotonic_time.monotonic()
+        status_code_holder = 500
+        raw_path = str(scope.get("path", "/"))
+        req_path = "".join(
+            "?" if ord(ch) < 0x20 or ord(ch) == 0x7F else ch for ch in raw_path[:200]
+        )
+
+        async def send_with_observability(message: Message) -> None:
+            nonlocal status_code_holder
             if message["type"] == "http.response.start":
+                status_code_holder = int(message.get("status", 500))
+                duration_ms = max(0.0, (monotonic_time.monotonic() - req_start) * 1000.0)
                 resp_headers = MutableHeaders(scope=message)
                 resp_headers["X-Correlation-ID"] = correlation_id
                 resp_headers["X-Content-Type-Options"] = "nosniff"
                 resp_headers["X-Frame-Options"] = "DENY"
                 resp_headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                resp_headers["Server-Timing"] = f"app;dur={duration_ms:.1f}"
             await send(message)
 
         token = _correlation_id_ctx.set(correlation_id)
         try:
-            await self.app(scope, app_receive, send_with_correlation)
+            await self.app(scope, app_receive, send_with_observability)
         finally:
+            duration_ms = max(0.0, (monotonic_time.monotonic() - req_start) * 1000.0)
+            if raw_path not in {"/health", "/health/live", "/health/ready"}:
+                log_fn = logger.warning if duration_ms >= 500.0 else logger.info
+                log_fn(
+                    "http_request method=%s path=%s status=%s duration_ms=%.1f",
+                    method,
+                    req_path,
+                    status_code_holder,
+                    duration_ms,
+                )
             _correlation_id_ctx.reset(token)
 
 
@@ -513,6 +534,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Correlation-ID"],
+        max_age=7200,
     )
     app.add_middleware(RequestGuardMiddleware, max_request_bytes=cfg.max_request_bytes)
     read_limiter = SlidingWindowRateLimiter(
@@ -905,7 +927,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         submission = await store.get_submission(user, submission_id)
         problem = await store.get_problem(user, submission.problem_id)
 
-        artifact = run_transient_analysis(
+        artifact = await asyncio.to_thread(
+            run_transient_analysis,
             language=payload.language or submission.language,
             source_code=payload.source_code,
             max_bytes=cfg.analysis_max_code_bytes,
@@ -1100,25 +1123,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store: Annotated[TrackwiseStore, Depends(get_store)],
         settings: Annotated[Settings, Depends(get_settings)],
     ) -> SubmissionAnalysisHistoryResponse:
-        submission = await store.get_submission(user, submission_id)
-        history = await store.list_submission_analyses(user, submission_id)
-        llm_history = await store.list_llm_feedback_for_submission(user, submission_id)
+        submission, history, llm_history, all_mistakes = await asyncio.gather(
+            store.get_submission(user, submission_id),
+            store.list_submission_analyses(user, submission_id),
+            store.list_llm_feedback_for_submission(user, submission_id),
+            store.list_detected_mistakes(user),
+        )
         analysis_ids = [item.id for item in history]
         llm_ids = [item.id for item in llm_history]
-        analysis_feedback = await store.list_feedback_for_targets(
-            user, target_type="analysis", target_ids=analysis_ids
-        )
-        finding_feedback = await store.list_feedback_for_targets(
-            user, target_type="finding", target_ids=analysis_ids
-        )
-        llm_target_feedback = await store.list_feedback_for_targets(
-            user, target_type="llm_feedback", target_ids=llm_ids
+        analysis_feedback, finding_feedback, llm_target_feedback = await asyncio.gather(
+            store.list_feedback_for_targets(user, target_type="analysis", target_ids=analysis_ids),
+            store.list_feedback_for_targets(user, target_type="finding", target_ids=analysis_ids),
+            store.list_feedback_for_targets(user, target_type="llm_feedback", target_ids=llm_ids),
         )
         all_feedback = [*analysis_feedback, *finding_feedback, *llm_target_feedback]
         latest = history[0] if history else None
         if latest is not None:
             latest_codes = {f.pattern_code for f in latest.findings}
-            all_mistakes = await store.list_detected_mistakes(user)
             related = [
                 m
                 for m in all_mistakes
@@ -1201,27 +1222,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
         store: Annotated[TrackwiseStore, Depends(get_store)],
     ) -> ConceptDetailResponse:
-        concepts = await store.list_concepts(user)
+        concepts, masteries, all_mistakes = await asyncio.gather(
+            store.list_concepts(user),
+            store.list_concept_masteries(user),
+            store.list_detected_mistakes(user),
+        )
         concept = next((c for c in concepts if c.key == concept_key), None)
         if concept is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Concept not found.")
-        masteries = await store.list_concept_masteries(user)
         mastery = next((m for m in masteries if m.concept_id == concept.id), None)
         if mastery is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Concept mastery not found."
             )
-        history = await store.list_concept_mastery_history(user, concept.id, limit=50)
-        evidence = await store.list_mastery_evidence(user, concept_id=concept.id, limit=50)
-        problems, _total = await store.list_problems(
-            user,
-            query=None,
-            difficulty=None,
-            concept_key=concept.key,
-            limit=50,
-            offset=0,
+        history, evidence, (problems, _total) = await asyncio.gather(
+            store.list_concept_mastery_history(user, concept.id, limit=50),
+            store.list_mastery_evidence(user, concept_id=concept.id, limit=50),
+            store.list_problems(
+                user,
+                query=None,
+                difficulty=None,
+                concept_key=concept.key,
+                limit=50,
+                offset=0,
+            ),
         )
-        all_mistakes = await store.list_detected_mistakes(user)
         related_mistakes = [
             m
             for m in all_mistakes
@@ -1674,10 +1699,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store: Annotated[TrackwiseStore, Depends(get_store)],
         problem_id: UUID | None = None,
     ) -> ReadinessOverviewResponse:
-        inputs = await store.load_user_mastery_inputs(user)
-        mentor_sessions, _ = await store.list_mentor_sessions(user, limit=50)
-        prior_assessments = await store.list_readiness_assessments(
-            user, problem_id=problem_id, limit=25
+        inputs, (mentor_sessions, _), prior_assessments = await asyncio.gather(
+            store.load_user_mastery_inputs(user),
+            store.list_mentor_sessions(user, limit=50),
+            store.list_readiness_assessments(user, problem_id=problem_id, limit=25),
         )
         mastery_list = list(inputs["existing_concept_masteries"].values())
         evaluation = evaluate_readiness_dimensions(
@@ -1715,15 +1740,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         transient_artifact = None
         if payload.source_code is not None and payload.source_code.strip():
-            transient_artifact = run_transient_analysis(
+            transient_artifact = await asyncio.to_thread(
+                run_transient_analysis,
                 language=payload.language,
                 source_code=payload.source_code,
                 max_bytes=cfg.analysis_max_code_bytes,
             )
 
-        inputs = await store.load_user_mastery_inputs(user)
-        mentor_sessions, _ = await store.list_mentor_sessions(user, limit=50)
-        prior_assessments = await store.list_readiness_assessments(user, limit=25)
+        inputs, (mentor_sessions, _), prior_assessments = await asyncio.gather(
+            store.load_user_mastery_inputs(user),
+            store.list_mentor_sessions(user, limit=50),
+            store.list_readiness_assessments(user, limit=25),
+        )
         mastery_list = list(inputs["existing_concept_masteries"].values())
 
         evaluation = evaluate_readiness_dimensions(

@@ -348,3 +348,119 @@ async def test_supabase_load_user_mastery_inputs_fetches_concepts_once() -> None
     inputs = await store.load_user_mastery_inputs(_test_user())
     assert inputs["concepts"] == []
     assert concept_calls == 1
+
+
+async def test_supabase_catalog_ttl_cache_and_invalidation(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+
+    from app.storage import _problem_concept_counts_cache, clear_catalog_caches
+
+    clear_catalog_caches()
+    calls = 0
+    cid = str(uuid4())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if request.url.path == "/rest/v1/concepts":
+            return httpx.Response(
+                200,
+                json=[{"id": cid, "key": "dp", "name": "Dynamic Programming", "description": None}],
+            )
+        if request.url.path == "/rest/v1/problem_concepts":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/rest/v1/problems":
+            return httpx.Response(200, json=[{"id": str(uuid4())}])
+        return httpx.Response(200, json=[])
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    @asynccontextmanager
+    async def fake_client(self):
+        yield mock_client
+
+    from app.schemas import Difficulty
+
+    cfg = _test_settings().model_copy(update={"supabase_service_role_key": "sr-test-key"})
+    store = SupabaseStore(cfg)
+    assert store._transport is None
+    monkeypatch.setattr(SupabaseStore, "_client", fake_client)
+    try:
+        first = await store.list_concepts(_test_user())
+        second = await store.list_concepts(_test_user())
+        assert len(first) == 1
+        assert second == first
+        assert calls == 1
+
+        # Mutating returned copy must not corrupt cached list
+        first.clear()
+        third = await store.list_concepts(_test_user())
+        assert len(third) == 1
+        assert calls == 1
+
+        # Enrichment invalidates cached problem-concept counts even if problem PATCH fails
+        _problem_concept_counts_cache[store._rest_url] = (1e12, {cid: 5})
+        counts_copy = await store._get_problem_concept_counts(mock_client, _test_user())
+        counts_copy["corrupted"] = 999
+        assert "corrupted" not in _problem_concept_counts_cache[store._rest_url][1]
+        enriched = await store.apply_problem_enrichment(
+            _test_user(),
+            problem_id=uuid4(),
+            concept_ids=[uuid4()],
+            difficulty=Difficulty.EASY,
+            topic_tag_slugs=["dp"],
+        )
+        assert enriched is True
+        assert store._rest_url not in _problem_concept_counts_cache
+
+        clear_catalog_caches()
+        await store.list_concepts(_test_user())
+        assert calls >= 2
+    finally:
+        clear_catalog_caches()
+        await mock_client.aclose()
+
+
+async def test_apply_problem_enrichment_invalidates_cache_on_patch_failure(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.schemas import Difficulty
+    from app.storage import _problem_concept_counts_cache, clear_catalog_caches
+
+    clear_catalog_caches()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/v1/problem_concepts":
+            return httpx.Response(201, json=[])
+        if request.url.path == "/rest/v1/problems":
+            return httpx.Response(500, json={"message": "boom"})
+        return httpx.Response(200, json=[])
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    @asynccontextmanager
+    async def fake_client(self):
+        yield mock_client
+
+    cfg = _test_settings().model_copy(update={"supabase_service_role_key": "sr-test-key"})
+    store = SupabaseStore(cfg)
+    monkeypatch.setattr(SupabaseStore, "_client", fake_client)
+    try:
+        _problem_concept_counts_cache[store._rest_url] = (1e12, {str(uuid4()): 2})
+        with pytest.raises(HTTPException):
+            await store.apply_problem_enrichment(
+                _test_user(),
+                problem_id=uuid4(),
+                concept_ids=[uuid4()],
+                difficulty=Difficulty.EASY,
+                topic_tag_slugs=["dp"],
+            )
+        assert store._rest_url not in _problem_concept_counts_cache
+    finally:
+        clear_catalog_caches()
+        await mock_client.aclose()

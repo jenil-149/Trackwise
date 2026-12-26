@@ -37,9 +37,9 @@ flowchart LR
 
 | Component | Platform | Target / Status | Notes |
 |---|---|---|---|
-| Database & Auth | Supabase Cloud | **Active** (`0001`–`0011` applied) | Confirmed via `npx supabase db push --remote` (`2026-12-23`) |
-| Frontend (`frontend/`) | Vercel | `https://trackwise-seven-roan.vercel.app` | Baseline security headers configured in `frontend/next.config.ts`; `/design-system` gated with `notFound()` in production |
-| Backend (`backend/`) | Render (Docker) | `https://trackwise-backend-ypmt.onrender.com` | `backend/Dockerfile` prod stage runs non-root; baseline security headers attached in `RequestGuardMiddleware` |
+| Database & Auth | Supabase Cloud (`ap-south-1`, Mumbai) | **Active** (PG `17.12`, `0001`–`0013` applied) | RLS enforced; `db_size` ~15 MB; Leaked Password Protection pending dashboard approval |
+| Frontend (`frontend/`) | Vercel (`bom1`, Mumbai via `frontend/vercel.json`) | `https://trackwise-seven-roan.vercel.app` | Fluid Compute enabled; moved from `iad1` -> `bom1` to co-locate with Supabase `ap-south-1`; verify `x-vercel-id: bom1::bom1::...` post-deploy |
+| Backend (`backend/`) | Render (Docker, `singapore`, 1 instance) | `https://trackwise-backend-ypmt.onrender.com` | Non-root prod stage; Render has no Mumbai region, so Singapore remains lowest-RTT region; Free tier sleeps after 15m idle (keep-alive vs Starter `$7/mo` pending approval) |
 | Chrome Extension (`extension/`) | Free unpacked GitHub Release ZIP | Packaged via `extension-release.yml` | Syncs locally to `extension/release/` and `frontend/public/downloads/`; `--mode webstore` build also exists |
 
 ---
@@ -60,3 +60,12 @@ flowchart LR
 - **GitHub Repository Variables:** `PROD_FRONTEND_URL`, `PROD_BACKEND_URL`, `PROD_SUPABASE_URL`, `PROD_SUPABASE_PUBLISHABLE_KEY` (public only; `extension-release.yml` fails fast if the Supabase variables are unset).
 - **GitHub Secrets:** `E2E_TEST_EMAIL`, `E2E_TEST_PASSWORD`, `K6_TEST_ACCESS_TOKEN`.
 - **Render Backend Env:** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (required for `/api/v1/extension/pairing/claim` and full account deletion), `ALLOWED_ORIGINS` (production web origin + `chrome-extension://nddkdoadlpbjclmnamkbfbdnebeodmmd`), optional `GEMINI_API_KEY`.
+
+
+### Region & Availability Trade-Offs (Phase 3B)
+
+- **Vercel `bom1` vs `iad1` vs `sin1`:** Supabase is in `ap-south-1` (Mumbai) and Render is in `singapore`. Because `frontend/src/proxy.ts` calls `supabase.auth.getUser()` sequentially before Server Components render, pinning Vercel Functions to `bom1` (`frontend/vercel.json`) eliminates the ~240–270 ms cross-ocean `iad1 -> ap-south-1` hop on every protected route at `$0` extra on Hobby.
+- **Render availability (approval required before upgrading):**
+  - *Free external `GET` keep-alive (`$0/mo`):* UptimeRobot Free `GET` Keyword monitor on `/health` matching `"status":"ok"` every 10 min (do **not** use `HEAD`, which returns `405`). Monitor `/health/ready` separately for DB reachability alerts.
+  - *Render Starter (`$7/mo`, Hobby workspace `$0`):* Eliminates 15-min idle spin-downs completely and raises CPU from `0.15` to `0.5` (`512 MB RAM` unchanged; observed peak usage `104 MB`).
+- **Rollback:** Revert `frontend/vercel.json` to `["iad1"]` (~1 min redeploy).

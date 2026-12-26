@@ -210,6 +210,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.rpc_get_analytics(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.rpc_get_analytics(integer) FROM anon;
 GRANT EXECUTE ON FUNCTION public.rpc_get_analytics(integer) TO authenticated;
 
 -- Covering indexes for foreign keys flagged by Supabase performance advisor (0001_unindexed_foreign_keys).

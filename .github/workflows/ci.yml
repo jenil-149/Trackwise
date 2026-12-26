@@ -147,16 +147,16 @@ jobs:
           npm run package
 
   database:
-    name: Database Migrations
+    name: Database Migrations (PG17 & pgTAP)
     needs: preflight
     if: needs.preflight.outputs.has_migrations == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Validate migration ordering and non-empty SQL files
+      - name: Validate migration ordering, non-empty SQL, and RLS declarations
         run: |
           prev=""
           for f in supabase/migrations/*.sql; do
@@ -173,3 +173,69 @@ jobs:
             fi
             prev="$base"
           done
+          python3 -c '
+          import glob, re, sys
+          sql = "\n".join(open(p, encoding="utf-8").read() for p in sorted(glob.glob("supabase/migrations/*.sql")))
+          tables = set(re.findall(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?public\.([a-z0-9_]+)", sql, re.I))
+          rls = set(re.findall(r"ALTER\s+TABLE\s+(?:ONLY\s+)?public\.([a-z0-9_]+)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY", sql, re.I))
+          missing = sorted(tables - rls)
+          print(f"Found {len(tables)} public tables, {len(rls)} with ENABLE ROW LEVEL SECURITY")
+          if missing:
+              print("ERROR: Missing RLS on tables:", missing)
+              sys.exit(1)
+          '
+
+      - name: Setup Supabase CLI (pinned)
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.8.0
+
+      - name: Start PostgreSQL 17, apply migrations 0001-0013, and audit RLS/RPC security
+        run: |
+          supabase start --exclude realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          DB_CONTAINER=$(docker ps --filter "name=supabase_db_" --format "{{.Names}}" | head -n 1)
+          test -n "$DB_CONTAINER"
+          PG_MAJOR=$(docker exec "$DB_CONTAINER" psql -U postgres -d postgres -tAc "SHOW server_version_num;")
+          echo "PostgreSQL server_version_num=$PG_MAJOR"
+          test "$PG_MAJOR" -ge 170000
+          supabase db reset --no-seed
+          docker exec -i "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            unprotected text;
+            bad_rpc text;
+          BEGIN
+            SELECT string_agg(c.relname, ', ') INTO unprotected
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity;
+            IF unprotected IS NOT NULL THEN
+              RAISE EXCEPTION 'Tables missing RLS: %', unprotected;
+            END IF;
+
+            SELECT string_agg(p.proname, ', ') INTO bad_rpc
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.proname IN ('rpc_get_analytics', 'claim_extension_pairing_code', 'upsert_curated_knowledge_chunks')
+              AND has_function_privilege('anon', p.oid, 'EXECUTE');
+            IF bad_rpc IS NOT NULL THEN
+              RAISE EXCEPTION 'Privileged RPCs executable by anon: %', bad_rpc;
+            END IF;
+
+            SELECT string_agg(p.proname, ', ') INTO bad_rpc
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.prosecdef AND p.proconfig IS NULL;
+            IF bad_rpc IS NOT NULL THEN
+              RAISE EXCEPTION 'SECURITY DEFINER functions missing fixed search_path: %', bad_rpc;
+            END IF;
+          END $$;
+          SQL
+
+      - name: Execute all pgTAP RLS isolation test suites
+        run: supabase test db
+
+      - name: Stop local Supabase stack
+        if: always()
+        run: supabase stop --no-backup || true

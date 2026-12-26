@@ -47,3 +47,5 @@ Thumbs.db
 backend/tests/evals/reports/
 frontend/playwright-report/
 frontend/test-results/
+frontend/perf-results/
+k6-summary.json

@@ -1,4 +1,4 @@
-name: Production Performance (k6)
+name: Production Performance (k6 & Playwright Slow-4G)
 
 on:
   workflow_dispatch:
@@ -8,33 +8,92 @@ on:
         required: false
         default: false
         type: boolean
+      perf_samples:
+        description: "Number of Slow-4G Playwright samples per route (1-10)"
+        required: false
+        default: "3"
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   k6-smoke:
-    name: Lightweight k6 Health & Read Check
+    name: Lightweight k6 Health & Read Benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       BACKEND_URL: ${{ vars.PROD_BACKEND_URL || 'https://trackwise-backend-ypmt.onrender.com' }}
       FRONTEND_URL: ${{ vars.PROD_FRONTEND_URL || 'https://trackwise-seven-roan.vercel.app' }}
       ACCESS_TOKEN: ${{ secrets.K6_TEST_ACCESS_TOKEN }}
+      K6_SUMMARY_PATH: k6-summary.json
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Warm up backend health endpoint
+        run: |
+          curl -fsS --max-time 30 --retry 12 --retry-delay 10 --retry-max-time 120 --retry-connrefused "${BACKEND_URL}/health"
+          echo ""
+
       - name: Setup k6
         uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
 
-      - name: Run lightweight health and read API check (5 VUs, 30s)
+      - name: Run lightweight health and read API benchmark (5 VUs, 30s)
         run: k6 run tests/k6/health_and_read.js
+
+      - name: Upload sanitized k6 JSON summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: k6-performance-summary
+          path: k6-summary.json
+          retention-days: 7
 
       - name: Optional isolated rate-limit 429 verification
         if: ${{ inputs.run_rate_limit_check }}
         run: k6 run tests/k6/rate_limit_check.js
+
+  playwright-slow4g:
+    name: Playwright Slow-4G & CWV Baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      E2E_BASE_URL: ${{ vars.PROD_FRONTEND_URL || 'https://trackwise-seven-roan.vercel.app' }}
+      E2E_API_BASE_URL: ${{ vars.PROD_BACKEND_URL || 'https://trackwise-backend-ypmt.onrender.com' }}
+      E2E_TEST_EMAIL: ${{ secrets.E2E_TEST_EMAIL }}
+      E2E_TEST_PASSWORD: ${{ secrets.E2E_TEST_PASSWORD }}
+      PERF_SAMPLES: ${{ inputs.perf_samples || '3' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies and Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Slow-4G CWV & API latency suite
+        run: npx playwright test e2e/perf.spec.ts
+
+      - name: Upload sanitized CWV JSON report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-slow4g-perf-report
+          path: frontend/perf-results/*.json
+          retention-days: 7

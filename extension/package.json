@@ -14,7 +14,9 @@
     "package": "node scripts/package.mjs",
     "package:webstore": "node scripts/package.mjs --mode webstore",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify:release": "node scripts/verify-release.mjs",
+    "verify:webstore": "node scripts/verify-release.mjs --mode webstore"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.7",

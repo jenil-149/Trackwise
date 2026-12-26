@@ -145,6 +145,10 @@ jobs:
           npx tsc --noEmit
           npm test --if-present
           npm run package
+          npm run verify:release
+          npm run build:webstore
+          npm run verify:webstore
+          npm run build
 
   database:
     name: Database Migrations (PG17 & pgTAP)

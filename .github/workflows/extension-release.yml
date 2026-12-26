@@ -49,6 +49,9 @@ jobs:
           npx tsc --noEmit
           npm test
           npm run package
+          npm run verify:release
+          npm run package:webstore
+          npm run verify:webstore
 
       - name: Upload extension ZIP artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

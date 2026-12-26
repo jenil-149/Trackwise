@@ -8,6 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "dist");
 const isWebstore = process.argv.includes("--mode") && process.argv.includes("webstore");
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf-8"));
 
 await import("./generate-icons.mjs");
 
@@ -76,13 +77,20 @@ for (const [entryRel, outName] of [
   });
 }
 
-// 4. Emit clean manifest.json (strip public RSA "key" when --mode webstore is selected)
+// 4. Emit clean manifest.json using extension/package.json as the single version source.
+// Strip public RSA "key" and localhost host_permissions when --mode webstore is selected.
 const templatePath = path.join(rootDir, "public/manifest.template.json");
 const manifest = JSON.parse(fs.readFileSync(templatePath, "utf-8"));
+manifest.version = pkg.version;
 if (isWebstore) {
   delete manifest.key;
+  if (Array.isArray(manifest.host_permissions)) {
+    manifest.host_permissions = manifest.host_permissions.filter(
+      (origin) => !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(origin),
+    );
+  }
 }
 fs.writeFileSync(path.join(distDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 fs.rmSync(path.join(distDir, "manifest.template.json"), { force: true });
 
-console.log(`Built Trackwise MV3 extension (${isWebstore ? "webstore" : "unpacked"}) -> dist/`);
+console.log(`Built Trackwise MV3 extension v${pkg.version} (${isWebstore ? "webstore" : "unpacked"}) -> dist/`);

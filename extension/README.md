@@ -33,7 +33,8 @@ In-editor Chrome Side-Panel companion for progressive Level `1–5` hints (with 
    ```env
    ALLOWED_ORIGINS=http://localhost:3000,chrome-extension://nddkdoadlpbjclmnamkbfbdnebeodmmd
    ```
-6. Optional Chrome Web Store build (`--mode webstore`, which strips `"key"`): run `npm run package:webstore`.
+6. Optional Chrome Web Store build (`--mode webstore`, which strips `"key"` and `http://localhost:8000/*`): run `npm run package:webstore && npm run verify:webstore`.
+7. Release checks: `extension/package.json` is the single version source of truth. Run `npm run verify:release` before tagging `extension-vX.Y.Z` (triggers `.github/workflows/extension-release.yml` to attach both unpacked and Web Store ZIPs to the GitHub Release). Rollback by downloading a prior `extension-v*` release archive and reloading it in `chrome://extensions`.
 
 ---
 

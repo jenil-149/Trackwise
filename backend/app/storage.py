@@ -1,8 +1,10 @@
 """Storage layer: Supabase PostgREST adapter (RLS-enforced) and InMemoryStore for tests."""
 
+import asyncio
 import logging
 import math
 import re
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -68,6 +70,18 @@ from app.schemas import (
 
 logger = logging.getLogger("trackwise.storage")
 _POSTGREST_RESERVED_RE = re.compile(r"[(),.\"*\\]+")
+_CATALOG_CACHE_TTL_SECONDS = 300.0
+# Global authenticated-read catalog caches only (never user-owned rows or code).
+_concepts_cache: dict[str, tuple[float, list["ConceptSummary"]]] = {}
+_topic_mappings_cache: dict[str, tuple[float, list["TopicTagMappingRow"]]] = {}
+_problem_concept_counts_cache: dict[str, tuple[float, dict[str, int]]] = {}
+
+
+def clear_catalog_caches() -> None:
+    """Clear in-process global catalog TTL caches (used by tests or post-seed hooks)."""
+    _concepts_cache.clear()
+    _topic_mappings_cache.clear()
+    _problem_concept_counts_cache.clear()
 
 
 class TrackwiseStore(Protocol):
@@ -753,23 +767,35 @@ class SupabaseStore:
                     page_offset += fetch_limit
                 resp = page_resp
             else:
-                resp = await client.get(
-                    f"{self._rest_url}/problems",
-                    headers=self._user_headers(user, {"Prefer": "count=exact"}),
-                    params=params,
+                resp, status_resp = await asyncio.gather(
+                    client.get(
+                        f"{self._rest_url}/problems",
+                        headers=self._user_headers(user, {"Prefer": "count=exact"}),
+                        params=params,
+                    ),
+                    client.get(
+                        f"{self._rest_url}/user_problem_status",
+                        headers=self._user_headers(user),
+                        params={"user_id": f"eq.{user.user_id}", "select": "problem_id,status"},
+                    ),
                 )
                 self._raise_for_supabase(resp)
+                self._raise_for_supabase(status_resp)
                 rows = resp.json()
+                status_map = {
+                    row["problem_id"]: ProblemStatus(row["status"]) for row in status_resp.json()
+                }
 
-            status_resp = await client.get(
-                f"{self._rest_url}/user_problem_status",
-                headers=self._user_headers(user),
-                params={"user_id": f"eq.{user.user_id}", "select": "problem_id,status"},
-            )
-            self._raise_for_supabase(status_resp)
-            status_map = {
-                row["problem_id"]: ProblemStatus(row["status"]) for row in status_resp.json()
-            }
+            if status_filter is not None:
+                status_resp = await client.get(
+                    f"{self._rest_url}/user_problem_status",
+                    headers=self._user_headers(user),
+                    params={"user_id": f"eq.{user.user_id}", "select": "problem_id,status"},
+                )
+                self._raise_for_supabase(status_resp)
+                status_map = {
+                    row["problem_id"]: ProblemStatus(row["status"]) for row in status_resp.json()
+                }
 
         items: list[ProblemSummary] = []
         for row in rows:
@@ -809,10 +835,21 @@ class SupabaseStore:
             "problem_concepts(concepts(id,key,name,description))"
         )
         async with self._client() as client:
-            resp = await client.get(
-                f"{self._rest_url}/problems",
-                headers=self._user_headers(user),
-                params={"id": f"eq.{problem_id}", "select": detail_select},
+            resp, st_resp = await asyncio.gather(
+                client.get(
+                    f"{self._rest_url}/problems",
+                    headers=self._user_headers(user),
+                    params={"id": f"eq.{problem_id}", "select": detail_select},
+                ),
+                client.get(
+                    f"{self._rest_url}/user_problem_status",
+                    headers=self._user_headers(user),
+                    params={
+                        "user_id": f"eq.{user.user_id}",
+                        "problem_id": f"eq.{problem_id}",
+                        "select": "status,first_attempted_at,last_attempted_at,mastered_at",
+                    },
+                ),
             )
             self._raise_for_supabase(resp)
             rows = resp.json()
@@ -821,16 +858,6 @@ class SupabaseStore:
                     status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found."
                 )
             row = rows[0]
-
-            st_resp = await client.get(
-                f"{self._rest_url}/user_problem_status",
-                headers=self._user_headers(user),
-                params={
-                    "user_id": f"eq.{user.user_id}",
-                    "problem_id": f"eq.{problem_id}",
-                    "select": "status,first_attempted_at,last_attempted_at,mastered_at",
-                },
-            )
             self._raise_for_supabase(st_resp)
             st_rows = st_resp.json()
 
@@ -1204,6 +1231,11 @@ class SupabaseStore:
             return resp.json()[0]
 
     async def list_concepts(self, user: AuthenticatedUser) -> list[ConceptSummary]:
+        now_mono = time.monotonic()
+        if self._transport is None:
+            cached = _concepts_cache.get(self._rest_url)
+            if cached is not None and (now_mono - cached[0]) < _CATALOG_CACHE_TTL_SECONDS:
+                return list(cached[1])
         async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/concepts",
@@ -1211,7 +1243,10 @@ class SupabaseStore:
                 params={"select": "id,key,name,description", "order": "name.asc"},
             )
             self._raise_for_supabase(resp)
-            return [ConceptSummary(**row) for row in resp.json()]
+            items = [ConceptSummary(**row) for row in resp.json()]
+        if self._transport is None:
+            _concepts_cache[self._rest_url] = (now_mono, items)
+        return list(items)
 
     async def list_sync_states(self, user: AuthenticatedUser) -> list[SyncStateResponse]:
         async with self._client() as client:
@@ -1484,6 +1519,12 @@ class SupabaseStore:
     async def list_topic_tag_mappings(
         self, user: AuthenticatedUser, *, provider: str = "leetcode"
     ) -> list[TopicTagMappingRow]:
+        cache_key = f"{self._rest_url}|{provider}"
+        now_mono = time.monotonic()
+        if self._transport is None:
+            cached = _topic_mappings_cache.get(cache_key)
+            if cached is not None and (now_mono - cached[0]) < _CATALOG_CACHE_TTL_SECONDS:
+                return list(cached[1])
         async with self._client() as client:
             resp = await client.get(
                 f"{self._rest_url}/topic_tag_mappings",
@@ -1512,7 +1553,9 @@ class SupabaseStore:
                         is_active=bool(row.get("is_active", True)),
                     )
                 )
-            return items
+        if self._transport is None:
+            _topic_mappings_cache[cache_key] = (now_mono, items)
+        return list(items)
 
     async def apply_problem_enrichment(
         self,
@@ -1541,6 +1584,7 @@ class SupabaseStore:
                     ],
                 )
                 self._raise_for_supabase(pc_resp)
+                _problem_concept_counts_cache.pop(self._rest_url, None)
             patch_body: dict[str, Any] = {
                 "metadata": {
                     "source": "leetcode_enriched",
@@ -1561,23 +1605,68 @@ class SupabaseStore:
 
     async def load_user_mastery_inputs(self, user: AuthenticatedUser) -> dict[str, Any]:
         async with self._client() as client:
-            concepts = await self.list_concepts(user)
-            raw_problems = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="problems",
-                select=(
-                    "id,provider,external_id,slug,title,difficulty,external_url,"
-                    "problem_concepts(concepts(id,key,name,description))"
+            (
+                concepts,
+                raw_problems,
+                raw_statuses,
+                raw_subs,
+                raw_events,
+                raw_analyses,
+                mistakes,
+                cm_rows,
+                mapped_counts,
+            ) = await asyncio.gather(
+                self.list_concepts(user),
+                self._fetch_all_user_rows(
+                    client,
+                    user=user,
+                    table="problems",
+                    select=(
+                        "id,provider,external_id,slug,title,difficulty,external_url,"
+                        "problem_concepts(concepts(id,key,name,description))"
+                    ),
+                    order="title.asc",
                 ),
-                order="title.asc",
-            )
-            raw_statuses = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="user_problem_status",
-                select="problem_id,status,first_attempted_at,last_attempted_at,mastered_at",
-                params={"user_id": f"eq.{user.user_id}"},
+                self._fetch_all_user_rows(
+                    client,
+                    user=user,
+                    table="user_problem_status",
+                    select="problem_id,status,first_attempted_at,last_attempted_at,mastered_at",
+                    params={"user_id": f"eq.{user.user_id}"},
+                ),
+                self._fetch_all_user_rows(
+                    client,
+                    user=user,
+                    table="submissions",
+                    select="*",
+                    params={"user_id": f"eq.{user.user_id}"},
+                    order="submitted_at.asc",
+                ),
+                self._fetch_all_user_rows(
+                    client,
+                    user=user,
+                    table="practice_events",
+                    select="*",
+                    params={"user_id": f"eq.{user.user_id}"},
+                    order="created_at.asc",
+                ),
+                self._fetch_all_user_rows(
+                    client,
+                    user=user,
+                    table="submission_analyses",
+                    select="*",
+                    params={"user_id": f"eq.{user.user_id}"},
+                    order="created_at.asc",
+                ),
+                self.list_detected_mistakes(user),
+                self._fetch_all_user_rows(
+                    client,
+                    user=user,
+                    table="concept_mastery",
+                    select="*",
+                    params={"user_id": f"eq.{user.user_id}"},
+                ),
+                self._get_problem_concept_counts(client, user),
             )
             status_map = {row["problem_id"]: row for row in raw_statuses}
             problems_by_id: dict[UUID, ProblemSummary] = {}
@@ -1600,33 +1689,7 @@ class SupabaseStore:
                     concepts=prob_concepts,
                     user_status=ProblemStatus(st["status"]) if st else ProblemStatus.NEW,
                 )
-
-            raw_subs = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="submissions",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="submitted_at.asc",
-            )
-            raw_events = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="practice_events",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.asc",
-            )
-            raw_analyses = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="submission_analyses",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.asc",
-            )
-            mistakes = await self.list_detected_mistakes(user)
-            existing_masteries = await self._list_concept_masteries(user, concepts=concepts)
+            existing_masteries = _build_concept_mastery_summaries(concepts, cm_rows, mapped_counts)
 
         return {
             "concepts": concepts,
@@ -1666,6 +1729,28 @@ class SupabaseStore:
     async def list_concept_masteries(self, user: AuthenticatedUser) -> list[ConceptMasterySummary]:
         return await self._list_concept_masteries(user, concepts=None)
 
+    async def _get_problem_concept_counts(
+        self, client: httpx.AsyncClient, user: AuthenticatedUser
+    ) -> dict[str, int]:
+        now_mono = time.monotonic()
+        if self._transport is None:
+            cached = _problem_concept_counts_cache.get(self._rest_url)
+            if cached is not None and (now_mono - cached[0]) < _CATALOG_CACHE_TTL_SECONDS:
+                return dict(cached[1])
+        pc_rows = await self._fetch_all_user_rows(
+            client,
+            user=user,
+            table="problem_concepts",
+            select="concept_id,problem_id",
+        )
+        mapped_counts: dict[str, int] = {}
+        for row in pc_rows:
+            cid_str = str(row["concept_id"])
+            mapped_counts[cid_str] = mapped_counts.get(cid_str, 0) + 1
+        if self._transport is None:
+            _problem_concept_counts_cache[self._rest_url] = (now_mono, mapped_counts)
+        return dict(mapped_counts)
+
     async def _list_concept_masteries(
         self,
         user: AuthenticatedUser,
@@ -1673,61 +1758,31 @@ class SupabaseStore:
         concepts: list[ConceptSummary] | None = None,
     ) -> list[ConceptMasterySummary]:
         async with self._client() as client:
-            resolved_concepts = concepts if concepts is not None else await self.list_concepts(user)
-            cm_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="concept_mastery",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-            )
-            pc_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="problem_concepts",
-                select="concept_id,problem_id",
-            )
-        cm_by_cid = {str(r["concept_id"]): r for r in cm_rows}
-        mapped_counts: dict[str, int] = {}
-        for row in pc_rows:
-            cid_str = str(row["concept_id"])
-            mapped_counts[cid_str] = mapped_counts.get(cid_str, 0) + 1
-
-        summaries: list[ConceptMasterySummary] = []
-        for concept in resolved_concepts:
-            cid_str = str(concept.id)
-            row = cm_by_cid.get(cid_str)
-            ev_summary = (row.get("evidence_summary") or {}) if row else {}
-            summaries.append(
-                ConceptMasterySummary(
-                    concept_id=concept.id,
-                    concept_key=concept.key,
-                    concept_name=concept.name,
-                    description=concept.description,
-                    mastery_state=(
-                        MasteryState(row["mastery_state"])
-                        if row
-                        else MasteryState.INSUFFICIENT_EVIDENCE
+            if concepts is not None:
+                resolved_concepts = concepts
+                cm_rows, mapped_counts = await asyncio.gather(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="concept_mastery",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
                     ),
-                    confidence=(
-                        float(row["confidence"])
-                        if row and row.get("confidence") is not None
-                        else None
-                    ),
-                    evidence_count=int(row["evidence_count"]) if row else 0,
-                    verified_evidence_count=int(row["verified_evidence_count"]) if row else 0,
-                    unreflected_accepted_count=(
-                        int(row["unreflected_accepted_count"]) if row else 0
-                    ),
-                    distinct_problem_count=int(row["distinct_problem_count"]) if row else 0,
-                    last_assessed_at=row.get("last_assessed_at") if row else None,
-                    rule_version=row["rule_version"] if row else "mastery-0.1.0",
-                    evidence_summary=ev_summary,
-                    mapped_problem_count=mapped_counts.get(cid_str, 0),
-                    active_mistake_count=int(ev_summary.get("active_mistake_count", 0)),
+                    self._get_problem_concept_counts(client, user),
                 )
-            )
-        return summaries
+            else:
+                resolved_concepts, cm_rows, mapped_counts = await asyncio.gather(
+                    self.list_concepts(user),
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="concept_mastery",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                    ),
+                    self._get_problem_concept_counts(client, user),
+                )
+        return _build_concept_mastery_summaries(resolved_concepts, cm_rows, mapped_counts)
 
     async def list_concept_mastery_history(
         self, user: AuthenticatedUser, concept_id: UUID, *, limit: int = 50
@@ -2699,93 +2754,151 @@ class SupabaseStore:
             )
 
     async def export_user_learning_history(self, user: AuthenticatedUser) -> AccountExportResponse:
-        profile = await self.get_or_create_profile(user)
-        mistakes = await self.list_detected_mistakes(user)
-        concept_mastery = await self.list_concept_masteries(user)
-        recommendations = await self.list_recommendations(user)
-        sync_states = await self.list_sync_states(user)
+        sem = asyncio.Semaphore(6)
+
+        async def _bounded(coro: Any) -> Any:
+            async with sem:
+                return await coro
 
         async with self._client() as client:
-            submission_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="submissions",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="submitted_at.desc",
-            )
-            practice_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="practice_events",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.desc",
-            )
-            session_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="mentor_sessions",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="updated_at.desc,id.desc",
-            )
-            readiness_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="readiness_assessments",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.desc",
-            )
-            prob_status_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="user_problem_status",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-            )
-            analysis_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="submission_analyses",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.desc",
-            )
-            history_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="concept_mastery_history",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="recorded_at.desc",
-            )
-            outcome_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="recommendation_outcomes",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="recorded_at.desc",
-            )
-            mentor_msg_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="mentor_messages",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.asc",
-            )
-            feedback_rows = await self._fetch_all_user_rows(
-                client,
-                user=user,
-                table="feedback_labels",
-                select="*",
-                params={"user_id": f"eq.{user.user_id}"},
-                order="created_at.desc",
+            (
+                profile,
+                mistakes,
+                export_concepts,
+                export_cm_rows,
+                export_mapped_counts,
+                recommendations,
+                sync_states,
+                submission_rows,
+                practice_rows,
+                session_rows,
+                readiness_rows,
+                prob_status_rows,
+                analysis_rows,
+                history_rows,
+                outcome_rows,
+                mentor_msg_rows,
+                feedback_rows,
+            ) = await asyncio.gather(
+                _bounded(self.get_or_create_profile(user)),
+                _bounded(self.list_detected_mistakes(user)),
+                _bounded(self.list_concepts(user)),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="concept_mastery",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                    )
+                ),
+                _bounded(self._get_problem_concept_counts(client, user)),
+                _bounded(self.list_recommendations(user)),
+                _bounded(self.list_sync_states(user)),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="submissions",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="submitted_at.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="practice_events",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="created_at.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="mentor_sessions",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="updated_at.desc,id.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="readiness_assessments",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="created_at.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="user_problem_status",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="submission_analyses",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="created_at.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="concept_mastery_history",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="recorded_at.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="recommendation_outcomes",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="recorded_at.desc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="mentor_messages",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="created_at.asc",
+                    )
+                ),
+                _bounded(
+                    self._fetch_all_user_rows(
+                        client,
+                        user=user,
+                        table="feedback_labels",
+                        select="*",
+                        params={"user_id": f"eq.{user.user_id}"},
+                        order="created_at.desc",
+                    )
+                ),
             )
 
+        concept_mastery = _build_concept_mastery_summaries(
+            export_concepts, export_cm_rows, export_mapped_counts
+        )
         return AccountExportResponse(
             exported_at=datetime.now(UTC),
             user_id=user.user_id,
@@ -2880,6 +2993,45 @@ class SupabaseStore:
             auth_deleted=auth_deleted,
             limitations=limitations,
         )
+
+
+def _build_concept_mastery_summaries(
+    resolved_concepts: list[ConceptSummary],
+    cm_rows: list[dict[str, Any]],
+    mapped_counts: dict[str, int],
+) -> list[ConceptMasterySummary]:
+    cm_by_cid = {str(r["concept_id"]): r for r in cm_rows}
+    summaries: list[ConceptMasterySummary] = []
+    for concept in resolved_concepts:
+        cid_str = str(concept.id)
+        row = cm_by_cid.get(cid_str)
+        ev_summary = (row.get("evidence_summary") or {}) if row else {}
+        summaries.append(
+            ConceptMasterySummary(
+                concept_id=concept.id,
+                concept_key=concept.key,
+                concept_name=concept.name,
+                description=concept.description,
+                mastery_state=(
+                    MasteryState(row["mastery_state"])
+                    if row
+                    else MasteryState.INSUFFICIENT_EVIDENCE
+                ),
+                confidence=(
+                    float(row["confidence"]) if row and row.get("confidence") is not None else None
+                ),
+                evidence_count=int(row["evidence_count"]) if row else 0,
+                verified_evidence_count=int(row["verified_evidence_count"]) if row else 0,
+                unreflected_accepted_count=int(row["unreflected_accepted_count"]) if row else 0,
+                distinct_problem_count=int(row["distinct_problem_count"]) if row else 0,
+                last_assessed_at=row.get("last_assessed_at") if row else None,
+                rule_version=row["rule_version"] if row else "mastery-0.1.0",
+                evidence_summary=ev_summary,
+                mapped_problem_count=mapped_counts.get(cid_str, 0),
+                active_mistake_count=int(ev_summary.get("active_mistake_count", 0)),
+            )
+        )
+    return summaries
 
 
 def _row_to_knowledge_chunk(row: dict[str, Any]) -> KnowledgeChunkResponse:

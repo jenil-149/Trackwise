@@ -31,6 +31,7 @@ export function LandingHeader() {
       <div className="mx-auto flex h-16 max-w-[1120px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
         <Link
           href="/"
+          prefetch={false}
           aria-label="Trackwise home"
           className="flex shrink-0 items-center gap-2 text-[16px] font-[540] whitespace-nowrap text-[var(--ink)] transition hover:opacity-85 sm:gap-2.5 sm:text-[18px]"
         >

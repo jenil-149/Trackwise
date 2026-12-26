@@ -28,7 +28,10 @@ jobs:
       - name: Check frontend & backend health endpoints
         run: |
           curl -fsS --max-time 30 --retry 2 --retry-delay 3 "${E2E_BASE_URL}/api/health"
-          curl -fsS --max-time 60 --retry 2 --retry-delay 5 "${E2E_API_BASE_URL}/health"
+          echo ""
+          # Tolerate Render free-tier cold starts (15-60s+ after 15m idle); fails fast on non-retryable 4xx.
+          curl -fsS --max-time 30 --retry 12 --retry-delay 10 --retry-max-time 120 --retry-connrefused "${E2E_API_BASE_URL}/health"
+          echo ""
 
   smoke:
     name: Public Playwright Smoke Suite

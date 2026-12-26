@@ -15,7 +15,7 @@ const PROTECTED_PREFIXES = [
 
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
-  if (pathname === "/api/health") {
+  if (pathname === "/api/health" || pathname === "/api/extension/download") {
     return NextResponse.next({ request });
   }
 
@@ -29,6 +29,21 @@ export async function proxy(request: NextRequest) {
       setupUrl.pathname = "/login";
       setupUrl.searchParams.set("setup", "missing_env");
       return NextResponse.redirect(setupUrl);
+    }
+    return supabaseResponse;
+  }
+
+  if (!isProtected && pathname !== "/login") {
+    return supabaseResponse;
+  }
+
+  const hasAuthCookie = request.cookies.getAll().some((cookie) => cookie.name.startsWith("sb-"));
+  if (!hasAuthCookie) {
+    if (isProtected) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      loginUrl.searchParams.set("next", pathname);
+      return NextResponse.redirect(loginUrl);
     }
     return supabaseResponse;
   }
@@ -70,6 +85,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/health|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/health|api/extension/download|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

@@ -62,6 +62,7 @@ SELECT lives_ok(
                 'title', 'Phase 1 Curated Hash Lookup',
                 'content', 'Hash map complements resolve pair-sum lookup in expected linear time.',
                 'content_hash', repeat('c', 64),
+                'embedding', ('[' || '1,' || repeat('0,', 766) || '0]'),
                 'embedding_model', 'gemini-embedding-001',
                 'embedding_version', 'emb-v1',
                 'metadata', '{"concept_keys":["arrays_hashing"]}'::jsonb
@@ -74,7 +75,7 @@ SELECT lives_ok(
 
 INSERT INTO public.knowledge_chunks (
     id, user_id, source_type, source_id, category, title, content, content_hash,
-    embedding_model, embedding_version, is_verified
+    embedding, embedding_model, embedding_version, is_verified
 )
 VALUES (
     '70000000-0000-0000-0000-000000000001'::uuid,
@@ -85,6 +86,7 @@ VALUES (
     'User A Private Finding',
     'User A private off-by-one finding for isolation verification.',
     repeat('d', 64),
+    ('[' || '1,' || repeat('0,', 766) || '0]')::vector(768),
     'gemini-embedding-001',
     'emb-v1',
     TRUE

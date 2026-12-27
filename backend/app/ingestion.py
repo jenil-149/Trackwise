@@ -60,10 +60,28 @@ def normalize_language(raw_language: str | None) -> tuple[str, bool]:
     return normalize_adapter_language(raw_language), False
 
 
+_FORBIDDEN_METADATA_KEYS = frozenset({"code", "source_code", "raw_code", "submission_code"})
+
+
+def _strip_forbidden_keys(value: Any, *, depth: int = 0) -> Any:
+    if depth >= 8:
+        return None
+    if isinstance(value, dict):
+        return {
+            k: _strip_forbidden_keys(v, depth=depth + 1)
+            for k, v in value.items()
+            if str(k).lower() not in _FORBIDDEN_METADATA_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_forbidden_keys(item, depth=depth + 1) for item in value]
+    return value
+
+
 def _sanitize_metadata(raw_metadata: dict[str, Any], missing_fields: list[str]) -> dict[str, Any]:
-    # Defense-in-depth for Option C: strip any accidental raw-code keys from metadata.
-    forbidden_keys = {"code", "source_code", "raw_code", "submission_code"}
-    clean = {k: v for k, v in raw_metadata.items() if k.lower() not in forbidden_keys}
+    # Defense-in-depth for Option C: strip any accidental raw-code keys recursively.
+    clean = _strip_forbidden_keys(raw_metadata)
+    if not isinstance(clean, dict):
+        clean = {}
     if missing_fields:
         clean["missing_fields"] = sorted(set(missing_fields))
     return clean
@@ -399,7 +417,13 @@ async def fetch_leetcode_public_submissions(
             detail=f"LeetCode public GraphQL returned status {resp.status_code}.",
         )
 
-    body = resp.json()
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected non-JSON response from LeetCode public GraphQL API.",
+        ) from exc
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, dict):
         raise HTTPException(
@@ -491,20 +515,6 @@ async def run_provider_sync(
         last_error=None,
         last_synced_at=existing_state.get("last_synced_at") if existing_state else None,
     )
-
-    if payload.simulate_failure:
-        await store.upsert_sync_state(
-            user,
-            provider=normalized_provider,
-            cursor=resume_cursor,
-            status_value="failed",
-            last_error="Simulated sync interruption; resume from preserved cursor.",
-            last_synced_at=existing_state.get("last_synced_at") if existing_state else None,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Sync interrupted; cursor preserved for safe retry.",
-        )
 
     sync_items = list(payload.items)
     fetched_handle = payload.username.strip() if payload.username else None

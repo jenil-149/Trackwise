@@ -13,8 +13,9 @@ from fastapi import HTTPException
 from app.auth import AuthenticatedUser
 from app.config import Settings
 from app.schemas import JsonImportItem, JsonImportRequest
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import USER_A_ID
+from tests.fakes import InMemoryStore
 
 
 def _settings() -> Settings:

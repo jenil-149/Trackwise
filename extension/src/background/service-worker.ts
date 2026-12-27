@@ -634,6 +634,14 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     }
 
     if (message.type === "TRACKWISE_SW_SUBMISSION_DETECTED") {
+      if (
+        !sender.tab?.id ||
+        sender.frameId !== 0 ||
+        !isLeetCodeUrl(sender.url ?? sender.tab.url)
+      ) {
+        sendResponse({ ok: false, error: "Rejected submission event from untrusted sender." });
+        return false;
+      }
       const submission = message.submission as DetectedSubmissionEvent | undefined;
       if (!submission?.externalSubmissionId || !submission?.problemSlug) {
         sendResponse({ ok: false, error: "Invalid submission event." });

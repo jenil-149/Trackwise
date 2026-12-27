@@ -3,7 +3,8 @@ name: Production Authenticated E2E
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 4 * * *"
+    # Runs every 3 days: verifies auth E2E and keeps Supabase Free from 7-day inactivity pause.
+    - cron: "0 4 */3 * *"
 
 permissions:
   contents: read

@@ -57,7 +57,7 @@ const MOCK_ANALYSIS: SubmissionAnalysis = {
   feedback: [],
 };
 
-describe("Sprint 3 Frontend UI", () => {
+describe("AppShell & Workout UI", () => {
   it("renders AppShell grouped sidebar, active state, and mobile menu", () => {
     render(
       <AppShell>

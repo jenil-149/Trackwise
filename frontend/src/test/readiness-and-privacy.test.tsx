@@ -77,7 +77,7 @@ function makeOverview(
   };
 }
 
-describe("Sprint 6 Frontend Readiness, Pairing & Privacy", () => {
+describe("Readiness, Pairing & Privacy", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     pushMock.mockReset();

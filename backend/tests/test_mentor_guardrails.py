@@ -25,8 +25,8 @@ from app.mentor import (
 )
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import Difficulty, LlmStructuredFeedback
-from app.storage import InMemoryStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID
+from tests.fakes import InMemoryStore
 
 
 async def _seed_curated_chunk(store: InMemoryStore, *, content: str | None = None) -> str:

@@ -1,4 +1,4 @@
-"""Trackwise Sprint 5 AI Mentor package (policy, guardrails, Gemini provider, orchestration)."""
+"""AI Mentor policy, guardrails, Gemini provider, and orchestration."""
 
 from app.mentor.policy import (
     LEVEL_SPECS,

@@ -152,3 +152,16 @@ public:
     ok_res = get_language_adapter("cpp").analyse(valid_while)
     assert "loop_progress_missing" not in {f.pattern_code for f in ok_res.findings}
     assert "missing_return_statement" not in {f.pattern_code for f in ok_res.findings}
+
+
+def test_deeply_nested_cpp_does_not_raise_recursion_error() -> None:
+    nested_if = b"int f() { " + b"if (1) " * 1100 + b"return 1; }"
+    assert len(nested_if) < 65_536
+    res = get_language_adapter("cpp").analyse(nested_if)
+    assert res.line_count >= 1
+    assert res.features.max_branch_depth >= 1000
+
+    nested_blocks = b"int g() { " + b"{ " * 2000 + b"return 0;" + b" }" * 2000 + b" }"
+    assert len(nested_blocks) < 65_536
+    res2 = get_language_adapter("cpp").analyse(nested_blocks)
+    assert res2.line_count >= 1

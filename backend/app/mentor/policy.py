@@ -26,7 +26,9 @@ MAX_NOTE_CHARS = 400
 _CPP_LANGUAGE = tree_sitter.Language(tree_sitter_cpp.language())
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_UNTRUSTED_TAG_RE = re.compile(r"(?i)</?\s*UNTRUSTED_[A-Z0-9_]*")
+_UNTRUSTED_TAG_RE = re.compile(
+    r"(?i)</?\s*(?:UNTRUSTED_[A-Z0-9_]*|PROBLEM_CONTEXT|FEW_SHOT_DEMONSTRATIONS)\b"
+)
 _FENCED_CODE_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n(.*?)```", re.DOTALL)
 
 # Multi-language implementation patterns caught even outside C++ Tree-sitter AST

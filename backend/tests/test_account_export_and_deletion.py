@@ -1,11 +1,10 @@
-"""Tests for FR-004 account deletion, FR-005 history export, pairing codes, and CORS."""
+"""Tests for FR-004 account deletion, extension pairing codes, and CORS."""
 
 from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
@@ -14,80 +13,9 @@ from app.auth import AuthenticatedUser
 from app.config import Settings
 from app.main import create_app
 from app.schemas import ReadinessSourceTrigger
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
-
-
-def test_export_includes_mentor_messages_readiness_and_isolates_users(
-    client: TestClient, store: InMemoryStore
-) -> None:
-    import asyncio
-
-    token_a = make_token(USER_A_ID)
-    token_b = make_token(USER_B_ID)
-    user_a = AuthenticatedUser(user_id=USER_A_ID, access_token=token_a)
-    user_b = AuthenticatedUser(user_id=USER_B_ID, access_token=token_b)
-
-    async def _seed() -> None:
-        sess_a = await store.get_or_create_mentor_session(user_a, problem_id=TWO_SUM_ID)
-        await store.append_mentor_turn(
-            user_a,
-            session_id=sess_a.id,
-            expected_hint_level=1,
-            advance_level=True,
-            question_preview="How do I avoid O(n^2)?",
-            response_payload={
-                "summary": "Consider complement lookup",
-                "hint": "Track seen values.",
-            },
-            cited_chunk_ids=[],
-            idempotency_key=uuid4(),
-            model_version="deterministic-fallback",
-            prompt_version="mentor-v1",
-            latency_ms=12,
-        )
-        sess_b = await store.get_or_create_mentor_session(user_b, problem_id=TWO_SUM_ID)
-        await store.append_mentor_turn(
-            user_b,
-            session_id=sess_b.id,
-            expected_hint_level=1,
-            advance_level=True,
-            question_preview="User B private question",
-            response_payload={"summary": "User B private hint"},
-            cited_chunk_ids=[],
-            idempotency_key=uuid4(),
-            model_version="deterministic-fallback",
-            prompt_version="mentor-v1",
-            latency_ms=10,
-        )
-        await store.create_readiness_assessment(
-            user_a,
-            problem_id=TWO_SUM_ID,
-            submission_id=None,
-            assessment_scope="problem_explanation",
-            source_trigger=ReadinessSourceTrigger.WEB_EXPLANATION,
-            rubric_version="readiness-0.1.0",
-            dimension_scores={"approach_selection": {"status": "developing", "score": 3}},
-            explanation_summary={"approach_summary": "Hash map complement"},
-            strengths=["Clear pattern"],
-            gaps=[],
-            recommended_actions=[],
-            disclaimer="Rubric only",
-        )
-
-    asyncio.run(_seed())
-
-    res = client.get("/api/v1/me/export", headers={"Authorization": f"Bearer {token_a}"})
-    assert res.status_code == 200
-    assert 'attachment; filename="trackwise-learning-history.json"' in res.headers.get(
-        "content-disposition", ""
-    )
-    doc = res.json()
-    assert doc["user_id"] == str(USER_A_ID)
-    assert len(doc["mentor_sessions"]) == 1
-    assert len(doc["mentor_messages"]) == 2
-    assert len(doc["readiness_assessments"]) == 1
-    assert "User B private" not in res.text
+from tests.fakes import InMemoryStore
 
 
 def test_account_deletion_modes_confirmation_guard_and_partial_failure(
@@ -171,9 +99,9 @@ def test_account_deletion_modes_confirmation_guard_and_partial_failure(
     assert len(ok_body["limitations"]) >= 2
 
     # User B records are untouched
-    res_b = client.get("/api/v1/me/export", headers={"Authorization": f"Bearer {token_b}"})
+    res_b = client.get("/api/v1/readiness", headers={"Authorization": f"Bearer {token_b}"})
     assert res_b.status_code == 200
-    assert len(res_b.json()["readiness_assessments"]) == 1
+    assert len(res_b.json()["recent_assessments"]) == 1
 
 
 def test_supabase_full_account_deletion_requires_service_role_key() -> None:
@@ -193,6 +121,10 @@ def test_supabase_full_account_deletion_requires_service_role_key() -> None:
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(sb_store.delete_user_account_data(user_a, mode="full_account"))
     assert exc_info.value.status_code == 503
+
+    with pytest.raises(HTTPException) as learning_exc:
+        asyncio.run(sb_store.delete_user_account_data(user_a, mode="learning_data_only"))
+    assert learning_exc.value.status_code == 503
 
 
 def test_extension_pairing_is_single_use_and_cors_regex_disabled_by_default(

@@ -38,8 +38,9 @@ from app.schemas import (
     SubmissionAnalysisResponse,
     SubmissionOutcome,
 )
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import TEST_JWT_SECRET, TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
+from tests.fakes import InMemoryStore
 
 _UNIT_768 = [1.0 / math.sqrt(768)] * 768
 

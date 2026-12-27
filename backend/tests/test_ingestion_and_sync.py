@@ -94,33 +94,97 @@ def test_sync_failure_preserves_cursor_and_rejects_cookie_sync(client: TestClien
     )
     assert cookie_resp.status_code == 400
 
-    # Interrupted sync returns 503 and preserves cursor
-    fail_resp = client.post(
+    # simulate_failure must not exist in production sync schema (extra="forbid" -> 422)
+    sim_resp = client.post(
         "/api/v1/sync/leetcode_public",
         headers={"Authorization": f"Bearer {token}"},
         json={"cursor": "page-2", "simulate_failure": True, "items": []},
     )
-    assert fail_resp.status_code == 503
+    assert sim_resp.status_code == 422
+
+    # Real provider interruption via mocked transport returns 503 and preserves cursor
+    import asyncio
+
+    import httpx
+    import pytest
+    from fastapi import HTTPException
+
+    from app.auth import AuthenticatedUser
+    from app.ingestion import run_provider_sync
+    from app.schemas import SyncRequest
+    from tests.fakes import InMemoryStore
+
+    local_store = InMemoryStore()
+    user = AuthenticatedUser(user_id=USER_A_ID, access_token=token)
+    with pytest.raises(HTTPException) as fail_exc:
+        asyncio.run(
+            run_provider_sync(
+                local_store,
+                user,
+                provider="leetcode_public",
+                payload=SyncRequest(username="octocat", cursor="page-2"),
+                graphql_transport=httpx.MockTransport(lambda _req: httpx.Response(429)),
+            )
+        )
+    assert fail_exc.value.status_code == 503
 
     # Retry resumes from saved cursor cleanly
-    retry_resp = client.post(
-        "/api/v1/sync/leetcode_public",
+    retry_resp = asyncio.run(
+        run_provider_sync(
+            local_store,
+            user,
+            provider="leetcode_public",
+            payload=SyncRequest(
+                items=[
+                    {
+                        "problem_slug": "two-sum",
+                        "external_submission_id": "pub-101",
+                        "language": "cpp",
+                        "outcome": "Accepted",
+                        "submitted_at": "2026-12-11T08:00:00Z",
+                    }
+                ]
+            ),
+        )
+    )
+    assert retry_resp.cursor == "page-2"
+    assert retry_resp.imported_count == 1
+
+    # Non-JSON HTTP 200 GraphQL response returns 502 instead of crashing with JSONDecodeError
+    with pytest.raises(HTTPException) as bad_json_exc:
+        asyncio.run(
+            run_provider_sync(
+                local_store,
+                user,
+                provider="leetcode_public",
+                payload=SyncRequest(username="octocat"),
+                graphql_transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(200, text="<html>challenge</html>")
+                ),
+            )
+        )
+    assert bad_json_exc.value.status_code == 502
+
+    # Nested forbidden raw-code keys are stripped recursively from submission metadata
+    nested_resp = client.post(
+        "/api/v1/submissions",
         headers={"Authorization": f"Bearer {token}"},
         json={
-            "items": [
-                {
-                    "problem_slug": "two-sum",
-                    "external_submission_id": "pub-101",
-                    "language": "cpp",
-                    "outcome": "Accepted",
-                    "submitted_at": "2026-12-11T08:00:00Z",
-                }
-            ]
+            "problem_id": str(TWO_SUM_ID),
+            "language": "cpp",
+            "outcome": "Accepted",
+            "metadata": {
+                "safe": "ok",
+                "nested": {"source_code": "secret", "note": "keep"},
+                "items": [{"code": "drop", "label": "a"}],
+            },
         },
     )
-    assert retry_resp.status_code == 200
-    assert retry_resp.json()["cursor"] == "page-2"
-    assert retry_resp.json()["imported_count"] == 1
+    assert nested_resp.status_code == 201
+    meta = nested_resp.json()["metadata"]
+    assert meta["safe"] == "ok"
+    assert meta["nested"] == {"note": "keep"}
+    assert meta["items"] == [{"label": "a"}]
 
 
 async def test_leetcode_graphql_public_sync_idempotency_and_errors(store) -> None:

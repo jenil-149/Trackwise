@@ -25,8 +25,8 @@ from app.mentor import (
     MentorProviderResult,
 )
 from app.schemas import LlmStructuredFeedback
-from app.storage import InMemoryStore
 from tests.conftest import TEST_JWT_SECRET, TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
+from tests.fakes import InMemoryStore
 
 
 class _ApiScriptedMentorProvider:
@@ -920,3 +920,29 @@ async def test_mentor_chat_persistence_crud_isolation_and_export() -> None:
     )
     assert hint_list.status_code == 200
     assert hint_list.json()["total"] == 1
+
+
+def test_mentor_hint_rejects_cross_user_submission_before_session_mutation(
+    store: InMemoryStore,
+) -> None:
+    client = _make_test_client(store, mentor_provider=_ApiScriptedMentorProvider([_ok_hint()]))
+    headers_a = {"Authorization": f"Bearer {make_token(USER_A_ID)}"}
+    headers_b = {"Authorization": f"Bearer {make_token(USER_B_ID)}"}
+
+    sub_b = client.post(
+        "/api/v1/submissions",
+        headers=headers_b,
+        json={"problem_id": str(TWO_SUM_ID), "language": "cpp", "outcome": "Wrong Answer"},
+    ).json()
+
+    resp = client.post(
+        "/api/v1/mentor/hint",
+        headers=headers_a,
+        json={
+            "problem_id": str(TWO_SUM_ID),
+            "submission_id": sub_b["id"],
+            "question": "Help me",
+        },
+    )
+    assert resp.status_code == 404
+    assert not any(s.user_id == USER_A_ID for s in store.mentor_sessions.values())

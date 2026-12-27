@@ -58,9 +58,22 @@ def verify_supabase_jwt(token: str, settings: Settings) -> AuthenticatedUser:
         ) from exc
 
     alg = header.get("alg", "")
+    expected_issuer = (
+        f"{settings.supabase_url.rstrip('/')}/auth/v1"
+        if is_configured(settings.supabase_url)
+        else None
+    )
+    decode_options = {"require": ["exp", "sub"]}
     try:
         if alg == "HS256":
             if not is_configured(settings.supabase_jwt_secret):
+                if expected_issuer is not None:
+                    # JWKS-only deployment: reject forged HS256 headers with 401 instead of 500.
+                    _log_auth_failure("unsupported_alg", alg)
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Unsupported token signing algorithm.",
+                    )
                 _log_auth_failure("config_missing", alg)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -71,6 +84,8 @@ def verify_supabase_jwt(token: str, settings: Settings) -> AuthenticatedUser:
                 settings.supabase_jwt_secret,
                 algorithms=["HS256"],
                 audience="authenticated",
+                issuer=expected_issuer,
+                options=decode_options,
             )
         elif alg in {"RS256", "ES256"}:
             if not is_configured(settings.supabase_url):
@@ -86,6 +101,8 @@ def verify_supabase_jwt(token: str, settings: Settings) -> AuthenticatedUser:
                 signing_key.key,
                 algorithms=[alg],
                 audience="authenticated",
+                issuer=expected_issuer,
+                options=decode_options,
             )
         else:
             _log_auth_failure("unsupported_alg", str(alg) if isinstance(alg, str) else None)

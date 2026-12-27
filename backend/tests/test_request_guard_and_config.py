@@ -10,8 +10,9 @@ from fastapi.testclient import TestClient
 from app.auth import verify_supabase_jwt
 from app.config import _DEFAULT_ENV_FILES, Settings
 from app.main import create_app, get_store
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import TEST_JWT_SECRET, TWO_SUM_ID, USER_A_ID, make_token
+from tests.fakes import InMemoryStore
 
 
 def _make_small_limit_app(max_bytes: int = 256):

@@ -7,8 +7,8 @@ import httpx
 from app.auth import AuthenticatedUser
 from app.learning.backfill import enrich_problems_with_curated_tags, map_topic_tags_to_concepts
 from app.schemas import Difficulty, JsonImportItem, JsonImportRequest
-from app.storage import InMemoryStore
 from tests.conftest import USER_A_ID
+from tests.fakes import InMemoryStore
 
 
 async def test_curated_topic_mapping_ignores_noisy_unmapped_tags() -> None:

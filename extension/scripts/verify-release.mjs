@@ -56,7 +56,7 @@ if (!fs.existsSync(path.join(distDir, manifest.side_panel?.default_path ?? "")))
   throw new Error("Missing MV3 side_panel HTML in dist/");
 }
 
-// 3. Web Store policy checks
+// 3. Policy & web-app archive checks
 if (isWebstore) {
   if ("key" in manifest) {
     throw new Error("Web Store manifest must not include public RSA 'key'.");
@@ -66,6 +66,11 @@ if (isWebstore) {
   );
   if (localhostPerms.length > 0) {
     throw new Error(`Web Store manifest must not include localhost host_permissions: ${localhostPerms.join(", ")}`);
+  }
+} else {
+  const webDownloadZip = path.join(repoDir, "frontend/public/downloads", `trackwise-extension-v${version}.zip`);
+  if (!fs.existsSync(webDownloadZip)) {
+    throw new Error(`Missing web download archive: ${path.relative(repoDir, webDownloadZip)}`);
   }
 }
 

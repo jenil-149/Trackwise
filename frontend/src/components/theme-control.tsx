@@ -1,57 +1,51 @@
 "use client";
 
 import { Desktop, Moon, Sun } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 type ThemePref = "system" | "light" | "dark";
 
+const THEME_EVENT = "trackwise:theme-change";
+
+function subscribeTheme(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(THEME_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(THEME_EVENT, cb);
+  };
+}
+
+function readThemePref(): ThemePref {
+  try {
+    const stored = window.localStorage?.getItem("color-scheme");
+    return stored === "light" || stored === "dark" ? stored : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function subscribeSystemScheme(cb: () => void) {
+  const media =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)")
+      : null;
+  media?.addEventListener("change", cb);
+  return () => media?.removeEventListener("change", cb);
+}
+
+function readSystemScheme(): "light" | "dark" {
+  return typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
 export function ThemeControl() {
-  const [pref, setPref] = useState<ThemePref>("system");
-  const [systemScheme, setSystemScheme] = useState<"light" | "dark">("light");
-
-  useEffect(() => {
-    const media =
-      typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-color-scheme: dark)")
-        : null;
-    if (media) {
-      setSystemScheme(media.matches ? "dark" : "light");
-    }
-
-    try {
-      const stored = window.localStorage?.getItem("color-scheme");
-      if (stored === "light" || stored === "dark") {
-        setPref(stored);
-      }
-    } catch {
-      // Storage may be unavailable in restricted contexts or SSR/test environments.
-    }
-
-    const onMediaChange = (event: MediaQueryListEvent) => {
-      setSystemScheme(event.matches ? "dark" : "light");
-    };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === "color-scheme") {
-        const val = event.newValue;
-        const next: ThemePref = val === "light" || val === "dark" ? val : "system";
-        setPref(next);
-        const meta = document.querySelector('meta[name="color-scheme"]');
-        if (meta) {
-          meta.setAttribute("content", next === "system" ? "light dark" : next);
-        }
-      }
-    };
-
-    media?.addEventListener("change", onMediaChange);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      media?.removeEventListener("change", onMediaChange);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  const pref = useSyncExternalStore(subscribeTheme, readThemePref, () => "system");
+  const systemScheme = useSyncExternalStore(subscribeSystemScheme, readSystemScheme, () => "light");
 
   function applyTheme(next: ThemePref) {
-    setPref(next);
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) {
       meta.setAttribute("content", next === "system" ? "light dark" : next);
@@ -62,6 +56,7 @@ export function ThemeControl() {
       } else {
         window.localStorage?.setItem("color-scheme", next);
       }
+      window.dispatchEvent(new Event(THEME_EVENT));
     } catch {
       // Ignore storage errors in restricted browsing modes.
     }

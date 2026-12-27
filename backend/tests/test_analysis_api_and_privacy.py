@@ -15,8 +15,9 @@ from app.auth import AuthenticatedUser
 from app.config import Settings, get_settings
 from app.main import create_app, get_store
 from app.schemas import SubmissionOutcome, SubmissionResponse
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import TEST_JWT_SECRET, TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
+from tests.fakes import InMemoryStore
 
 
 def _create_submission(client: TestClient, token: str, *, ext_id: str) -> str:

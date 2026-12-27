@@ -35,13 +35,15 @@ export function CatalogueWorkspace({
 }) {
   const router = useRouter();
   const [searchInput, setSearchInput] = useState(state.q);
+  const [prevQuery, setPrevQuery] = useState(state.q);
   const [sortCol, setSortCol] = useState<SortColumn>("title");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const isFirstRender = useRef(true);
 
-  useEffect(() => {
+  if (state.q !== prevQuery) {
+    setPrevQuery(state.q);
     setSearchInput(state.q);
-  }, [state.q]);
+  }
 
   useEffect(() => {
     if (isFirstRender.current) {

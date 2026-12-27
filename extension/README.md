@@ -34,7 +34,12 @@ In-editor Chrome Side-Panel companion for progressive Level `1–5` hints (with 
    ALLOWED_ORIGINS=http://localhost:3000,chrome-extension://nddkdoadlpbjclmnamkbfbdnebeodmmd
    ```
 6. Optional Chrome Web Store build (`--mode webstore`, which strips `"key"` and `http://localhost:8000/*`): run `npm run package:webstore && npm run verify:webstore`.
-7. Release checks: `extension/package.json` is the single version source of truth. Run `npm run verify:release` before tagging `extension-vX.Y.Z` (triggers `.github/workflows/extension-release.yml` to attach both unpacked and Web Store ZIPs to the GitHub Release). Rollback by downloading a prior `extension-v*` release archive and reloading it in `chrome://extensions`.
+7. **Sync web app download:** Users download directly from `/settings` (`/api/extension/download`). After rebuilding, copy the archive into `frontend/public/downloads/` and verify:
+   ```bash
+   cp release/trackwise-extension-v0.1.0.zip ../frontend/public/downloads/trackwise-extension-v0.1.0.zip
+   npm run verify:release
+   ```
+   `extension/package.json` is the single version source of truth (`verify-release.mjs` checks alignment across `manifest.template.json`, `frontend/src/app/api/extension/download/route.ts`, `frontend/src/components/extension-connect-panel.tsx`, and the `frontend/public/downloads/` archive).
 
 ---
 

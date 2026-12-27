@@ -2,7 +2,6 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
-import type { Database } from "@/types/database";
 
 export async function createClient() {
   const config = getSupabasePublicConfig();
@@ -12,7 +11,7 @@ export async function createClient() {
     );
   }
   const cookieStore = await cookies();
-  return createServerClient<Database>(config.url, config.publishableKey, {
+  return createServerClient(config.url, config.publishableKey, {
     cookies: {
       getAll() {
         return cookieStore.getAll();

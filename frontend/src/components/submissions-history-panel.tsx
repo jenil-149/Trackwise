@@ -135,9 +135,10 @@ export function SubmissionsHistoryPanel({
     }
   }
 
+  const [nowMs] = useState(() => Date.now());
+
   const filteredSubmissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const nowMs = Date.now();
     const windowMs =
       dateFilter === "7d" ? 7 * 86_400_000 : dateFilter === "30d" ? 30 * 86_400_000 : 0;
 
@@ -164,6 +165,7 @@ export function SubmissionsHistoryPanel({
     languageFilter,
     analysisFilter,
     dateFilter,
+    nowMs,
   ]);
 
   const hasFilters = Boolean(

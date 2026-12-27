@@ -221,6 +221,7 @@ export function RagChatWorkspace({
   const abortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const nextMsgSeqRef = useRef(0);
 
   const [conversations, setConversations] = useState<StoredConversation[]>(() => [
     createEmptyConversation(),
@@ -288,8 +289,50 @@ export function RagChatWorkspace({
   );
 
   useEffect(() => {
-    void fetchSessions(0, false);
-  }, [fetchSessions]);
+    let active = true;
+    apiFetch<MentorSessionListResponse>(
+      `/api/v1/mentor/sessions?session_type=chat&limit=${PAGE_SIZE}&offset=0`,
+      accessToken,
+    )
+      .then((data) => {
+        if (!active) return;
+        setTotalSessions(data.total);
+        const mapped: StoredConversation[] = data.items.map((s) => ({
+          id: s.id,
+          title: s.title?.trim() || "New conversation",
+          updatedAt: s.updated_at,
+          messages: threadCacheRef.current.get(s.id) ?? [],
+          persisted: true,
+          loaded: threadCacheRef.current.has(s.id),
+        }));
+        let fallbackActiveId: string | null = null;
+        setConversations((prev) => {
+          const mappedIds = new Set(mapped.map((c) => c.id));
+          const preserved = prev.filter(
+            (c) => !mappedIds.has(c.id) && (!c.persisted || c.messages.length > 0),
+          );
+          const merged = [...preserved, ...mapped];
+          if (merged.length === 0) {
+            const fresh = createEmptyConversation();
+            fallbackActiveId = fresh.id;
+            return [fresh];
+          }
+          return merged;
+        });
+        if (fallbackActiveId) {
+          setActiveId(fallbackActiveId);
+        }
+      })
+      .catch(() => {
+        // Keep current sidebar cleanly on transient network issues.
+      })
+      .finally(() => {
+        if (active) setLoadingSessions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken]);
 
   const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0];
   const messages = activeConv?.messages ?? [];
@@ -463,7 +506,8 @@ export function RagChatWorkspace({
     setLastFailedQuestion(null);
     setLoading(true);
 
-    const tempUserId = `user-${Date.now()}`;
+    nextMsgSeqRef.current += 1;
+    const tempUserId = `user-${nextMsgSeqRef.current}`;
     const targetConv = activeConv;
     if (!isRetry) {
       const userMsg: RagChatMessage = {
@@ -489,8 +533,9 @@ export function RagChatWorkspace({
         }),
         signal: controller.signal,
       });
+      nextMsgSeqRef.current += 1;
       const mentorMsg: RagChatMessage = {
-        id: `mentor-${Date.now()}`,
+        id: `mentor-${nextMsgSeqRef.current}`,
         role: "mentor",
         text: data.answer,
         keyPoints: data.key_points,

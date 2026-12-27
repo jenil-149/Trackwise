@@ -334,27 +334,30 @@ export function ReadinessWorkspace({
 
   useEffect(() => {
     if (!draftKey || typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(draftKey);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Partial<{
-        approachSummary: string;
-        correctnessInvariant: string;
-        timeComplexity: string;
-        spaceComplexity: string;
-        edgeCasesInput: string;
-        communicationNotes: string;
-      }>;
-      if (saved.approachSummary !== undefined) setApproachSummary(saved.approachSummary);
-      if (saved.correctnessInvariant !== undefined) setCorrectnessInvariant(saved.correctnessInvariant);
-      if (saved.timeComplexity !== undefined) setTimeComplexity(saved.timeComplexity);
-      if (saved.spaceComplexity !== undefined) setSpaceComplexity(saved.spaceComplexity);
-      if (saved.edgeCasesInput !== undefined) setEdgeCasesInput(saved.edgeCasesInput);
-      if (saved.communicationNotes !== undefined) setCommunicationNotes(saved.communicationNotes);
-      setDraftStatus("Loaded saved explanation draft.");
-    } catch {
-      // Ignore malformed draft
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(draftKey);
+        if (!raw) return;
+        const saved = JSON.parse(raw) as Partial<{
+          approachSummary: string;
+          correctnessInvariant: string;
+          timeComplexity: string;
+          spaceComplexity: string;
+          edgeCasesInput: string;
+          communicationNotes: string;
+        }>;
+        if (saved.approachSummary !== undefined) setApproachSummary(saved.approachSummary);
+        if (saved.correctnessInvariant !== undefined) setCorrectnessInvariant(saved.correctnessInvariant);
+        if (saved.timeComplexity !== undefined) setTimeComplexity(saved.timeComplexity);
+        if (saved.spaceComplexity !== undefined) setSpaceComplexity(saved.spaceComplexity);
+        if (saved.edgeCasesInput !== undefined) setEdgeCasesInput(saved.edgeCasesInput);
+        if (saved.communicationNotes !== undefined) setCommunicationNotes(saved.communicationNotes);
+        setDraftStatus("Loaded saved explanation draft.");
+      } catch {
+        // Ignore malformed draft
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [draftKey]);
 
   function handleSaveDraft() {

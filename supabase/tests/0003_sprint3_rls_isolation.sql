@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(24);
+SELECT plan(29);
 
 -- 1. Verify RLS is enabled on all Sprint 3 public tables
 SELECT ok(
@@ -151,7 +151,46 @@ SELECT throws_ok(
     'practice_events insert fails RLS when submission_id belongs to a different problem_id'
 );
 
--- llm_feedback enforces composite FK against (analysis_id, user_id, code_sha256) and consent_confirmed = TRUE
+-- Authenticated users cannot insert/delete server-owned llm_feedback or invoke service_role RPCs directly (0014 lockdown)
+SELECT throws_ok(
+    $$
+    INSERT INTO public.llm_feedback (
+        user_id, submission_id, analysis_id, code_sha256,
+        llm_provider, llm_model_version, prompt_version, status, consent_confirmed
+    )
+    VALUES (
+        'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        '30000000-0000-0000-0000-000000000001'::uuid,
+        '30000000-0000-0000-0000-000000000011'::uuid,
+        repeat('a', 64),
+        'gemini',
+        'gemini-2.5-flash-lite',
+        'llm-v2',
+        'succeeded',
+        TRUE
+    )
+    $$,
+    '42501',
+    NULL,
+    'Authenticated user cannot insert llm_feedback directly after 0014 lockdown'
+);
+
+SELECT throws_ok(
+    $$
+    SELECT public.rpc_commit_mastery_recalculation(
+        'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid,
+        '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb
+    )
+    $$,
+    '42501',
+    NULL,
+    'Authenticated user cannot execute service_role-only rpc_commit_mastery_recalculation'
+);
+
+-- Service-role server writes enforce FK/consent invariants and commit atomic RPCs
+RESET ROLE;
+SET LOCAL ROLE service_role;
+
 SELECT throws_ok(
     $$
     INSERT INTO public.llm_feedback (
@@ -165,14 +204,14 @@ SELECT throws_ok(
         repeat('b', 64),
         'gemini',
         'gemini-2.5-flash-lite',
-        'llm-v1',
+        'llm-v2',
         'succeeded',
         TRUE
     )
     $$,
-    '42501',
+    '23503',
     NULL,
-    'llm_feedback insert is blocked when code_sha256 mismatches referenced submission_analyses'
+    'llm_feedback composite FK blocks mismatched code_sha256 even under service_role'
 );
 
 SELECT lives_ok(
@@ -189,19 +228,20 @@ SELECT lives_ok(
         repeat('a', 64),
         'gemini',
         'gemini-2.5-flash-lite',
-        'llm-v1',
+        'llm-v2',
         'succeeded',
         '{"summary":"Consider edge cases"}'::jsonb,
         TRUE
     )
     $$,
-    'User A can insert llm_feedback matching analysis SHA-256 and explicit consent'
+    'service_role can insert llm_feedback matching analysis SHA-256 and explicit consent'
 );
 
--- Atomic RPCs: commit mastery recalculation, sync recommendations, transition defer, and analytics
+-- Atomic RPCs: commit mastery recalculation, sync recommendations, transition defer
 SELECT is(
     (
         SELECT (public.rpc_commit_mastery_recalculation(
+            'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid,
             jsonb_build_array(
                 jsonb_build_object(
                     'problem_id', p.id,
@@ -256,12 +296,13 @@ SELECT is(
         WHERE p.slug = 'two-sum'
     ),
     1,
-    'rpc_commit_mastery_recalculation atomically upserts ledger, status, mastery, and history'
+    'rpc_commit_mastery_recalculation atomically upserts ledger, status, mastery, and history under service_role'
 );
 
 SELECT is(
     (
         SELECT public.rpc_sync_recommendations(
+            'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid,
             ARRAY[]::uuid[],
             jsonb_build_array(
                 jsonb_build_object(
@@ -284,7 +325,7 @@ SELECT is(
         WHERE p.slug = 'group-anagrams'
     ),
     1,
-    'rpc_sync_recommendations inserts User A recommendation'
+    'rpc_sync_recommendations inserts User A recommendation under service_role'
 );
 
 SELECT is(
@@ -292,6 +333,7 @@ SELECT is(
         SELECT (r2.algorithm_due_at = '2026-12-10T10:00:00Z'::timestamptz AND r2.scheduled_for_date = '2026-12-14'::date AND r2.status = 'deferred')
         FROM public.recommendations r
         CROSS JOIN LATERAL public.rpc_transition_recommendation(
+            'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid,
             r.id,
             'defer',
             NULL,
@@ -308,6 +350,17 @@ SELECT is(
     'rpc_transition_recommendation(defer) updates scheduled_for_date while preserving algorithm_due_at'
 );
 
+SELECT set_config(
+    'trackwise.rec_a_id',
+    (SELECT id::text FROM public.recommendations WHERE dedup_key = 'rec-a-1' LIMIT 1),
+    true
+);
+
+-- Switch back to User A authenticated for SELECT & analytics checks
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
+
 SELECT is(
     (
         SELECT (public.rpc_get_analytics(30)->'problem_status_counts'->>'Solved')::integer
@@ -316,10 +369,14 @@ SELECT is(
     'rpc_get_analytics returns User A problem status counts accurately'
 );
 
-SELECT set_config(
-    'trackwise.rec_a_id',
-    (SELECT id::text FROM public.recommendations WHERE dedup_key = 'rec-a-1' LIMIT 1),
-    true
+SELECT throws_ok(
+    $$
+    DELETE FROM public.llm_feedback
+    WHERE id = '30000000-0000-0000-0000-000000000021'::uuid
+    $$,
+    '42501',
+    NULL,
+    'Authenticated user cannot delete own quota-counted llm_feedback directly'
 );
 
 -- 3. User B isolation checks against User A Sprint 3 data
@@ -375,17 +432,67 @@ SELECT throws_ok(
     'User B cannot link User A submission_id inside User B practice_events'
 );
 
+-- Switch to service_role to verify cross-user ownership checks inside RPCs
+RESET ROLE;
+SET LOCAL ROLE service_role;
+
+INSERT INTO public.practice_events (
+    id, user_id, problem_id, independence_status, confidence_score
+)
+SELECT
+    '30000000-0000-0000-0000-000000000099'::uuid,
+    'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+    id,
+    'independent',
+    5
+FROM public.problems
+WHERE slug = 'two-sum';
+
 SELECT throws_ok(
     $$
     SELECT public.rpc_transition_recommendation(
+        'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'::uuid,
         current_setting('trackwise.rec_a_id')::uuid,
         'start'
     )
     $$,
     'P0002',
     NULL,
-    'User B cannot see or transition User A recommendation via RPC'
+    'rpc_transition_recommendation enforces p_user_id ownership even under service_role'
 );
+
+SELECT throws_ok(
+    $$
+    SELECT public.rpc_transition_recommendation(
+        'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid,
+        current_setting('trackwise.rec_a_id')::uuid,
+        'complete',
+        NULL,
+        '30000000-0000-0000-0000-000000000099'::uuid
+    )
+    $$,
+    'P0002',
+    NULL,
+    'rpc_transition_recommendation rejects cross-user practice_event_id under service_role'
+);
+
+SELECT throws_ok(
+    $$
+    SELECT public.get_or_create_mentor_session(
+        'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'::uuid,
+        (SELECT id FROM public.problems WHERE slug = 'two-sum' LIMIT 1),
+        '30000000-0000-0000-0000-000000000001'::uuid,
+        FALSE
+    )
+    $$,
+    'P0002',
+    NULL,
+    'get_or_create_mentor_session rejects cross-user submission_id under service_role'
+);
+
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"sub":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","role":"authenticated"}';
 
 -- Verify rpc_get_analytics for User B does not include User A Solved problems
 SELECT is(
@@ -397,6 +504,7 @@ SELECT is(
 );
 
 -- 4. Anon role checks
+RESET ROLE;
 SET LOCAL ROLE anon;
 SET LOCAL request.jwt.claims = '{}';
 

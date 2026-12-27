@@ -602,6 +602,15 @@ class MentorService:
     ) -> MentorTurnResponse:
         started = time.monotonic()
 
+        if submission_id is not None:
+            # Verify ownership before creating/updating mentor_sessions via service_role.
+            submission = await self._store.get_submission(user, submission_id)
+            if submission.problem_id != problem_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Referenced submission_id does not belong to problem_id.",
+                )
+
         if session_id is not None and not start_new_session:
             session = await self._store.get_mentor_session(user, session_id)
             if session is None:
@@ -958,7 +967,7 @@ class MentorService:
 
         artifact: AnalysisArtifact | None = None
         if norm_lang == "cpp":
-            artifact = self._cpp_adapter.analyse(encoded)
+            artifact = await asyncio.to_thread(self._cpp_adapter.analyse, encoded)
 
         if attached_submission is None:
             now = utc_now()

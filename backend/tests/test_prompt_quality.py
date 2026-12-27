@@ -172,7 +172,7 @@ def test_prompt_versions_and_v2_schema_backward_compatibility() -> None:
     )
     assert "<FEW_SHOT_DEMONSTRATIONS>" in prompt_with_fs
     assert "<FEW_SHOT_DEMONSTRATIONS>" not in prompt_no_fs
-    assert "<UNTRUSTED_USER_CODE>" in prompt_with_fs
+    assert "<UNTRUSTED_USER_CODE_" in prompt_with_fs
 
     # Legacy v1 payload without new optional fields still validates cleanly
     legacy = LlmStructuredFeedback(

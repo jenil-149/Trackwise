@@ -93,9 +93,13 @@ def _is_size_call(node: tree_sitter.Node) -> bool:
 
 
 def _subtree_has_size_call(node: tree_sitter.Node) -> bool:
-    if _is_size_call(node):
-        return True
-    return any(_subtree_has_size_call(c) for c in node.children)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if _is_size_call(current):
+            return True
+        stack.extend(current.children)
+    return False
 
 
 def _subtree_has_cast_to_signed(node: tree_sitter.Node) -> bool:
@@ -178,9 +182,13 @@ def _has_fallback_return(body: tree_sitter.Node) -> bool:
 
 
 def _subtree_has_return(node: tree_sitter.Node) -> bool:
-    if node.type == "return_statement":
-        return True
-    return any(_subtree_has_return(c) for c in node.children)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "return_statement":
+            return True
+        stack.extend(current.children)
+    return False
 
 
 def _body_is_empty(body: tree_sitter.Node | None) -> bool:
@@ -315,15 +323,13 @@ def _inspect_for_condition(loop_node: tree_sitter.Node, signals: CppSignals) -> 
 
 def _walk_tree(root: tree_sitter.Node) -> CppSignals:
     signals = CppSignals()
+    # Explicit stack prevents RecursionError on deeply nested C++ under the 64 KiB cap.
+    stack: list[tuple[tree_sitter.Node, int, int, bool, CppFunctionSignal | None]] = [
+        (root, 0, 0, False, None)
+    ]
 
-    def visit(
-        node: tree_sitter.Node,
-        *,
-        loop_depth: int,
-        branch_depth: int,
-        in_loop_header: bool,
-        current_fn: CppFunctionSignal | None,
-    ) -> None:
+    while stack:
+        node, loop_depth, branch_depth, in_loop_header, current_fn = stack.pop()
         if (node.type == "ERROR" or node.is_missing) and len(signals.parse_errors) < 10:
             line = node.start_point.row + 1
             col = node.start_point.column + 1
@@ -343,11 +349,11 @@ def _walk_tree(root: tree_sitter.Node) -> CppSignals:
                     snippet_hint=hint,
                 )
             )
-            return
+            continue
 
         if node.type == "comment":
             signals.comment_lines += node.end_point.row - node.start_point.row + 1
-            return
+            continue
 
         fn_ctx = current_fn
         if node.type == "function_definition":
@@ -432,26 +438,30 @@ def _walk_tree(root: tree_sitter.Node) -> CppSignals:
                 if len(var_name) == 1 and var_name not in _IGNORED_SINGLE_CHAR_NAMES:
                     fn_ctx.non_loop_single_char_vars.append((node.start_point.row + 1, var_name))
 
-        for child in node.children:
-            child_in_loop_header = node.type in {"for_statement", "for_range_loop"} and (
-                child == node.child_by_field_name("initializer")
-                or child == node.child_by_field_name("declarator")
+        init_node = (
+            node.child_by_field_name("initializer")
+            if node.type in {"for_statement", "for_range_loop"}
+            else None
+        )
+        decl_node = (
+            node.child_by_field_name("declarator")
+            if node.type in {"for_statement", "for_range_loop"}
+            else None
+        )
+        for child in reversed(node.children):
+            child_in_loop_header = (init_node is not None and child == init_node) or (
+                decl_node is not None and child == decl_node
             )
-            visit(
-                child,
-                loop_depth=next_loop_depth,
-                branch_depth=next_branch_depth,
-                in_loop_header=in_loop_header or child_in_loop_header,
-                current_fn=fn_ctx,
+            stack.append(
+                (
+                    child,
+                    next_loop_depth,
+                    next_branch_depth,
+                    in_loop_header or child_in_loop_header,
+                    fn_ctx,
+                )
             )
 
-    visit(
-        root,
-        loop_depth=0,
-        branch_depth=0,
-        in_loop_header=False,
-        current_fn=None,
-    )
     return signals
 
 

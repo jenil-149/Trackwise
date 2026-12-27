@@ -65,7 +65,6 @@ from app.rate_limit import (
 from app.schemas import (
     AccountDeleteRequest,
     AccountDeleteResponse,
-    AccountExportResponse,
     AnalyseLlmRequest,
     AnalyseSubmissionRequest,
     AnalyticsResponse,
@@ -1709,9 +1708,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Mentor session not found.",
             )
 
-    # -----------------------------------------------------------------------
-    # Sprint 6 — Interview Readiness, Extension Pairing, Export & Account Deletion
-    # -----------------------------------------------------------------------
+    # Interview Readiness, Extension Pairing & Account Deletion
 
     @app.get(
         "/api/v1/readiness",
@@ -1851,20 +1848,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Pairing code is invalid, expired, or already used.",
             )
         return claimed
-
-    @app.get("/api/v1/me/export", response_model=AccountExportResponse, tags=["profile"])
-    async def export_my_history(
-        user: Annotated[AuthenticatedUser, Depends(get_current_user)],
-        store: Annotated[TrackwiseStore, Depends(get_store)],
-    ) -> JSONResponse:
-        privacy_limiter.check_and_record(user.user_id)
-        export_doc = await store.export_user_learning_history(user)
-        return JSONResponse(
-            content=export_doc.model_dump(mode="json"),
-            headers={
-                "Content-Disposition": 'attachment; filename="trackwise-learning-history.json"'
-            },
-        )
 
     @app.post(
         "/api/v1/me/delete-account",

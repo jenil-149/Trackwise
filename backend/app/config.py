@@ -52,7 +52,6 @@ class Settings(BaseSettings):
     )
 
     backend_env: str = "development"
-    backend_port: int = 8000
     log_level: str = "INFO"
 
     supabase_url: str = ""
@@ -76,7 +75,7 @@ class Settings(BaseSettings):
     account_privacy_rate_limit_per_minute: int = 3
     account_privacy_rate_limit_per_day: int = 5
 
-    # Optional Sprint 3 LLM qualitative feedback & enrichment settings
+    # Optional LLM qualitative feedback & enrichment settings
     llm_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash-lite"
@@ -92,7 +91,7 @@ class Settings(BaseSettings):
     mentor_max_retrieved_chunks: int = 8
     leetcode_tag_enrichment_max_per_sync: int = 25
 
-    # Sprint 4 Knowledge Chunks & Gemini Embeddings (768d)
+    # Knowledge chunks & Gemini embeddings (768d)
     embedding_provider: str = "google"
     embedding_model: str = "gemini-embedding-001"
     embedding_dimension: int = 768

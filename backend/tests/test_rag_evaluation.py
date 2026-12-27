@@ -11,8 +11,8 @@ import pytest
 from app.auth import AuthenticatedUser
 from app.config import Settings
 from app.rag import HybridRetriever
-from app.storage import InMemoryStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID, USER_B_ID
+from tests.fakes import InMemoryStore
 
 _TOPIC_AXES: dict[str, int] = {
     "arrays": 0,

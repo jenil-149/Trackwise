@@ -23,8 +23,8 @@ from app.mentor.provider import MentorAskProviderResult, MentorProviderResult
 from app.mentor.service import MentorService
 from app.rate_limit import RateLimitExceededError, SlidingWindowRateLimiter
 from app.schemas import LlmFeedbackStatus, LlmStructuredFeedback
-from app.storage import InMemoryStore
 from tests.conftest import TEST_JWT_SECRET, TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
+from tests.fakes import InMemoryStore
 
 
 class _SlowFakeMentorProvider:
@@ -168,8 +168,14 @@ def test_read_privacy_and_ip_pairing_claim_limits_and_headers() -> None:
     assert client.get("/api/v1/problems", headers=tok_b).status_code == 200
 
     # Privacy limit: 1/min for User A -> 2nd returns 429
-    assert client.get("/api/v1/me/export", headers=tok_a).status_code == 200
-    _assert_429_contract(client.get("/api/v1/me/export", headers=tok_a))
+    delete_payload = {"confirmation_text": "DELETE MY ACCOUNT", "mode": "learning_data_only"}
+    assert (
+        client.post("/api/v1/me/delete-account", headers=tok_a, json=delete_payload).status_code
+        == 200
+    )
+    _assert_429_contract(
+        client.post("/api/v1/me/delete-account", headers=tok_a, json=delete_payload)
+    )
 
     # IP-based pairing claim limit: 2/min for IP 203.0.113.10 -> 3rd returns 429; IP .11 succeeds
     # Spoofed leftmost X-Forwarded-For values must NOT bypass the proxy-appended rightmost IP.

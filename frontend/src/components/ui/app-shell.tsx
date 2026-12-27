@@ -17,7 +17,7 @@ import {
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useId, useState, useSyncExternalStore } from "react";
 
 interface NavItem {
   href: string;
@@ -46,37 +46,41 @@ const MOBILE_BOTTOM_ITEMS: NavItem[] = [
 ];
 
 const RAIL_STORAGE_KEY = "trackwise:rail-collapsed";
+const RAIL_EVENT = "trackwise:rail-change";
+
+function subscribeRail(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(RAIL_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(RAIL_EVENT, cb);
+  };
+}
+
+function readRailCollapsed() {
+  try {
+    return window.localStorage?.getItem(RAIL_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const sheetId = useId();
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeRail, readRailCollapsed, () => false);
   const [moreOpen, setMoreOpen] = useState(false);
 
   const isMentorRoute = pathname === "/mentor" || pathname.startsWith("/mentor/");
 
-  useEffect(() => {
-    try {
-      const saved = window.localStorage?.getItem(RAIL_STORAGE_KEY);
-      if (saved === "true") {
-        setCollapsed(true);
-      }
-    } catch {
-      // Ignore storage access failures in restricted environments.
-    }
-  }, []);
-
   function toggleRail() {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage?.setItem(RAIL_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore storage errors.
-      }
-      return next;
-    });
+    try {
+      window.localStorage?.setItem(RAIL_STORAGE_KEY, String(!collapsed));
+      window.dispatchEvent(new Event(RAIL_EVENT));
+    } catch {
+      // Ignore storage errors.
+    }
   }
 
   async function handleSignOut() {

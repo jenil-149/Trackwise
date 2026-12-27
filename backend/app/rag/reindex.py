@@ -1,7 +1,7 @@
 """CLI tool to seed curated DSA/rubric docs or re-embed chunks on model upgrades.
 
 Usage:
-    cd backend && uv run python -m app.rag.reindex --curated-only
+    cd backend && uv run python -m app.rag.reindex
 """
 
 from __future__ import annotations
@@ -62,12 +62,6 @@ async def run_curated_reindex(
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Seed or re-embed Trackwise curated knowledge chunks."
-    )
-    parser.add_argument(
-        "--curated-only",
-        action="store_true",
-        default=True,
-        help="Embed curated DSA & interview rubric seed docs into global knowledge_chunks.",
     )
     parser.add_argument("--seed-file", type=Path, default=_DEFAULT_SEED_PATH)
     parser.add_argument("--model", type=str, default=None)

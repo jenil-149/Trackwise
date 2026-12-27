@@ -401,11 +401,16 @@ describe("Trackwise Chrome MV3 Extension", () => {
       expect(screen.getByText(/Supporting evidence \(1\)/i)).toBeInTheDocument();
     });
 
-    // Optional hint code toggle starts collapsed to declutter the side panel
+    // Optional hint code toggle starts collapsed; opt in before navigating to verify consent resets
     const hintDetails = screen.getByText("Include editor code (optional)").closest("details");
     expect(hintDetails).not.toHaveAttribute("open");
+    const hintConsentCheckbox = screen.getByRole("checkbox", {
+      name: /Send editor code for review & pattern tracking/i,
+    });
+    fireEvent.click(hintConsentCheckbox);
+    expect(hintConsentCheckbox).toBeChecked();
 
-    // Simulate SPA navigation in active tab -> old title + old hint state must clear immediately
+    // Simulate SPA navigation in active tab -> old title, hint state, and code consent must clear immediately
     await act(async () => {
       for (const listener of runtimeListeners) {
         listener({
@@ -423,6 +428,7 @@ describe("Trackwise Chrome MV3 Extension", () => {
     expect(screen.getByText("Valid Anagram")).toBeInTheDocument();
     expect(screen.queryByText("Two Sum")).not.toBeInTheDocument();
     expect(screen.queryByText(/Consider a lookup table/i)).not.toBeInTheDocument();
+    expect(hintConsentCheckbox).not.toBeChecked();
 
     // Switch to Analyse Code tab: Monaco fails -> manual paste fallback works seamlessly
     fireEvent.click(screen.getByRole("tab", { name: /Analyse Code/i }));
@@ -1274,5 +1280,69 @@ describe("Trackwise Chrome MV3 Extension", () => {
     );
     expect((storeMap[SYNCED_IDS_KEY] as string[])).toContain("queued-0");
     expect((storeMap[SYNCED_IDS_KEY] as string[])).toContain("queued-24");
+  });
+
+  it("rejects TRACKWISE_SW_SUBMISSION_DETECTED from missing tab, subframe, or non-LeetCode sender", async () => {
+    vi.resetModules();
+    let capturedListener:
+      | ((
+          message: Record<string, unknown>,
+          sender: chrome.runtime.MessageSender,
+          sendResponse: (resp: unknown) => void,
+        ) => boolean)
+      | undefined;
+
+    vi.stubGlobal("chrome", {
+      runtime: {
+        onMessage: {
+          addListener: (fn: typeof capturedListener) => {
+            capturedListener = fn;
+          },
+        },
+        sendMessage: vi.fn().mockResolvedValue(undefined),
+      },
+      tabs: {
+        onUpdated: { addListener: vi.fn() },
+        onActivated: { addListener: vi.fn() },
+        query: vi.fn().mockResolvedValue([]),
+      },
+      action: { onClicked: { addListener: vi.fn() } },
+      sidePanel: { setPanelBehavior: vi.fn().mockResolvedValue(undefined) },
+      storage: {
+        local: { get: vi.fn().mockResolvedValue({}), set: vi.fn().mockResolvedValue(undefined) },
+        session: { get: vi.fn().mockResolvedValue({}), set: vi.fn().mockResolvedValue(undefined) },
+      },
+    });
+
+    await import("../background/service-worker");
+    expect(capturedListener).toBeTypeOf("function");
+
+    const validSubmission = {
+      externalSubmissionId: "123456",
+      problemSlug: "two-sum",
+      outcome: "Accepted",
+      language: "cpp",
+      submittedAt: "2026-12-27T12:00:00.000Z",
+      source: "leetcode_submit_check",
+    };
+
+    const badSenders: chrome.runtime.MessageSender[] = [
+      {},
+      { tab: { id: 1 } as chrome.tabs.Tab, frameId: 1, url: "https://leetcode.com/problems/two-sum/" },
+      { tab: { id: 1 } as chrome.tabs.Tab, frameId: 0, url: "https://evil.example/problems/two-sum/" },
+    ];
+
+    for (const sender of badSenders) {
+      const sendResponse = vi.fn();
+      const handledAsync = capturedListener!(
+        { type: "TRACKWISE_SW_SUBMISSION_DETECTED", submission: validSubmission },
+        sender,
+        sendResponse,
+      );
+      expect(handledAsync).toBe(false);
+      expect(sendResponse).toHaveBeenCalledWith(
+        expect.objectContaining({ ok: false }),
+      );
+    }
   });
 });

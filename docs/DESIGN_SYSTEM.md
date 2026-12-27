@@ -168,9 +168,3 @@ The side panel mirrors the exact Sky & Canvas system in pure CSS (`extension/src
 - Radial sky-blue header glow blending into the `#faf9f9` canvas (`#131314` dark).
 - Rounded floating cards (`24px`) with Level 1 soft shadows and zero outer borders.
 - Pill segmented tabs (`Get Hint`, `Analyse Code`, `Explain`), pill buttons (`.sp-btn-primary` sky blue with black ink, `.sp-btn-secondary` chip grey), and pill status badges.
-
----
-
-## 9. Live Specimen
-
-Inspect all tokens, variable typography steps, status pills, tonal cards, glow surfaces, and interactive states locally at `/design-system` ([frontend/src/app/design-system/page.tsx](../frontend/src/app/design-system/page.tsx)).

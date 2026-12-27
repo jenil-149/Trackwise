@@ -17,8 +17,9 @@ from app.rag import (
     build_retrieval_queries,
 )
 from app.schemas import HybridRetrievedChunk, KnowledgeSourceType, MentorEvidenceSourceType
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID, USER_B_ID
+from tests.fakes import InMemoryStore
 
 
 class _StubEmbeddingProvider:

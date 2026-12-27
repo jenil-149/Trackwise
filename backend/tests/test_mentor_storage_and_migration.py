@@ -12,8 +12,9 @@ from fastapi import HTTPException
 from app.auth import AuthenticatedUser
 from app.config import Settings
 from app.schemas import KnowledgeSourceType, MentorSessionStatus
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID, USER_B_ID
+from tests.fakes import InMemoryStore
 
 
 def test_migration_0009_enforces_rls_security_invoker_and_search_path() -> None:
@@ -328,7 +329,9 @@ async def test_supabase_store_hybrid_rpc_and_mentor_turn_contracts() -> None:
                 ],
             )
         if request.url.path == "/rest/v1/rpc/append_mentor_turn":
+            assert request.headers["Authorization"] == "Bearer sb_secret_test"
             body = json.loads(request.content.decode("utf-8"))
+            assert body.get("p_user_id") == str(USER_A_ID)
             if body.get("p_expected_hint_level") == 99:
                 return httpx.Response(400, json={"message": "Hint level conflict: expected 99"})
             return httpx.Response(

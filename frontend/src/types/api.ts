@@ -102,7 +102,7 @@ export interface SyncStateItem {
   updated_at?: string | null;
 }
 
-export type ParseStatus = "parsed" | "partial_syntax_error" | "unsupported_language";
+type ParseStatus = "parsed" | "partial_syntax_error" | "unsupported_language";
 export type Severity = "info" | "warning" | "high";
 export type MistakeStatus = "observing" | "open" | "improving" | "resolved" | "reopened";
 export type FeedbackTargetType =
@@ -123,21 +123,21 @@ export type ActionType =
   | "concept_revision"
   | "transfer_practice"
   | "explanation_practice";
-export type RecommendationStatus =
+type RecommendationStatus =
   | "pending"
   | "in_progress"
   | "completed"
   | "skipped"
   | "deferred"
   | "superseded";
-export type LlmFeedbackStatus =
+type LlmFeedbackStatus =
   | "succeeded"
   | "failed"
   | "timeout"
   | "rate_limited"
   | "validation_failed";
 
-export interface ParseDiagnostic {
+interface ParseDiagnostic {
   line: number;
   column: number;
   end_line: number;
@@ -145,7 +145,7 @@ export interface ParseDiagnostic {
   snippet_hint: string;
 }
 
-export interface ExtractedFeatures {
+interface ExtractedFeatures {
   function_count: number;
   max_function_lines: number;
   max_loop_depth: number;
@@ -239,7 +239,7 @@ export interface SubmissionAnalysis {
   feedback: FeedbackLabelItem[];
 }
 
-export interface LlmIssueItem {
+interface LlmIssueItem {
   line_start?: number | null;
   line_end?: number | null;
   category: string;
@@ -248,7 +248,7 @@ export interface LlmIssueItem {
   suggestion: string;
 }
 
-export interface LlmStructuredFeedback {
+interface LlmStructuredFeedback {
   summary: string;
   time_complexity_note: string;
   space_complexity_note: string;
@@ -290,7 +290,7 @@ export interface SubmissionAnalysisHistory {
   llm_enabled?: boolean;
 }
 
-export interface MasteryEvidenceItem {
+interface MasteryEvidenceItem {
   id?: string | null;
   problem_id: string;
   concept_id?: string | null;
@@ -303,7 +303,7 @@ export interface MasteryEvidenceItem {
   rule_version: string;
 }
 
-export interface ConceptMasterySummary {
+interface ConceptMasterySummary {
   concept_id: string;
   concept_key: string;
   concept_name: string;
@@ -321,7 +321,7 @@ export interface ConceptMasterySummary {
   active_mistake_count: number;
 }
 
-export interface ConceptMasteryHistoryEntry {
+interface ConceptMasteryHistoryEntry {
   id: string;
   previous_state?: MasteryState | null;
   new_state: MasteryState;
@@ -412,8 +412,8 @@ export interface AnalyticsResponse {
   daily_series: AnalyticsDailyPoint[];
 }
 
-export type MentorSessionStatus = "active" | "completed" | "abandoned";
-export type MentorMessageRole = "user" | "mentor";
+type MentorSessionStatus = "active" | "completed" | "abandoned";
+type MentorMessageRole = "user" | "mentor";
 export type MentorEvidenceSourceType =
   | "knowledge_chunk"
   | "submission_analysis"
@@ -454,7 +454,7 @@ export interface MentorTurnResponse {
   idempotent_replay: boolean;
 }
 
-export type MentorSessionType = "hint" | "chat";
+type MentorSessionType = "hint" | "chat";
 
 export interface MentorSessionResponse {
   id: string;
@@ -470,7 +470,7 @@ export interface MentorSessionResponse {
   updated_at: string;
 }
 
-export interface MentorMessagePayload {
+interface MentorMessagePayload {
   summary?: string;
   hint?: string;
   answer?: string;
@@ -527,7 +527,7 @@ export interface MentorSessionDetailResponse {
   citations: KnowledgeChunkResponse[];
 }
 
-export type ReadinessDimensionKey =
+type ReadinessDimensionKey =
   | "approach_selection"
   | "correctness_reasoning"
   | "complexity_reasoning"
@@ -556,7 +556,7 @@ export interface ReadinessDimensionFeedback {
   evidence_refs: string[];
 }
 
-export interface ReadinessAssessmentRecord {
+interface ReadinessAssessmentRecord {
   id: string;
   user_id: string;
   problem_id?: string | null;

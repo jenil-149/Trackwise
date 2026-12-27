@@ -7,8 +7,9 @@ import httpx
 from app.auth import AuthenticatedUser
 from app.config import Settings
 from app.schemas import Difficulty, ProblemStatus
-from app.storage import InMemoryStore, SupabaseStore
+from app.storage import SupabaseStore
 from tests.conftest import USER_A_ID
+from tests.fakes import InMemoryStore
 
 
 def _test_settings() -> Settings:
@@ -166,8 +167,57 @@ async def test_supabase_resolve_or_create_problem_passes_on_conflict_params() ->
 
     upsert_req = captured_requests[1]
     assert upsert_req.url.params["on_conflict"] == "provider,external_id"
-    assert upsert_req.headers["prefer"] == "return=representation,resolution=merge-duplicates"
+    assert upsert_req.headers["prefer"] == "return=representation,resolution=ignore-duplicates"
     assert upsert_req.headers["authorization"] == "Bearer sb_secret_test"
+    assert captured_requests[0].url.params["slug"] == "eq.merge-intervals"
+
+
+async def test_supabase_resolve_or_create_conflict_rereads_existing_row() -> None:
+    captured_requests: list[httpx.Request] = []
+    canonical_id = "00000000-0000-0000-0000-000000000777"
+    get_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_calls
+        captured_requests.append(request)
+        if request.method == "GET" and request.url.path == "/rest/v1/problems":
+            get_calls += 1
+            if get_calls == 1:
+                return httpx.Response(200, json=[])
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": canonical_id,
+                        "provider": "leetcode",
+                        "external_id": "merge-intervals",
+                        "slug": "merge-intervals",
+                        "title": "Canonical Title",
+                        "difficulty": "Medium",
+                        "external_url": "https://leetcode.com/problems/merge-intervals/",
+                        "problem_concepts": [],
+                    }
+                ],
+            )
+        if request.method == "POST" and request.url.path == "/rest/v1/problems":
+            return httpx.Response(200, json=[])
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+    result = await store.resolve_or_create_problem(
+        _test_user(),
+        problem_id=None,
+        problem_slug="merge-intervals",
+        title="Spoofed Title",
+        difficulty=Difficulty.HARD,
+        provider="leetcode",
+    )
+    assert result.id == UUID(canonical_id)
+    assert result.title == "Canonical Title"
+    assert result.difficulty == Difficulty.MEDIUM
+    assert captured_requests[1].headers["prefer"] == (
+        "return=representation,resolution=ignore-duplicates"
+    )
 
 
 async def test_in_memory_store_list_and_resolve_unchanged() -> None:
@@ -477,3 +527,171 @@ async def test_supabase_load_user_mastery_inputs_skips_analyses_when_requested()
     inputs = await store.load_user_mastery_inputs(_test_user(), include_analyses=False)
     assert inputs["analyses"] == []
     assert not any(p.endswith("/submission_analyses") for p in requested_paths)
+
+
+async def test_supabase_locked_writes_and_rpcs_use_service_role_and_user_id() -> None:
+    import json
+    from uuid import uuid4
+
+    captured: list[httpx.Request] = []
+    now_iso = "2026-12-27T12:00:00Z"
+    uid = _test_user().user_id
+    pid = uuid4()
+    sid = uuid4()
+    aid = uuid4()
+    rid = uuid4()
+    sess_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        path = request.url.path
+        if path == "/rest/v1/rpc/rpc_commit_mastery_recalculation":
+            return httpx.Response(200, json={"mastery_upserted": 1})
+        if path == "/rest/v1/rpc/rpc_sync_recommendations":
+            return httpx.Response(200, json=1)
+        if path in {"/rest/v1/rpc/rpc_transition_recommendation", "/rest/v1/recommendations"}:
+            rec_row = {
+                "id": str(rid),
+                "user_id": str(uid),
+                "action_type": "concept_revision",
+                "status": "in_progress",
+                "priority_tier": 1,
+                "priority_score": 10.0,
+                "reason": "test",
+                "evidence_refs": [],
+                "scheduled_for_date": "2026-12-27",
+                "manual_pulled": False,
+                "is_exploratory": False,
+                "dedup_key": "k",
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
+            return httpx.Response(200, json=[rec_row] if request.method == "GET" else rec_row)
+        if path == "/rest/v1/llm_feedback":
+            return httpx.Response(
+                201,
+                json=[
+                    {
+                        "id": str(uuid4()),
+                        "user_id": str(uid),
+                        "submission_id": str(sid),
+                        "analysis_id": str(aid),
+                        "code_sha256": "a" * 64,
+                        "llm_provider": "gemini",
+                        "llm_model_version": "gemini-2.5-flash-lite",
+                        "prompt_version": "llm-v2",
+                        "status": "succeeded",
+                        "feedback": None,
+                        "error_code": None,
+                        "consent_confirmed": True,
+                        "payload_bytes": 10,
+                        "created_at": now_iso,
+                    }
+                ],
+            )
+        if path in {"/rest/v1/rpc/get_or_create_mentor_session", "/rest/v1/mentor_sessions"}:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": str(sess_id),
+                        "user_id": str(uid),
+                        "problem_id": str(pid),
+                        "session_type": "hint",
+                        "current_hint_level": 1,
+                        "status": "active",
+                        "created_at": now_iso,
+                        "updated_at": now_iso,
+                    }
+                ],
+            )
+        if path == "/rest/v1/rpc/append_mentor_chat_turn":
+            return httpx.Response(
+                200,
+                json={
+                    "session": {
+                        "id": str(sess_id),
+                        "user_id": str(uid),
+                        "problem_id": None,
+                        "session_type": "chat",
+                        "current_hint_level": 1,
+                        "status": "active",
+                        "created_at": now_iso,
+                        "updated_at": now_iso,
+                    },
+                    "mentor_message": {
+                        "id": str(uuid4()),
+                        "session_id": str(sess_id),
+                        "user_id": str(uid),
+                        "role": "mentor",
+                        "hint_level": None,
+                        "response_payload": {},
+                        "cited_chunk_ids": [],
+                        "created_at": now_iso,
+                    },
+                    "idempotent_replay": False,
+                },
+            )
+        return httpx.Response(200, json=[])
+
+    store = SupabaseStore(_test_settings(), transport=httpx.MockTransport(handler))
+    user = _test_user()
+
+    await store.commit_mastery_recalculation(
+        user,
+        evidence_rows=[],
+        problem_statuses=[],
+        concept_mastery_rows=[],
+        history_rows=[],
+    )
+    await store.sync_recommendations(user, supersede_ids=[], upsert_rows=[])
+    await store.transition_recommendation(user, recommendation_id=rid, action="start")
+    await store.create_llm_feedback(
+        user,
+        submission_id=sid,
+        analysis_id=aid,
+        code_sha256="a" * 64,
+        llm_provider="gemini",
+        llm_model_version="gemini-2.5-flash-lite",
+        prompt_version="llm-v2",
+        status_value="succeeded",
+        feedback=None,
+        error_code=None,
+        input_tokens=1,
+        output_tokens=1,
+        latency_ms=10,
+        payload_bytes=10,
+        correlation_id="cid",
+    )
+    await store.get_or_create_mentor_session(user, problem_id=pid)
+    await store.create_chat_session(user, title="Chat")
+    await store.update_mentor_session_status(user, session_id=sess_id, title="Updated")
+    await store.delete_mentor_session(user, session_id=sess_id)
+    await store.append_chat_turn(
+        user,
+        session_id=sess_id,
+        question_preview="hi",
+        response_payload={},
+        cited_chunk_ids=[],
+        idempotency_key=None,
+        model_version="m",
+        prompt_version="p",
+        latency_ms=1,
+    )
+    await store.delete_user_account_data(user, mode="learning_data_only")
+
+    assert captured
+    for req in captured:
+        if req.method == "GET":
+            assert req.headers["authorization"] == "Bearer user-jwt-token"
+            continue
+        assert req.headers["authorization"] == "Bearer sb_secret_test", (
+            f"Expected service_role header on {req.method} {req.url.path}"
+        )
+        if req.url.path.startswith("/rest/v1/rpc/"):
+            body = json.loads(req.content.decode("utf-8"))
+            assert body.get("p_user_id") == str(uid), f"Missing p_user_id on {req.url.path}"
+        elif req.method in {"PATCH", "DELETE"}:
+            assert req.url.params.get("user_id") == f"eq.{uid}", (
+                f"Missing user_id filter on {req.method} {req.url.path}"
+            )

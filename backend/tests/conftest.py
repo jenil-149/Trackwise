@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app, get_store
-from app.storage import InMemoryStore
+from tests.fakes import InMemoryStore
 
 TEST_JWT_SECRET = "test-only-hs256-secret-that-is-at-least-32-bytes"
 USER_A_ID = UUID("11111111-1111-1111-1111-111111111111")
@@ -24,6 +24,7 @@ def make_token(user_id: UUID, *, expired: bool = False) -> str:
         {
             "sub": str(user_id),
             "aud": "authenticated",
+            "iss": "https://example.supabase.co/auth/v1",
             "role": "authenticated",
             "email": f"{user_id.hex[:6]}@example.com",
             "exp": int(exp.timestamp()),

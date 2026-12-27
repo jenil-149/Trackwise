@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 
 from app.schemas import SubmissionOutcome
-from app.storage import InMemoryStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
+from tests.fakes import InMemoryStore
 
 _CLEAN_CPP = """
 #include <vector>

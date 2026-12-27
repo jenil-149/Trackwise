@@ -1,4 +1,4 @@
-"""Typed Pydantic v2 request and response schemas for Sprint 1."""
+"""Typed Pydantic v2 request and response schemas."""
 
 from datetime import date, datetime
 from enum import StrEnum
@@ -193,7 +193,6 @@ class SyncRequest(BaseModel):
     limit: int = Field(default=50, ge=1, le=50)
     cursor: str | None = Field(default=None, max_length=256)
     items: list[JsonImportItem] = Field(default_factory=list, max_length=200)
-    simulate_failure: bool = False
 
 
 class SyncResponse(BaseModel):
@@ -860,9 +859,7 @@ class MentorSessionDetailResponse(BaseModel):
     citations: list[KnowledgeChunkResponse] = Field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# Sprint 6 — Interview Readiness, Problem Resolve, Extension Pairing, Export & Deletion
-# ---------------------------------------------------------------------------
+# Interview Readiness, Problem Resolve, Extension Pairing & Account Deletion
 
 
 class ReadinessDimensionKey(StrEnum):
@@ -1006,31 +1003,6 @@ class ExtensionPairingClaimResponse(BaseModel):
     encrypted_session: str
     iv: str
     expires_at: datetime
-
-
-class AccountExportResponse(BaseModel):
-    export_version: str = "export-v1"
-    exported_at: datetime
-    user_id: UUID
-    privacy_note: str = (
-        "Includes Trackwise structured learning records and mentor message summaries. "
-        "Raw source code submissions are never persisted or included."
-    )
-    profile: ProfileResponse | None = None
-    problem_statuses: list[dict[str, Any]] = Field(default_factory=list)
-    submissions: list[SubmissionResponse] = Field(default_factory=list)
-    submission_analyses: list[SubmissionAnalysisResponse] = Field(default_factory=list)
-    detected_mistakes: list[DetectedMistakeResponse] = Field(default_factory=list)
-    practice_events: list[PracticeEventResponse] = Field(default_factory=list)
-    concept_mastery: list[ConceptMasterySummary] = Field(default_factory=list)
-    concept_mastery_history: list[ConceptMasteryHistoryEntry] = Field(default_factory=list)
-    recommendations: list[RecommendationResponse] = Field(default_factory=list)
-    recommendation_outcomes: list[dict[str, Any]] = Field(default_factory=list)
-    mentor_sessions: list[MentorSessionResponse] = Field(default_factory=list)
-    mentor_messages: list[MentorMessageResponse] = Field(default_factory=list)
-    readiness_assessments: list[ReadinessAssessmentRecord] = Field(default_factory=list)
-    feedback_labels: list[FeedbackResponse] = Field(default_factory=list)
-    sync_states: list[SyncStateResponse] = Field(default_factory=list)
 
 
 class AccountDeleteRequest(BaseModel):

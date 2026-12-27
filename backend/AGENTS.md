@@ -30,5 +30,5 @@ Domain-specific rules for the Trackwise Python 3.13 + FastAPI analysis, ML, RAG,
 
 ## 4. Verification Before Done
 
-- **Mentor persistence & parity:** Reuse `mentor_sessions` (`session_type`: `'hint'` | `'chat'`) and `mentor_messages` with atomic RPCs (`append_mentor_turn`, `append_mentor_chat_turn`), keeping `SupabaseStore` and `InMemoryStore` strictly in parity. Never persist raw source code in either table.
+- **Mentor persistence & parity:** Reuse `mentor_sessions` (`session_type`: `'hint'` | `'chat'`) and `mentor_messages` with atomic RPCs (`append_mentor_turn`, `append_mentor_chat_turn`), keeping `SupabaseStore` and `tests/fakes.py:InMemoryStore` strictly in parity. Never persist raw source code in either table.
 - **Verification commands:** Run in `backend/`: `uv run ruff check .`, `uv run ruff format --check .`, and `uv run pytest -q`.

@@ -8,8 +8,8 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.schemas import Difficulty, ProblemDetail
-from app.storage import InMemoryStore
 from tests.conftest import TWO_SUM_ID, USER_A_ID, USER_B_ID, make_token
+from tests.fakes import InMemoryStore
 
 
 def _seed_extra_arrays_problem(store: InMemoryStore) -> str:
@@ -260,3 +260,38 @@ async def test_sync_and_build_workout_reuses_mastery_inputs_without_duplicate_re
     user = AuthenticatedUser(user_id=USER_A_ID, access_token="tok", email="a@example.com")
     await sync_and_build_workout(store, user)
     assert mastery_calls == 0
+
+
+def test_complete_recommendation_rejects_cross_user_practice_event(
+    client: TestClient, store: InMemoryStore
+) -> None:
+    token_a = make_token(USER_A_ID)
+    token_b = make_token(USER_B_ID)
+
+    # User A creates a submission so a workout recommendation exists
+    client.post(
+        "/api/v1/submissions",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"problem_id": str(TWO_SUM_ID), "language": "cpp", "outcome": "Wrong Answer"},
+    )
+    workout_a = client.get("/api/v1/workout", headers={"Authorization": f"Bearer {token_a}"}).json()
+    rec_id = workout_a["due_today"][0]["id"]
+
+    # User B logs a practice event
+    pe_b = client.post(
+        "/api/v1/practice-events",
+        headers={"Authorization": f"Bearer {token_b}"},
+        json={
+            "problem_id": str(TWO_SUM_ID),
+            "independence_status": "independent",
+            "confidence_score": 4,
+        },
+    ).json()
+
+    # User A must get 404 when attempting to link User B's practice_event_id
+    resp = client.post(
+        f"/api/v1/recommendations/{rec_id}/complete",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"practice_event_id": pe_b["id"]},
+    )
+    assert resp.status_code == 404

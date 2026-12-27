@@ -10,8 +10,6 @@ const distDir = path.join(rootDir, "dist");
 const isWebstore = process.argv.includes("--mode") && process.argv.includes("webstore");
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf-8"));
 
-await import("./generate-icons.mjs");
-
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 

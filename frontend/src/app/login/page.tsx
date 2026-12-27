@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/client";
 
@@ -54,13 +54,11 @@ export default function LoginPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const isConfigured = Boolean(getSupabasePublicConfig());
-  const [setupMissingFromQuery, setSetupMissingFromQuery] = useState(false);
-
-  useEffect(() => {
-    setSetupMissingFromQuery(
-      new URLSearchParams(window.location.search).get("setup") === "missing_env",
-    );
-  }, []);
+  const setupMissingFromQuery = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get("setup") === "missing_env",
+    () => false,
+  );
 
   function getPostLoginPath(): string {
     if (typeof window === "undefined") return "/dashboard";

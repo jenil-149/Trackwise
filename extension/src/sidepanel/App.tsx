@@ -305,6 +305,9 @@ export function App() {
     setExtractStatus(null);
     setManualCode(""); // Never carry raw source code across problems.
     setHintQuestion("");
+    setIncludeCodeForHint(false);
+    setIncludeCodeForExplain(false);
+    setSubmissionOutcome("Wrong Answer");
 
     if (!nextSlug) {
       setMentorSessionId(null);

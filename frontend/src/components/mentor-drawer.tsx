@@ -223,21 +223,26 @@ export function MentorDrawer({
   const [question, setQuestion] = useState("");
   const [reviewCode, setReviewCode] = useState(initialSourceCode);
   const [reviewLang, setReviewLang] = useState(initialLanguage || "cpp");
+  const [prevInitialCode, setPrevInitialCode] = useState(initialSourceCode);
+  const [prevInitialLang, setPrevInitialLang] = useState(initialLanguage);
   const [consentChecked, setConsentChecked] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [conflictState, setConflictState] = useState(false);
 
-  useEffect(() => {
-    setReviewCode((prev) => (prev.trim() === "" ? initialSourceCode : prev));
-  }, [initialSourceCode]);
-
-  useEffect(() => {
+  if (initialSourceCode !== prevInitialCode) {
+    setPrevInitialCode(initialSourceCode);
+    if (reviewCode.trim() === "") {
+      setReviewCode(initialSourceCode);
+    }
+  }
+  if (initialLanguage !== prevInitialLang) {
+    setPrevInitialLang(initialLanguage);
     if (initialLanguage) {
       setReviewLang(initialLanguage);
     }
-  }, [initialLanguage]);
+  }
 
   const loadActiveSession = useCallback(async () => {
     setLoadingSession(true);

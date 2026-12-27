@@ -1,4 +1,4 @@
-"""Trackwise Sprint 4 RAG knowledge chunking, embedding, and indexing package."""
+"""RAG knowledge chunking, embedding, retrieval, and indexing."""
 
 from app.rag.chunker import (
     KnowledgeChunkDraft,
